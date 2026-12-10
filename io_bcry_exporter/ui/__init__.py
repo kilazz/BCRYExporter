@@ -9,12 +9,12 @@ if "bpy" in locals():
     import importlib
 
     # Explicitly import submodules into current namespace before reloading to prevent NameError on script reloads
-    from . import panels, menus
+    from . import menus, panels
 
     importlib.reload(panels)
     importlib.reload(menus)
 else:
-    from . import panels, menus
+    from . import menus, panels
 
 
 # Group all UI classes that need registration.

@@ -7,12 +7,13 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-# Modular package imports
-from ..core.config import Configuration, VERSION
-from ..core.logger import bcPrint
-from ..core import exceptions
-from ..engine import constants
 from .. import utils
+from ..core import exceptions
+
+# Modular package imports
+from ..core.config import VERSION, Configuration
+from ..core.logger import bcPrint
+from ..engine import constants
 
 # Import our compiled material utility functions from the exporter module
 from ..exporter import materials as material_utils

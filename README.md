@@ -51,6 +51,14 @@ Use **Import CryEngine Asset** in N-panel or file browser. Optional **Asset Root
 
 Tested headless on Blender **5.2.2 LTS**. Full upstream history: `BCry_Exporter_Document.docx/.pdf`.
 
+## Tests
+
+```sh
+blender -b --factory-startup --python tests/blender_max_plugin_tools.py
+python -m ruff check .
+python -m compileall io_bcry_exporter tests
+```
+
 ## License
 
 GPLv2+. Importer provenance needs review before redistribution.

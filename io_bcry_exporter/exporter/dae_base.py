@@ -5,6 +5,7 @@
 
 from datetime import datetime
 from xml.dom.minidom import Document
+
 import bpy
 
 from .. import utils
@@ -270,9 +271,7 @@ class CrytekDaeExporterBase:
         bind_material = self._doc.createElement("bind_material")
         technique_common = self._doc.createElement("technique_common")
 
-        for material, materialname in self._m_exporter.get_materials_for_object(
-            object_
-        ).items():
+        for materialname in self._m_exporter.get_materials_for_object(object_).values():
             instance_material = self._doc.createElement("instance_material")
             instance_material.setAttribute("symbol", materialname)
             instance_material.setAttribute("target", f"#{materialname!s}")

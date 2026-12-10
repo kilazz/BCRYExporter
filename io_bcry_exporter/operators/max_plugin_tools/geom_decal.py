@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:        operators/geom_decal.py
+# Name:        operators/max_plugin_tools/geom_decal.py
 # Purpose:     Blender port of CryEngine MaxPluginTools GeomDecal
 # ------------------------------------------------------------------------------
 

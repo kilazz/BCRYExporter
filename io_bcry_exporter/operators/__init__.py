@@ -12,20 +12,23 @@ MODULE_NAMES = (
     "material_ops",
     "proxy_ops",
     "import_ops",
-    "max_tools",
-    "super_array",
-    "geom_decal",
-    "flow_paint_full",
+    "max_plugin_tools.abnormals",
+    "max_plugin_tools.super_array",
+    "max_plugin_tools.geom_decal",
+    "max_plugin_tools.flow_paint",
 )
 
 
 def _load_submodules(reload_requested):
+    modules = []
     for module_name in MODULE_NAMES:
         module = importlib.import_module(f".{module_name}", __name__)
         if reload_requested:
             importlib.reload(module)
-        globals()[module_name] = module
-    return tuple(globals()[module_name] for module_name in MODULE_NAMES)
+        alias = module_name.rsplit(".", 1)[-1]
+        globals()[alias] = module
+        modules.append(module)
+    return tuple(modules)
 
 
 if "bpy" in locals():
@@ -44,15 +47,15 @@ def register():
         for cls in getattr(sub, "classes", ()):
             bpy.utils.register_class(cls)
 
-    globals()["max_tools"].register_keymaps()
+    globals()["abnormals"].register_keymaps()
 
 
 def unregister():
     """Unregister operator classes and shared viewport state."""
-    max_tools = globals()["max_tools"]
-    flow_paint_full = globals()["flow_paint_full"]
-    max_tools.shutdown()
-    flow_paint_full.shutdown()
+    abnormals = globals()["abnormals"]
+    flow_paint = globals()["flow_paint"]
+    abnormals.shutdown()
+    flow_paint.shutdown()
 
     for sub in reversed(submodules):
         for cls in reversed(getattr(sub, "classes", ())):

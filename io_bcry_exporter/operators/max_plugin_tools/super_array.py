@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Name:        operators/super_array.py
+# Name:        operators/max_plugin_tools/super_array.py
 # Purpose:     Blender port of CryEngine MaxPluginTools SuperArray
 # ------------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ from bpy.props import (
 )
 from mathutils import Euler, Matrix, Vector
 
-from ..utils.mesh_attributes import set_active_color
+from ...utils.mesh_attributes import set_active_color
 
 SAFETY_MAX_COPIES = 100
 

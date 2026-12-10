@@ -4,8 +4,9 @@
 # ------------------------------------------------------------------------------
 
 import math
-import bpy
+
 import bmesh
+import bpy
 import mathutils
 from bpy.props import (
     BoolProperty,
@@ -17,10 +18,11 @@ from bpy.props import (
     StringProperty,
 )
 
+from .. import utils
+
 # Modular package imports
 from ..core.logger import bcPrint
 from ..engine import constants
-from .. import utils
 
 
 class BCRY_OT_edit_inverse_kinematics(bpy.types.Operator):
@@ -250,7 +252,7 @@ class BCRY_OT_add_root_bone(bpy.types.Operator):
 
         rootCollectionIndex = -1
         rootCollectionName = "bcry_root"
-        for index in range(0, len(root_bone.collections)):
+        for index in range(len(root_bone.collections)):
             collectionName = armature.data.collections_all[index].name
             bpy.ops.armature.collection_unassign_named(
                 name=collectionName, bone_name=root_bone.name
@@ -398,7 +400,7 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
 
         rootCollectionIndex = -1
         rootCollectionName = "bcry_root"
-        for index in range(0, len(locator_bone.collections)):
+        for index in range(len(locator_bone.collections)):
             collectionName = armature.data.collections_all[index].name
             bpy.ops.armature.collection_unassign_named(
                 name=collectionName, bone_name=locator_bone.name
@@ -1158,7 +1160,7 @@ class BCRY_OT_prepare_biped_skeleton(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def get_corrected_bone_name(self, old_name):
-        if not (old_name.startswith("Bip01_") or old_name.startswith("Bip01__")):
+        if not old_name.startswith(("Bip01_", "Bip01__")):
             return old_name
 
         ik_suffixes = ["Hand2PistolPos", "Hand2Pocket", "Hand2RiflePos", "Hand2Weapon"]

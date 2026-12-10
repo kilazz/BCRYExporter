@@ -1,9 +1,10 @@
 # ------------------------------------------------------------------------------
-# Name:        operators/max_tools.py
-# Purpose:     Blender ports of CryEngine MaxPluginTools
+# Name:        operators/max_plugin_tools/abnormals.py
+# Purpose:     Blender port of CryEngine MaxPluginTools abNormals / Abnormals
 # ------------------------------------------------------------------------------
 
 import math
+from contextlib import suppress
 
 import bmesh
 import bpy
@@ -15,7 +16,8 @@ from bpy.props import (
     IntProperty,
 )
 
-from ..utils.mesh_attributes import get_color_attribute, set_active_color
+from ...utils.mesh_attributes import get_color_attribute, set_active_color
+from .overlay import ViewportOverlay
 
 ABNORMALS_GROUPS = {
     "1": 0.1,
@@ -59,7 +61,6 @@ _ABNORMALS_OVERLAY = {
         for color in LEGACY_GROUP_COLORS
     ],
 }
-_ABNORMALS_DRAW_HANDLE = None
 
 
 def _abnormals_draw():
@@ -105,11 +106,9 @@ def _abnormals_draw():
         old_blend = gpu.state.blend_get()
     except Exception:
         old_blend = None
-    try:
+    with suppress(Exception):
         gpu.state.depth_test_set("LESS_EQUAL")
         gpu.state.blend_set("ALPHA")
-    except Exception:
-        pass
     for group_index, positions in enumerate(batches):
         if not positions:
             continue
@@ -119,17 +118,17 @@ def _abnormals_draw():
         shader.bind()
         shader.uniform_float("color", color)
         batch.draw(shader)
-    try:
+    with suppress(Exception):
         if old_depth_test is not None:
             gpu.state.depth_test_set(old_depth_test)
         if old_blend is not None:
             gpu.state.blend_set(old_blend)
-    except Exception:
-        pass
+
+
+_ABNORMALS_VIEWPORT = ViewportOverlay(_abnormals_draw)
 
 
 def _abnormals_set_overlay(operator):
-    global _ABNORMALS_DRAW_HANDLE
     _ABNORMALS_OVERLAY["show"] = bool(operator.show_normals)
     _ABNORMALS_OVERLAY["opacity"] = float(operator.overlay_opacity)
     _ABNORMALS_OVERLAY["colors"] = [
@@ -139,13 +138,10 @@ def _abnormals_set_overlay(operator):
         list(operator.color_clear),
     ]
     if _ABNORMALS_OVERLAY["show"]:
-        if _ABNORMALS_DRAW_HANDLE is None:
-            _ABNORMALS_DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
-                _abnormals_draw, (), "WINDOW", "POST_VIEW"
-            )
-    elif _ABNORMALS_DRAW_HANDLE is not None:
-        bpy.types.SpaceView3D.draw_handler_remove(_ABNORMALS_DRAW_HANDLE, "WINDOW")
-        _ABNORMALS_DRAW_HANDLE = None
+        _ABNORMALS_VIEWPORT.show()
+    else:
+        _ABNORMALS_VIEWPORT.hide()
+    _ABNORMALS_VIEWPORT.tag_redraw()
 
 
 def _get_uv_layer(mesh, channel, create=False, name="AbnormalsUV"):
@@ -620,20 +616,12 @@ def register_keymaps():
 
 def shutdown():
     """Remove persistent viewport handlers and keymaps."""
-    global _ABNORMALS_DRAW_HANDLE
-    if _ABNORMALS_DRAW_HANDLE is not None:
-        try:
-            bpy.types.SpaceView3D.draw_handler_remove(_ABNORMALS_DRAW_HANDLE, "WINDOW")
-        except Exception:
-            pass
-        _ABNORMALS_DRAW_HANDLE = None
+    _ABNORMALS_VIEWPORT.shutdown()
     _ABNORMALS_OVERLAY["show"] = False
     while _ADDON_KEYMAPS:
         keymap, item = _ADDON_KEYMAPS.pop()
-        try:
+        with suppress(Exception):
             keymap.keymap_items.remove(item)
-        except Exception:
-            pass
 
 
 classes = (

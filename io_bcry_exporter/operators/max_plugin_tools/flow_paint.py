@@ -1,19 +1,20 @@
 # ------------------------------------------------------------------------------
-# Name:        operators/flow_paint_full.py
-# Purpose:     Full Blender FlowPaint operator matching MaxPluginTools controls
+# Name:        operators/max_plugin_tools/flow_paint.py
+# Purpose:     Blender FlowPaint operator matching MaxPluginTools controls
 # ------------------------------------------------------------------------------
 
 import math
+from contextlib import suppress
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
-from ..utils.mesh_attributes import set_active_color
+from ...utils.mesh_attributes import set_active_color
+from .overlay import ViewportOverlay
 
 FLOW_LAYER = "Col"
-_FLOW_DRAW_HANDLE = None
 
 
 def _falloff_value(distance_ratio, falloff):
@@ -94,10 +95,8 @@ def _flow_draw():
             else:
                 direction = Vector((0.0, 0.0, 0.0))
             positions.extend((tuple(start), tuple(start + direction * display_length)))
-    try:
+    with suppress(Exception):
         mesh.free_tangents()
-    except Exception:
-        pass
     if not positions:
         return
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
@@ -109,19 +108,16 @@ def _flow_draw():
         old_blend = gpu.state.blend_get()
     except Exception:
         old_blend = None
-    try:
+    with suppress(Exception):
         gpu.state.blend_set("ALPHA")
-    except Exception:
-        pass
     batch.draw(shader)
-    try:
+    with suppress(Exception):
         if old_blend is not None:
             gpu.state.blend_set(old_blend)
-    except Exception:
-        pass
 
 
 _FLOW_DRAW_CONFIG = {"display_length": 1.0, "opacity": 1.0}
+_FLOW_PAINT_VIEWPORT = ViewportOverlay(_flow_draw)
 
 
 class BCRY_OT_flow_paint_full(bpy.types.Operator):
@@ -153,9 +149,9 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
     mirror_x: BoolProperty(name="Mirror X", default=False)
     mirror_y: BoolProperty(name="Mirror Y", default=False)
     mirror_z: BoolProperty(name="Mirror Z", default=False)
+    legacy_mode: BoolProperty(default=False, options={"HIDDEN"})
 
     def _start_modal(self, context):
-        global _FLOW_DRAW_HANDLE
         self.obj = context.active_object
         self.prev_mode = self.obj.mode
         if self.prev_mode != "OBJECT":
@@ -173,10 +169,7 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         _FLOW_DRAW_CONFIG["display_length"] = self.display_length
         _FLOW_DRAW_CONFIG["opacity"] = self.overlay_opacity
         _FLOW_DRAW_CONFIG["layer_name"] = color_layer.name
-        if _FLOW_DRAW_HANDLE is None:
-            _FLOW_DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
-                _flow_draw, (), "WINDOW", "POST_VIEW"
-            )
+        _FLOW_PAINT_VIEWPORT.show()
         context.window_manager.modal_handler_add(self)
         if context.area:
             context.area.header_text_set(
@@ -192,20 +185,13 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def _finish(self, context):
-        global _FLOW_DRAW_HANDLE
         if self.prev_mode != "OBJECT":
             bpy.ops.object.mode_set(mode=self.prev_mode)
         if self.obj and self.obj.data:
-            try:
+            with suppress(Exception):
                 self.obj.data.free_tangents()
-            except Exception:
-                pass
-        if _FLOW_DRAW_HANDLE is not None:
-            try:
-                bpy.types.SpaceView3D.draw_handler_remove(_FLOW_DRAW_HANDLE, "WINDOW")
-            except Exception:
-                pass
-            _FLOW_DRAW_HANDLE = None
+        _FLOW_PAINT_VIEWPORT.hide()
+        _FLOW_PAINT_VIEWPORT.tag_redraw()
         if context.area:
             context.area.header_text_set(None)
             context.area.tag_redraw()
@@ -258,14 +244,17 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
                     continue
                 dx /= len_2d
                 dy /= len_2d
-                dx = (
-                    -dx
-                )  # FLIP_FLOW_X, matching MaxPluginTools; FLIP_FLOW_Y is disabled there
+                if not self.legacy_mode:
+                    dx = (
+                        -dx
+                    )  # FLIP_FLOW_X, matching MaxPluginTools; FLIP_FLOW_Y is disabled there
 
                 target_r = (dx + 1.0) / 2.0
                 target_g = (dy + 1.0) / 2.0
                 current_color = color_layer.data[loop_index].color
-                target_color = (target_r, target_g, current_color[2], current_color[3])
+                target_b = 0.5 if self.legacy_mode else current_color[2]
+                target_alpha = 1.0 if self.legacy_mode else current_color[3]
+                target_color = (target_r, target_g, target_b, target_alpha)
                 falloff = _falloff_value(
                     distance / max(brush_radius, 0.000001), self.falloff
                 )
@@ -415,13 +404,7 @@ class BCRY_OT_flow_paint_options(bpy.types.Operator):
 
 
 def shutdown():
-    global _FLOW_DRAW_HANDLE
-    if _FLOW_DRAW_HANDLE is not None:
-        try:
-            bpy.types.SpaceView3D.draw_handler_remove(_FLOW_DRAW_HANDLE, "WINDOW")
-        except Exception:
-            pass
-        _FLOW_DRAW_HANDLE = None
+    _FLOW_PAINT_VIEWPORT.shutdown()
 
 
 classes = (BCRY_OT_flow_paint_full, BCRY_OT_flow_paint_options)

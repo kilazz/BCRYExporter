@@ -5,20 +5,22 @@
 
 import os
 import os.path
+
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
+from .. import utils
+
 # Modular package imports
 from ..core import exceptions
-from ..core.config import Configuration, VERSION
+from ..core.config import VERSION, Configuration
 from ..core.logger import bcPrint
 from ..engine import constants
-from .. import utils
+from ..exporter import dae_animation as export_animations
 
 # Import the actual exporters under legacy aliases to maintain exact compatibility
 from ..exporter import dae_geometry as export
-from ..exporter import dae_animation as export_animations
 
 
 class PathSelectTemplate(ExportHelper):
@@ -75,7 +77,7 @@ class BCRY_OT_select_game_directory(bpy.types.Operator, PathSelectTemplate):
         if not os.path.isdir(filepath):
             filepath = os.path.dirname(filepath)
             if not os.path.isdir(filepath):
-                raise Exception("The selected directory is invalid!")
+                raise ValueError("The selected directory is invalid!")
 
         Configuration.game_dir = filepath
         bcPrint(f"Game directory configured: {Configuration.game_dir!r}.", "debug")

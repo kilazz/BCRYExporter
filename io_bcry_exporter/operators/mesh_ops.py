@@ -5,17 +5,14 @@
 
 import math
 
-import bmesh
 import bpy
 import mathutils
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
-from bpy_extras import view3d_utils
 
 from .. import utils
 
 # Modular package imports
 from ..core.logger import bcPrint
-from ..utils.mesh_attributes import set_active_color
 
 
 class BCRY_OT_apply_transforms(bpy.types.Operator):
@@ -473,13 +470,13 @@ class BCRY_OT_create_decal(bpy.types.Operator):
     )
 
     def execute(self, context):
+        """Compatibility wrapper around GeomDecal without UV reprojection."""
         projector = context.active_object
         selected_objs = [obj for obj in context.selected_objects if obj != projector]
 
         if not projector or projector.type != "MESH":
             self.report({"ERROR"}, "Active object must be a Mesh projector box (cube).")
             return {"CANCELLED"}
-
         if not selected_objs or selected_objs[0].type != "MESH":
             self.report(
                 {"ERROR"},
@@ -487,97 +484,22 @@ class BCRY_OT_create_decal(bpy.types.Operator):
             )
             return {"CANCELLED"}
 
-        target_obj = selected_objs[0]
-
-        # 1. Duplicate the target object to isolate the decal geometry
-        bpy.ops.object.select_all(action="DESELECT")
-        target_obj.select_set(True)
-        context.view_layer.objects.active = target_obj
-        bpy.ops.object.duplicate()
-        decal_obj = context.active_object
-        decal_obj.name = f"Decal_{target_obj.name}"
-
-        # 2. Add and apply Boolean INTERSECT modifier with the projector cube
-        bool_mod = decal_obj.modifiers.new(name="BCRY_Decal_Cut", type="BOOLEAN")
-        bool_mod.operation = "INTERSECT"
-        bool_mod.object = projector
-        bool_mod.solver = "EXACT"
-
-        context_override = {"object": decal_obj}
-        with context.temp_override(**context_override):
-            bpy.ops.object.modifier_apply(modifier=bool_mod.name)
-
-        # 3. Discard steep angle cutoff faces
-        import math
-
-        # Compute local Z vector of the projector in world space
-        proj_z_world = projector.matrix_world.to_3x3() @ mathutils.Vector((0, 0, 1))
-        proj_z_world.normalize()
-
-        cos_cutoff = math.cos(math.radians(self.projection_anglecutoff))
-
-        bm = bmesh.new()
-        bm.from_mesh(decal_obj.data)
-
-        decal_world_3x3 = decal_obj.matrix_world.to_3x3()
-
-        faces_to_delete = []
-        for face in bm.faces:
-            face_normal_world = (decal_world_3x3 @ face.normal).normalized()
-            # Measure angle between face normal and local projector Z direction
-            dot_val = face_normal_world.dot(proj_z_world)
-            # If pointing too far away/steep relative to projection direction
-            if dot_val < cos_cutoff:
-                faces_to_delete.append(face)
-
-        bmesh.ops.delete(bm, geom=faces_to_delete, context="FACES")
-        bm.to_mesh(decal_obj.data)
-        bm.free()
-        decal_obj.data.update()
-
-        # 4. Push vertices along normals slightly to prevent Z-fighting
-        displace_mod = decal_obj.modifiers.new(name="BCRY_Push", type="DISPLACE")
-        displace_mod.strength = self.push_offset
-        displace_mod.direction = "NORMAL"
-
-        with context.temp_override(**context_override):
-            bpy.ops.object.modifier_apply(modifier=displace_mod.name)
-
-        # 5. Set Material ID
-        decal_obj.data.materials.clear()
-        for mat in target_obj.data.materials:
-            decal_obj.data.materials.append(mat)
-
-        if decal_obj.data.materials:
-            mat_idx = max(
-                0, min(self.material_index - 1, len(decal_obj.data.materials) - 1)
-            )
-            for face in decal_obj.data.polygons:
-                face.material_index = mat_idx
-
-        # 6. Parent and clean up selections
-        decal_obj.parent = target_obj
-        decal_obj.matrix_parent_inverse = target_obj.matrix_world.inverted()
-
-        # Hide projector in viewport and render, select the new decal
-        projector.hide_viewport = True
-        projector.hide_render = True
-        bpy.ops.object.select_all(action="DESELECT")
-        decal_obj.select_set(True)
-        context.view_layer.objects.active = decal_obj
-
-        self.report(
-            {"INFO"},
-            f"Decal '{decal_obj.name}' created, displaced by {self.push_offset}m, projector hidden.",
+        return bpy.ops.bcry.geom_decal(
+            projection_anglecutoff=self.projection_anglecutoff,
+            mesh_push=self.push_offset,
+            mesh_matid=self.material_index,
+            uv_reproject=False,
+            output_name=f"Decal_{selected_objs[0].name}",
+            node_pool_from_selection=False,
+            use_projection_size=False,
         )
-        return {"FINISHED"}
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)
 
 
 class BCRY_OT_flow_paint(bpy.types.Operator):
-    """Paint flow map direction vectors directly onto active vertex colors in real-time"""
+    """Compatibility wrapper around FlowPaint with original BCRY output."""
 
     bl_label = "Flow Paint Tool"
     bl_idname = "bcry.flow_paint"
@@ -590,177 +512,21 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
         name="Strength", default=0.5, min=0.01, max=1.0
     )
 
-    def modal(self, context, event):
-        context.area.tag_redraw()
-
-        if event.type == "MOUSEMOVE":
-            if self.painting:
-                self.paint_stroke(context, event.mouse_region_x, event.mouse_region_y)
-            return {"RUNNING_MODAL"}
-
-        elif event.type == "LEFTMOUSE":
-            if event.value == "PRESS":
-                self.painting = True
-                self.last_hit = None
-                self.paint_stroke(context, event.mouse_region_x, event.mouse_region_y)
-            else:
-                self.painting = False
-            return {"RUNNING_MODAL"}
-
-        elif event.type in {"RIGHTMOUSE", "ESC"}:
-            bpy.ops.object.mode_set(mode=self.prev_mode)
-
-            # Clean up computed tangents upon tool exit to free system resources
-            if self.obj and self.obj.data:
-                try:
-                    self.obj.data.free_tangents()
-                except Exception:
-                    pass
-
-            context.area.header_text_set(None)
-            return {"FINISHED"}
-
-        return {"RUNNING_MODAL"}
-
     def invoke(self, context, event):
         if context.active_object is None or context.active_object.type != "MESH":
             self.report({"ERROR"}, "Please select a mesh object.")
             return {"CANCELLED"}
-
-        self.obj = context.active_object
-        self.prev_mode = self.obj.mode
-
-        # Safely exit Edit mode to process coordinates
-        bpy.ops.object.mode_set(mode="OBJECT")
-
-        mesh = self.obj.data
-
-        # Use a strict name to avoid accidental overrides on system properties
-        layer_name = "Col"
-
-        if layer_name not in mesh.color_attributes:
-            mesh.color_attributes.new(
-                name=layer_name, type="BYTE_COLOR", domain="CORNER"
-            )
-        set_active_color(mesh, mesh.color_attributes[layer_name])
-
-        self.color_layer_name = layer_name
-        self.painting = False
-        self.last_hit = None
-
-        # Precompute tangents only once on tool invocation to prevent viewport geometry glitches
-        try:
-            mesh.calc_tangents()
-        except Exception as e:
-            self.report({"WARNING"}, f"Need UV map for correct flow painting: {e}")
-
-        context.window_manager.modal_handler_add(self)
-        context.area.header_text_set(
-            "BCRY Flow Paint: Drag Left Mouse to paint direction vectors. ESC/Right Click to exit."
+        return bpy.ops.bcry.flow_paint_full(
+            brush_size=self.brush_size,
+            brush_strength=self.brush_strength,
+            falloff="CONSTANT",
+            display_length=0.0,
+            overlay_opacity=1.0,
+            mirror_x=False,
+            mirror_y=False,
+            mirror_z=False,
+            legacy_mode=True,
         )
-        return {"RUNNING_MODAL"}
-
-    def paint_stroke(self, context, x, y):
-        region = context.region
-        rv3d = context.region_data
-        coord = (x, y)
-
-        view_vector = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord)
-        ray_origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, coord)
-
-        matrix_inv = self.obj.matrix_world.inverted()
-        ray_origin_local = matrix_inv @ ray_origin
-        ray_target_local = matrix_inv @ (ray_origin + view_vector)
-        ray_direction_local = (ray_target_local - ray_origin_local).normalized()
-
-        success, hit_pos, hit_normal, face_index = self.obj.ray_cast(
-            ray_origin_local, ray_direction_local
-        )
-
-        if success:
-            hit_pos_world = self.obj.matrix_world @ hit_pos
-            if self.last_hit is None:
-                self.last_hit = hit_pos_world
-                return
-
-            brush_dir = hit_pos_world - self.last_hit
-            if brush_dir.length < 0.001:
-                return
-
-            self.last_hit = hit_pos_world
-            brush_dir.normalize()
-
-            mesh = self.obj.data
-
-            # Retrieve the target color layer strictly by name
-            color_layer = mesh.color_attributes.get(self.color_layer_name)
-
-            # Protection check: never paint on default geometry attributes
-            if not color_layer or color_layer.name in (
-                "position",
-                "normal",
-                "rest_position",
-            ):
-                return
-
-            domain = color_layer.domain
-
-            brush_radius_local = self.brush_size / self.obj.matrix_world.to_scale().x
-
-            # Precalculate matrix for loop speed
-            mat_3x3 = self.obj.matrix_world.to_3x3()
-
-            # Direct polygon iteration (no BMesh — incredibly fast)
-            for poly in mesh.polygons:
-                for loop_idx in poly.loop_indices:
-                    loop = mesh.loops[loop_idx]
-                    vert_idx = loop.vertex_index
-                    vert_pos = mesh.vertices[vert_idx].co
-
-                    dist = (vert_pos - hit_pos).length
-                    if dist <= brush_radius_local:
-                        T = mat_3x3 @ loop.tangent
-                        N = mat_3x3 @ loop.normal
-                        B = N.cross(T).normalized()
-                        T.normalize()
-
-                        dx = brush_dir.dot(T)
-                        dy = brush_dir.dot(B)
-
-                        len_2d = math.sqrt(dx * dx + dy * dy)
-                        if len_2d > 0.01:
-                            dx /= len_2d
-                            dy /= len_2d
-
-                            r = (dx + 1.0) / 2.0
-                            g = (dy + 1.0) / 2.0
-                            b = 0.5
-
-                            # Select the correct target index based on the attribute's domain
-                            if domain == "POINT":
-                                attr_idx = vert_idx
-                            elif domain == "CORNER":
-                                attr_idx = loop_idx
-                            elif domain == "FACE":
-                                attr_idx = poly.index
-                            else:
-                                continue
-
-                            attr_data = color_layer.data[attr_idx]
-
-                            current_color = attr_data.color
-                            attr_data.color = (
-                                current_color[0] * (1.0 - self.brush_strength)
-                                + r * self.brush_strength,
-                                current_color[1] * (1.0 - self.brush_strength)
-                                + g * self.brush_strength,
-                                current_color[2] * (1.0 - self.brush_strength)
-                                + b * self.brush_strength,
-                                1.0,
-                            )
-
-            # Sync changes with the GPU for viewport display
-            mesh.update()
 
 
 class BCRY_OT_bake_abnormals(bpy.types.Operator):
@@ -782,57 +548,17 @@ class BCRY_OT_bake_abnormals(bpy.types.Operator):
     )
 
     def execute(self, context):
-        obj = context.active_object
-        if not obj or obj.type != "MESH":
-            self.report({"ERROR"}, "Please select a mesh object.")
-            return {"CANCELLED"}
-
-        original_mode = obj.mode
-        bpy.ops.object.mode_set(mode="OBJECT")
-
-        mesh = obj.data
-        layer_name = "Abnormals"
-
-        # Find or create the custom Abnormals color attribute
-        color_layer = mesh.color_attributes.get(layer_name)
-        if not color_layer:
-            color_layer = mesh.color_attributes.new(
-                name=layer_name, type="BYTE_COLOR", domain="CORNER"
-            )
-
-        val = 1.0
-        if self.group_type == "1":
-            val = 0.1
-        elif self.group_type == "2":
-            val = 0.2
-        elif self.group_type == "3":
-            val = 0.3
-
-        color_val = (val, val, val, 1.0)
-
-        # Update the colors of all selected faces
-        faces_updated = 0
-        for poly in mesh.polygons:
-            if poly.select:
-                for loop_idx in poly.loop_indices:
-                    color_layer.data[loop_idx].color = color_val
-                faces_updated += 1
-
-        mesh.update()
-        bpy.ops.object.mode_set(mode=original_mode)
-
-        if faces_updated > 0:
-            self.report(
-                {"INFO"},
-                f"Assigned {faces_updated} faces to Abnormal Group {self.group_type} ({val}).",
-            )
-        else:
-            self.report(
-                {"WARNING"},
-                "No selected faces found. Please select faces in Edit Mode first.",
-            )
-
-        return {"FINISHED"}
+        """Compatibility wrapper around the full Abnormals operator."""
+        return bpy.ops.bcry.abnormals(
+            group_type=self.group_type,
+            save_to="VERTEX_COLOR",
+            load_from="NONE",
+            save_auto=False,
+            load_auto=False,
+            clear_smoothing=False,
+            auto_chamfer=False,
+            show_normals=False,
+        )
 
 
 # Expose classes to operators/__init__.py dynamically

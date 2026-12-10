@@ -11,11 +11,12 @@ from xml.dom.minidom import Document
 import bpy
 from mathutils import Color
 
+from .. import utils
+
 # Modular package imports
 from ..core import exceptions
 from ..core.logger import bcPrint
 from ..engine.compiler import RCInstance
-from .. import utils
 
 
 class CrytekMaterialExporter:
@@ -215,7 +216,7 @@ class CrytekMaterialExporter:
 
     def export_library_materials(self, library_materials):
         """Assembles standard COLLADA <library_materials> elements linking back to effects."""
-        for material_name, material in self._materials.items():
+        for material_name in self._materials:
             material_element = self._doc.createElement("material")
             material_element.setAttribute("id", material_name)
 
@@ -291,7 +292,7 @@ def write_material_information(material_name):
 def get_material_groups(materials):
     """Extracts unique parent material names out of compiled submesh dictionary lists."""
     material_groups = []
-    for material_name, material in materials.items():
+    for material_name in materials:
         group_name = material_name.split("__")[0]
         if group_name not in material_groups:
             material_groups.append(group_name)
@@ -319,7 +320,7 @@ def get_materials(just_selected=False, include_textures=True):
             if object_.type != "MESH":
                 continue
 
-            for i in range(0, len(object_.material_slots)):
+            for i in range(len(object_.material_slots)):
                 slot = object_.material_slots[i]
                 material = slot.material
                 if material is None:
@@ -485,9 +486,10 @@ def _find_image_texture(material, name_part, default_name=None):
     for node in _image_texture_nodes(material):
         node_name = node.name.casefold()
         image_name = node.image.name.casefold() if node.image is not None else ""
-        if node_name.find(name_part) != -1 or image_name.find(name_part) != -1:
-            if is_valid_image(node.image):
-                return node.image
+        if (node_name.find(name_part) != -1 or image_name.find(name_part) != -1) and is_valid_image(
+            node.image
+        ):
+            return node.image
         if default_name is not None and node.name == default_name and is_valid_image(node.image):
             return node.image
     return None
@@ -575,9 +577,7 @@ def get_material_color(material, type_):
     color = 0.0
     alpha = 1.0
 
-    if type_ == "emission":
-        color = 0.0
-    elif type_ == "ambient":
+    if type_ == "emission" or type_ == "ambient":
         color = 0.0
     elif type_ == "diffuse":
         col = material.diffuse_color

@@ -13,10 +13,11 @@ from xml.dom.minidom import Document
 
 import bpy
 
+from .. import utils
+
 # Import modular package dependencies
 from ..core import exceptions
 from ..core.logger import bcPrint
-from .. import utils
 
 
 class RCInstance:
@@ -407,7 +408,7 @@ class _TIFConverter:
                 bcPrint(f"Failed to move TIF: {e}", "warning")
 
     def __remove_tmp_files(self):
-        for tmp_image in self.__prepared_files.keys():
+        for tmp_image in self.__prepared_files:
             try:
                 if os.path.exists(tmp_image) and self.__tmp_dir in tmp_image:
                     bcPrint(f"Removing tmp image: {tmp_image!r}", "debug")
@@ -428,7 +429,7 @@ def _wait_for_rc(process, filepath):
 
     if process is None or process.wait() != 0:
         raise exceptions.BCryException(
-            "Resource Compiler failed for {!r}.".format(filepath)
+            f"Resource Compiler failed for {filepath!r}."
         )
 
 

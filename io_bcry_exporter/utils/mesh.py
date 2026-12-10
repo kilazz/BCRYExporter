@@ -3,8 +3,8 @@
 # Purpose:     Mesh evaluations, BMesh helpers, normal arrays, and cleanups
 # ------------------------------------------------------------------------------
 
-import bpy
 import bmesh
+import bpy
 
 _export_meshes = {}
 

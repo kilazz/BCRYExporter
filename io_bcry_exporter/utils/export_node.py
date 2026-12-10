@@ -6,8 +6,9 @@
 import os
 import random
 import re
-import bpy
 from xml.dom.minidom import Document, parseString
+
+import bpy
 
 # Import custom core modules and sibling utils
 from ..core import exceptions
@@ -199,9 +200,12 @@ def get_animation_export_nodes(just_selected=False):
     if export_nodes_collection is not None:
         ALLOWED_NODE_TYPES = ("anm", "i_caf")
         for collection in bpy.data.collections:
-            if is_export_node(collection) and len(collection.objects) > 0:
-                if get_node_type(collection) in ALLOWED_NODE_TYPES:
-                    export_nodes.append(collection)
+            if (
+                is_export_node(collection)
+                and len(collection.objects) > 0
+                and get_node_type(collection) in ALLOWED_NODE_TYPES
+            ):
+                export_nodes.append(collection)
 
     return export_nodes
 
@@ -268,11 +272,12 @@ def __get_controllers():
 def __get_skins():
     items = []
     for object_ in get_type("objects"):
-        if object_.type == "MESH":
-            if not (is_bone_geometry(object_) or object_.get("fakebone")):
-                arm = _get_armature_for_object(object_)
-                if arm:
-                    items.append(object_)
+        if object_.type == "MESH" and not (
+            is_bone_geometry(object_) or object_.get("fakebone")
+        ):
+            arm = _get_armature_for_object(object_)
+            if arm:
+                items.append(object_)
     return items
 
 
@@ -290,12 +295,10 @@ def __get_bone_geometry():
 
 def is_export_node(node):
     """Identifies if a collection is a valid BCRY CryExportNode."""
-    extensions = [".cgf", ".cga", ".chr", ".skin", ".anm", ".i_caf"]
-    for extension in extensions:
-        if node.name.endswith(extension):
-            if node.name in bpy.data.collections["cry_export_nodes"].children:
-                return True
-    return False
+    extensions = (".cgf", ".cga", ".chr", ".skin", ".anm", ".i_caf")
+    return node.name.endswith(extensions) and node.name in bpy.data.collections[
+        "cry_export_nodes"
+    ].children
 
 
 def are_duplicate_nodes():
@@ -323,9 +326,7 @@ def is_visual_scene_node_writed(object_, group):
     """Asserts if the given mesh target qualifies as a COLLADA Scene Node entry."""
     if is_bone_geometry(object_):
         return False
-    if object_.parent is not None and object_.type not in ("MESH", "EMPTY"):
-        return False
-    return True
+    return object_.parent is None or object_.type in ("MESH", "EMPTY")
 
 
 def is_there_a_parent_releation(object_, group):
@@ -442,8 +443,7 @@ def get_lod_geometries(object_):
 def get_bone_geometry(bone):
     """Extracts mesh references mapped as physical proxies for structural skeleton rigging."""
     bone_name = bone.name
-    if bone_name.endswith("_Phys"):
-        bone_name = bone_name[:-5]
+    bone_name = bone_name.removesuffix("_Phys")
     return bpy.data.objects.get(f"{bone_name}_boneGeometry", None)
 
 
@@ -693,8 +693,7 @@ def clear_xml_header(filepath):
 
     lines = lines[1:]
     with open(filepath, "w", encoding="utf-8") as file:
-        for line in lines:
-            file.write(line)
+        file.writelines(lines)
 
 
 def remove_file(filepath):

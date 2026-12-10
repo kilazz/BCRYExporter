@@ -6,8 +6,8 @@
 import bpy
 
 from ..core.logger import bcPrint
-from .math import transform_bone_matrix, transform_animation_matrix
-from .mesh import remove_unused_meshes, remove_unused_actions
+from .math import transform_animation_matrix, transform_bone_matrix
+from .mesh import remove_unused_actions, remove_unused_meshes
 
 
 def set_active(object_):
@@ -343,7 +343,7 @@ def get_armature_from_node(group):
 def activate_all_bone_layers(armature):
     """Ensures all Blender bone collections are visible to ensure reliable bone transforms access."""
     layers = []
-    for index in range(0, len(armature.data.collections_all)):
+    for index in range(len(armature.data.collections_all)):
         layers.append(armature.data.collections_all[index].is_visible)
         armature.data.collections_all[index].is_visible = True
 
@@ -352,5 +352,5 @@ def activate_all_bone_layers(armature):
 
 def recover_bone_layers(armature, layers):
     """Restores pre-export visibility states of Blender bone collections."""
-    for index in range(0, len(armature.data.collections_all)):
+    for index in range(len(armature.data.collections_all)):
         armature.data.collections_all[index].is_visible = layers[index]

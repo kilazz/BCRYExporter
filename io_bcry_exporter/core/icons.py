@@ -4,6 +4,7 @@
 # ------------------------------------------------------------------------------
 
 import os
+
 import bpy.utils.previews
 
 # A dictionary to safely store our custom icon collections

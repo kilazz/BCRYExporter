@@ -50,16 +50,16 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
                 importer.cryengine_import.import_skin(str(path), asset_root)
             else:
                 raise ValueError(
-                    "Unsupported CryEngine asset type: {}".format(extension)
+                    f"Unsupported CryEngine asset type: {extension}"
                 )
         except (OSError, RuntimeError, ValueError, struct.error) as exception:
-            message = "CryEngine import failed: {}".format(exception)
+            message = f"CryEngine import failed: {exception}"
             bcPrint(message, "error")
             self.report({"ERROR"}, message)
             return {"CANCELLED"}
 
-        bcPrint("Imported CryEngine asset: {}".format(path.name))
-        self.report({"INFO"}, "Imported {}".format(path.name))
+        bcPrint(f"Imported CryEngine asset: {path.name}")
+        self.report({"INFO"}, f"Imported {path.name}")
         return {"FINISHED"}
 
 

@@ -5,6 +5,7 @@
 
 import json
 import os
+
 import bpy
 
 from .logger import bcPrint
@@ -100,10 +101,7 @@ class __Configuration:
     def configured(self):
         """Checks if the Resource Compiler executable path is set and valid."""
         path = self._config["RC_PATH"]
-        if len(path) > 0 and _get_filename(path).lower() == "rc":
-            return True
-
-        return False
+        return bool(len(path) > 0 and _get_filename(path).lower() == "rc")
 
     def save(self):
         """Saves current configuration parameters to a persistent JSON file."""

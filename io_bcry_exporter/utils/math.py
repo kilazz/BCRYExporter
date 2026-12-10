@@ -4,8 +4,9 @@
 # ------------------------------------------------------------------------------
 
 import math
-import bpy
 from xml.dom.minidom import Document
+
+import bpy
 from mathutils import Matrix, Vector
 
 # Constant conversion factor from radians to degrees

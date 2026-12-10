@@ -14,7 +14,6 @@ import re
 import struct
 import sys
 import tempfile
-import uuid
 import xml.etree.ElementTree as ET
 from array import array
 from pathlib import Path
@@ -110,7 +109,7 @@ def import_cgf(cgf_file, asset_root=None):
     if not cgf_path.is_file():
         LOGGER.error("%s file does not exist: %s", asset_type, cgf_path)
         raise FileNotFoundError(
-            "{} file does not exist: {}".format(asset_type, cgf_path)
+            f"{asset_type} file does not exist: {cgf_path}"
         )
 
     imported_meshes, material_reference = _read_cgf(cgf_path)
@@ -165,9 +164,7 @@ def import_cgf(cgf_file, asset_root=None):
     for mesh_object in mesh_objects:
         mesh_object.select_set(True)
     bpy.context.view_layer.objects.active = mesh_objects[0]
-    print("Imported {} '{}' with {} mesh object(s).".format(
-        asset_type, cgf_path, len(mesh_objects)
-    ))
+    print(f"Imported {asset_type} '{cgf_path}' with {len(mesh_objects)} mesh object(s).")
     LOGGER.info("%s import completed successfully: %d mesh object(s)",
                 asset_type, len(mesh_objects))
     return mesh_objects
@@ -229,7 +226,7 @@ def _create_blender_material(definition, mtl_path, search_roots):
             continue
         texture_node = node_tree.nodes.new("ShaderNodeTexImage")
         texture_node.image = image
-        texture_node.label = "{} ({})".format(map_name, texture_path.name)
+        texture_node.label = f"{map_name} ({texture_path.name})"
         texture_node["cryengine_texture_map"] = map_name
         texture_node["cryengine_texture_reference"] = reference
         texture_node["cryengine_texture_suffix"] = _cryengine_texture_suffix(
@@ -311,16 +308,14 @@ def _load_material_image(texture_path, color_space):
     if base_data[:4] == b"DDS ":
         mip_chunks = []
         for mip_number in range(1, 100):
-            mip_path = Path(str(texture_path) + ".{}".format(mip_number))
+            mip_path = Path(str(texture_path) + f".{mip_number}")
             if not mip_path.is_file():
                 if any(
-                    Path(str(texture_path) + ".{}".format(later_mip)).is_file()
+                    Path(str(texture_path) + f".{later_mip}").is_file()
                     for later_mip in range(mip_number + 1, 100)
                 ):
                     raise RuntimeError(
-                        "Missing streamed DDS mip chunk '{}.{}'".format(
-                            texture_path, mip_number
-                        )
+                        f"Missing streamed DDS mip chunk '{texture_path}.{mip_number}'"
                     )
                 break
             mip_chunks.append(mip_path.read_bytes())
@@ -329,7 +324,7 @@ def _load_material_image(texture_path, color_space):
             if len(base_data) >= 148 and base_data[84:88] == b"DX10":
                 header_size = 148
             if len(base_data) < header_size:
-                raise RuntimeError("Truncated DDS header: {}".format(texture_path))
+                raise RuntimeError(f"Truncated DDS header: {texture_path}")
             with tempfile.NamedTemporaryFile(
                 prefix="cryengine_texture_", suffix=".dds", delete=False
             ) as temporary_file:
@@ -369,9 +364,7 @@ def _load_material_image(texture_path, color_space):
             pixel_count = len(image.pixels)
             if pixel_count != image.size[0] * image.size[1] * 4:
                 raise RuntimeError(
-                    "Blender could not decode DDS pixels for '{}'".format(
-                        texture_path
-                    )
+                    f"Blender could not decode DDS pixels for '{texture_path}'"
                 )
             with tempfile.NamedTemporaryFile(
                 prefix="cryengine_texture_", suffix=".tif", delete=False
@@ -384,9 +377,7 @@ def _load_material_image(texture_path, color_space):
             tiff_data = packed_path.read_bytes()
             if not tiff_data.startswith((b"II*\x00", b"MM\x00*")):
                 raise RuntimeError(
-                    "Blender did not convert DDS '{}' to TIFF".format(
-                        texture_path
-                    )
+                    f"Blender did not convert DDS '{texture_path}' to TIFF"
                 )
 
             converted_image = bpy.data.images.load(
@@ -394,9 +385,7 @@ def _load_material_image(texture_path, color_space):
             )
             if tuple(converted_image.size) != tuple(image.size):
                 raise RuntimeError(
-                    "Blender could not reload converted TIFF for '{}'".format(
-                        texture_path
-                    )
+                    f"Blender could not reload converted TIFF for '{texture_path}'"
                 )
             converted_image.colorspace_settings.name = color_space
             converted_image.name = texture_path.name
@@ -430,11 +419,11 @@ def _load_material_image(texture_path, color_space):
 def _load_bc5_dds_image(texture_path, dds_data):
     header_size = 148
     if len(dds_data) < header_size:
-        raise RuntimeError("Truncated BC5 DDS header: {}".format(texture_path))
+        raise RuntimeError(f"Truncated BC5 DDS header: {texture_path}")
 
     height, width = struct.unpack_from("<II", dds_data, 12)
     if width < 1 or height < 1:
-        raise RuntimeError("Invalid BC5 DDS dimensions: {}".format(texture_path))
+        raise RuntimeError(f"Invalid BC5 DDS dimensions: {texture_path}")
 
     dxgi_format = struct.unpack_from("<I", dds_data, 128)[0]
     signed = dxgi_format == 83
@@ -443,7 +432,7 @@ def _load_bc5_dds_image(texture_path, dds_data):
     required_size = header_size + block_columns * block_rows * 16
     if len(dds_data) < required_size:
         raise RuntimeError(
-            "Truncated BC5 DDS pixel data: {}".format(texture_path)
+            f"Truncated BC5 DDS pixel data: {texture_path}"
         )
 
     pixels = array("f", [0.0]) * (width * height * 4)
@@ -598,7 +587,7 @@ def _read_mtl(mtl_path):
         source = mtl_path.read_text(encoding="utf-8-sig")
     except OSError as exc:
         LOGGER.exception("Unable to parse material file")
-        raise RuntimeError("Could not read MTL '{}': {}".format(mtl_path, exc))
+        raise RuntimeError(f"Could not read MTL '{mtl_path}': {exc}")
     try:
         root = ET.fromstring(source)
     except ET.ParseError as exc:
@@ -618,7 +607,7 @@ def _read_mtl(mtl_path):
             except ET.ParseError:
                 LOGGER.exception("Unable to recover complete MTL material entries")
                 raise RuntimeError(
-                    "Could not parse MTL '{}': {}".format(mtl_path, exc)
+                    f"Could not parse MTL '{mtl_path}': {exc}"
                 )
             LOGGER.warning(
                 "MTL '%s' is incomplete (%s); recovered only the complete "
@@ -628,7 +617,7 @@ def _read_mtl(mtl_path):
         else:
             LOGGER.exception("Unable to parse material file")
             raise RuntimeError(
-                "Could not parse MTL '{}': {}".format(mtl_path, exc)
+                f"Could not parse MTL '{mtl_path}': {exc}"
             )
 
     if root.tag.casefold() == "material":
@@ -640,9 +629,7 @@ def _read_mtl(mtl_path):
 
     definitions = []
     for index, element in enumerate(materials):
-        name = element.get("Name") or "{}_Material_{}".format(
-            mtl_path.stem, index
-        )
+        name = element.get("Name") or f"{mtl_path.stem}_Material_{index}"
         textures = []
         for texture in element.findall("./Textures/Texture"):
             reference = (texture.get("File") or "").strip()
@@ -726,19 +713,17 @@ def _read_cgf(path):
     chunk_index = _cgf_chunk_index(chunks)
     mesh_entries = chunks.get(CHUNK_MESH, [])
     if not mesh_entries:
-        raise RuntimeError("{} has no mesh chunks: {}".format(asset_type, path))
+        raise RuntimeError(f"{asset_type} has no mesh chunks: {path}")
 
     meshes = {}
     for entry in mesh_entries:
         payload, endian, chunk_id, version = entry
         if version not in (0x0800, 0x0801):
             raise RuntimeError(
-                "Unsupported mesh chunk version 0x{:x} in '{}'".format(
-                    version, path
-                )
+                f"Unsupported mesh chunk version 0x{version:x} in '{path}'"
             )
         if len(payload) < MESH_CHUNK_SIZE:
-            raise RuntimeError("Truncated mesh chunk {} in '{}'".format(chunk_id, path))
+            raise RuntimeError(f"Truncated mesh chunk {chunk_id} in '{path}'")
 
         values = struct.unpack_from(endian + "7i16i", payload)
         flags, flags2, vertex_count, index_count, subset_count = values[:5]
@@ -760,12 +745,9 @@ def _read_cgf(path):
             continue
         if vertex_count <= 0 or index_count <= 0 or index_count % 3:
             raise RuntimeError(
-                "Invalid vertex/index counts in mesh chunk {} of '{}': "
-                "flags=0x{:08x}, vertices={}, indices={}, subsets={}, "
-                "stream_ids={}".format(
-                    chunk_id, path, flags, vertex_count, index_count,
-                    subset_count, stream_chunk_ids
-                )
+                f"Invalid vertex/index counts in mesh chunk {chunk_id} of '{path}': "
+                f"flags=0x{flags:08x}, vertices={vertex_count}, indices={index_count}, subsets={subset_count}, "
+                f"stream_ids={stream_chunk_ids}"
             )
         if subsets_chunk_id > 0:
             subset_payload, subset_endian, _, subset_version = _cgf_chunk_by_id(
@@ -774,17 +756,13 @@ def _read_cgf(path):
             )
             if subset_version != 0x0800:
                 raise RuntimeError(
-                    "Unsupported mesh-subset version 0x{:x} in '{}'".format(
-                        subset_version, path
-                    )
+                    f"Unsupported mesh-subset version 0x{subset_version:x} in '{path}'"
                 )
             if len(subset_payload) < 16:
                 raise RuntimeError(
-                    "Truncated mesh-subset chunk {} in '{}'".format(
-                        subsets_chunk_id, path
-                    )
+                    f"Truncated mesh-subset chunk {subsets_chunk_id} in '{path}'"
                 )
-            subset_flags, actual_subset_count = struct.unpack_from(
+            _subset_flags, actual_subset_count = struct.unpack_from(
                 subset_endian + "2i", subset_payload
             )
             subset_record_size = 36
@@ -794,9 +772,7 @@ def _read_cgf(path):
                 or 16 + actual_subset_count * subset_record_size > len(subset_payload)
             ):
                 raise RuntimeError(
-                    "Invalid mesh-subset data in chunk {} of '{}'".format(
-                        subsets_chunk_id, path
-                    )
+                    f"Invalid mesh-subset data in chunk {subsets_chunk_id} of '{path}'"
                 )
         else:
             subset_payload = None
@@ -810,13 +786,9 @@ def _read_cgf(path):
             or index_stream_id <= 0
         ):
             raise RuntimeError(
-                "Non-empty mesh chunk {} in '{}' is missing required streams: "
-                "flags=0x{:08x}, vertices={}, indices={}, position_stream_id={}, "
-                "interleaved_stream_id={}, index_stream_id={}, all_stream_ids={}".format(
-                    chunk_id, path, flags, vertex_count, index_count,
-                    position_stream_id, interleaved_stream_id,
-                    index_stream_id, stream_chunk_ids
-                )
+                f"Non-empty mesh chunk {chunk_id} in '{path}' is missing required streams: "
+                f"flags=0x{flags:08x}, vertices={vertex_count}, indices={index_count}, position_stream_id={position_stream_id}, "
+                f"interleaved_stream_id={interleaved_stream_id}, index_stream_id={index_stream_id}, all_stream_ids={stream_chunk_ids}"
             )
 
         uvs = None
@@ -829,9 +801,7 @@ def _read_cgf(path):
             )
             if position_count != vertex_count or position_size not in (8, 12):
                 raise RuntimeError(
-                    "Unsupported position stream in mesh chunk {} of '{}'".format(
-                        chunk_id, path
-                    )
+                    f"Unsupported position stream in mesh chunk {chunk_id} of '{path}'"
                 )
             vertices = []
             for vertex_index in range(position_count):
@@ -841,7 +811,7 @@ def _read_cgf(path):
                     position_endian + position_format, position_data, offset
                 )
                 if not all(math.isfinite(value) for value in position):
-                    raise RuntimeError("Invalid vertex in '{}'".format(path))
+                    raise RuntimeError(f"Invalid vertex in '{path}'")
                 vertices.append(tuple(
                     value * 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
                     for value in position
@@ -856,8 +826,8 @@ def _read_cgf(path):
             )
             if interleaved_count != vertex_count or interleaved_size != 16:
                 raise RuntimeError(
-                    "Unsupported interleaved vertex stream in mesh chunk {} "
-                    "of '{}'".format(chunk_id, path)
+                    f"Unsupported interleaved vertex stream in mesh chunk {chunk_id} "
+                    f"of '{path}'"
                 )
             vertices = []
             uvs = []
@@ -870,7 +840,7 @@ def _read_cgf(path):
                 uv = position_uv[4:6]
                 if not all(math.isfinite(value) for value in position + uv):
                     raise RuntimeError(
-                        "Invalid interleaved vertex data in '{}'".format(path)
+                        f"Invalid interleaved vertex data in '{path}'"
                     )
                 vertices.append(tuple(
                     value * 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
@@ -883,16 +853,14 @@ def _read_cgf(path):
         )
         if actual_index_count != index_count or index_size not in (2, 4):
             raise RuntimeError(
-                "Unsupported index stream in mesh chunk {} of '{}'".format(
-                    chunk_id, path
-                )
+                f"Unsupported index stream in mesh chunk {chunk_id} of '{path}'"
             )
         index_format = "H" if index_size == 2 else "I"
         indices = struct.unpack(
             index_endian + str(actual_index_count) + index_format, index_data
         )
         if any(index >= vertex_count for index in indices):
-            raise RuntimeError("Mesh index is out of bounds in '{}'".format(path))
+            raise RuntimeError(f"Mesh index is out of bounds in '{path}'")
         faces = [
             tuple(indices[index:index + 3])
             for index in range(0, actual_index_count, 3)
@@ -912,9 +880,7 @@ def _read_cgf(path):
                     or subset_indices % 3
                 ):
                     raise RuntimeError(
-                        "Invalid index range in mesh subset {} of '{}'".format(
-                            subset_index, path
-                        )
+                        f"Invalid index range in mesh subset {subset_index} of '{path}'"
                     )
                 first_face = first_index // 3
                 end_face = (first_index + subset_indices) // 3
@@ -929,9 +895,7 @@ def _read_cgf(path):
             )
             if uv_count != vertex_count or uv_size not in (4, 8):
                 raise RuntimeError(
-                    "Unsupported texcoord stream in mesh chunk {} of '{}'".format(
-                        chunk_id, path
-                    )
+                    f"Unsupported texcoord stream in mesh chunk {chunk_id} of '{path}'"
                 )
             uv_format = "2f" if uv_size == 8 else "2e"
             uvs = [
@@ -948,8 +912,8 @@ def _read_cgf(path):
             )
             if interleaved_count != vertex_count or interleaved_size != 16:
                 raise RuntimeError(
-                    "Unsupported interleaved vertex stream in mesh chunk {} "
-                    "of '{}'".format(chunk_id, path)
+                    f"Unsupported interleaved vertex stream in mesh chunk {chunk_id} "
+                    f"of '{path}'"
                 )
             uvs = [
                 struct.unpack_from(
@@ -964,17 +928,17 @@ def _read_cgf(path):
     for payload, endian, chunk_id, version in chunks.get(CHUNK_NODE, []):
         if version not in (0x0823, 0x0824):
             raise RuntimeError(
-                "Unsupported node chunk version 0x{:x} in '{}'".format(version, path)
+                f"Unsupported node chunk version 0x{version:x} in '{path}'"
             )
         if len(payload) < NODE_CHUNK_HEADER_SIZE:
-            raise RuntimeError("Truncated node chunk {} in '{}'".format(chunk_id, path))
+            raise RuntimeError(f"Truncated node chunk {chunk_id} in '{path}'")
         name = payload[:64].split(b"\0", 1)[0].decode(
             "utf-8", errors="replace"
-        ) or "Node_{}".format(chunk_id)
+        ) or f"Node_{chunk_id}"
         object_id, parent_id = struct.unpack_from(endian + "2i", payload, 64)
         prop_length = struct.unpack_from(endian + "i", payload, 200)[0]
         if prop_length < 0 or NODE_CHUNK_HEADER_SIZE + prop_length > len(payload):
-            raise RuntimeError("Invalid node properties in '{}'".format(path))
+            raise RuntimeError(f"Invalid node properties in '{path}'")
         matrix_values = struct.unpack_from(endian + "16f", payload, 84)
         unit_scale = 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
         matrix_rows = (
@@ -1023,9 +987,7 @@ def _read_cgf(path):
             )
     if not import_nodes:
         raise RuntimeError(
-            "CGF nodes do not reference any importable non-empty meshes: {}".format(
-                path
-            )
+            f"CGF nodes do not reference any importable non-empty meshes: {path}"
         )
     LOGGER.info("CGF contains %d mesh chunk(s) and %d mesh node(s)",
                 len(meshes), len(import_nodes))
@@ -1044,22 +1006,20 @@ def _read_cgf_stream(chunks, chunk_id, path, expected_type, chunk_index=None):
     payload, endian, stream_chunk_id, version = entry
     if version != 0x0800:
         raise RuntimeError(
-            "Unsupported data-stream version 0x{:x} in '{}'".format(version, path)
+            f"Unsupported data-stream version 0x{version:x} in '{path}'"
         )
     if len(payload) < STREAM_CHUNK_HEADER_SIZE:
-        raise RuntimeError("Truncated data-stream chunk in '{}'".format(path))
+        raise RuntimeError(f"Truncated data-stream chunk in '{path}'")
     _, actual_type, count, element_size, _, _ = struct.unpack_from(
         endian + "6i", payload
     )
     if actual_type != expected_type:
         raise RuntimeError(
-            "Unexpected mesh stream type {} in '{}' (expected {})".format(
-                actual_type, path, expected_type
-            )
+            f"Unexpected mesh stream type {actual_type} in '{path}' (expected {expected_type})"
         )
     stream = payload[STREAM_CHUNK_HEADER_SIZE:]
     if count < 0 or element_size <= 0 or count * element_size != len(stream):
-        raise RuntimeError("Invalid mesh data-stream size in '{}'".format(path))
+        raise RuntimeError(f"Invalid mesh data-stream size in '{path}'")
     LOGGER.debug(
         "CGF stream chunk %d: type=%d count=%d element_size=%d bytes=%d endian=%s",
         stream_chunk_id, actual_type, count, element_size, len(stream), endian
@@ -1076,14 +1036,12 @@ def _cgf_chunk_by_id(
             chunk_type, entry = match
             if chunk_type != expected_type:
                 raise RuntimeError(
-                    "{} chunk {} in '{}' has type 0x{:04x}, expected "
-                    "0x{:04x}".format(
-                        description, chunk_id, path, chunk_type, expected_type
-                    )
+                    f"{description} chunk {chunk_id} in '{path}' has type 0x{chunk_type:04x}, expected "
+                    f"0x{expected_type:04x}"
                 )
             return entry
         raise RuntimeError(
-            "Missing {} chunk {} in '{}'".format(description, chunk_id, path)
+            f"Missing {description} chunk {chunk_id} in '{path}'"
         )
 
     for chunk_type, entries in chunks.items():
@@ -1091,14 +1049,12 @@ def _cgf_chunk_by_id(
             if entry[2] == chunk_id:
                 if chunk_type != expected_type:
                     raise RuntimeError(
-                        "{} chunk {} in '{}' has type 0x{:04x}, expected "
-                        "0x{:04x}".format(
-                            description, chunk_id, path, chunk_type, expected_type
-                        )
+                        f"{description} chunk {chunk_id} in '{path}' has type 0x{chunk_type:04x}, expected "
+                        f"0x{expected_type:04x}"
                     )
                 return entry
     raise RuntimeError(
-        "Missing {} chunk {} in '{}'".format(description, chunk_id, path)
+        f"Missing {description} chunk {chunk_id} in '{path}'"
     )
 
 
@@ -1135,7 +1091,7 @@ def _cgf_world_matrix(node, nodes_by_id, world_matrices):
     while current is not None and current["id"] not in world_matrices:
         node_id = current["id"]
         if node_id in seen:
-            raise RuntimeError("Cycle in CGF node hierarchy at node {}".format(node_id))
+            raise RuntimeError(f"Cycle in CGF node hierarchy at node {node_id}")
         seen.add(node_id)
         chain.append(current)
         current = nodes_by_id.get(current["parent_id"])
@@ -1165,23 +1121,21 @@ def _parse_chunks(path):
         data = path.read_bytes()
     except OSError as exc:
         LOGGER.exception("Unable to read asset")
-        raise RuntimeError("Could not read CryEngine asset '{}': {}".format(path, exc))
+        raise RuntimeError(f"Could not read CryEngine asset '{path}': {exc}")
 
     chunks = {}
     if data[:4] == b"CrCh":
         if len(data) < 16:
-            raise RuntimeError("Truncated CryEngine chunk-file header: {}".format(path))
+            raise RuntimeError(f"Truncated CryEngine chunk-file header: {path}")
         version, chunk_count, table_offset = struct.unpack_from("<III", data, 4)
         if version != 0x746:
             raise RuntimeError(
-                "Unsupported CryEngine chunk format 0x{:x} in '{}'".format(
-                    version, path
-                )
+                f"Unsupported CryEngine chunk format 0x{version:x} in '{path}'"
             )
         entry_format = "<HHIII"
         entry_size = struct.calcsize(entry_format)
         if chunk_count > 1000000 or table_offset + chunk_count * entry_size > len(data):
-            raise RuntimeError("Invalid chunk table in '{}'".format(path))
+            raise RuntimeError(f"Invalid chunk table in '{path}'")
         LOGGER.info("Chunk format 0x746, %d chunks, file size %d bytes",
                     chunk_count, len(data))
         for index in range(chunk_count):
@@ -1200,22 +1154,20 @@ def _parse_chunks(path):
             )
     elif data[:6] == b"CryTek":
         if len(data) < 20:
-            raise RuntimeError("Truncated CryEngine chunk-file header: {}".format(path))
+            raise RuntimeError(f"Truncated CryEngine chunk-file header: {path}")
         _, _, version, table_offset = struct.unpack_from("<8sIII", data, 0)
         if version not in (0x744, 0x745):
             raise RuntimeError(
-                "Unsupported legacy CryEngine chunk format 0x{:x} in '{}'".format(
-                    version, path
-                )
+                f"Unsupported legacy CryEngine chunk format 0x{version:x} in '{path}'"
             )
         if table_offset + 4 > len(data):
-            raise RuntimeError("Invalid legacy chunk table in '{}'".format(path))
+            raise RuntimeError(f"Invalid legacy chunk table in '{path}'")
         chunk_count = struct.unpack_from("<I", data, table_offset)[0]
         entry_format = "<IIII" if version == 0x744 else "<IIIII"
         entry_size = struct.calcsize(entry_format)
         entries_offset = table_offset + 4
         if chunk_count > 1000000 or entries_offset + chunk_count * entry_size > len(data):
-            raise RuntimeError("Invalid legacy chunk table in '{}'".format(path))
+            raise RuntimeError(f"Invalid legacy chunk table in '{path}'")
         LOGGER.info("Legacy chunk format 0x%x, %d chunks, file size %d bytes",
                     version, chunk_count, len(data))
 
@@ -1273,9 +1225,7 @@ def _parse_chunks(path):
             )
     else:
         raise RuntimeError(
-            "'{}' is not a supported CryEngine chunk file (expected CrCh or CryTek)".format(
-                path
-            )
+            f"'{path}' is not a supported CryEngine chunk file (expected CrCh or CryTek)"
         )
     LOGGER.info("Parsed %d distinct chunk types from %s", len(chunks), path.name)
     return chunks
@@ -1297,7 +1247,7 @@ def _convert_legacy_chunk_type(chunk_type):
 def _strip_legacy_chunk_header(payload, path, chunk_type, chunk_version, chunk_id):
     data, endian = payload
     if len(data) < 16:
-        raise RuntimeError("Truncated legacy chunk header in '{}'".format(path))
+        raise RuntimeError(f"Truncated legacy chunk header in '{path}'")
     raw_type, raw_version, _, raw_id = struct.unpack_from("<IIII", data, 0)
     if (
         _convert_legacy_chunk_type(raw_type),
@@ -1305,20 +1255,18 @@ def _strip_legacy_chunk_header(payload, path, chunk_type, chunk_version, chunk_i
         raw_id,
     ) != (chunk_type, chunk_version, chunk_id):
         raise RuntimeError(
-            "Legacy chunk header does not match the table in '{}'".format(path)
+            f"Legacy chunk header does not match the table in '{path}'"
         )
     if bool(raw_version & 0x80000000) != (endian == ">"):
         raise RuntimeError(
-            "Legacy chunk endianness does not match its table entry in '{}'".format(
-                path
-            )
+            f"Legacy chunk endianness does not match its table entry in '{path}'"
         )
     return data[16:], endian
 
 
 def _chunk_payload(data, path, offset, size, big_endian):
     if offset > len(data) or size > len(data) - offset:
-        raise RuntimeError("Chunk data is out of bounds in '{}'".format(path))
+        raise RuntimeError(f"Chunk data is out of bounds in '{path}'")
     return data[offset:offset + size], ">" if big_endian else "<"
 
 
@@ -1364,7 +1312,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
     LOGGER.info("Asset root: %s", asset_root or "(automatic path search)")
     if not cdf_path.is_file():
         LOGGER.error("CDF file does not exist: %s", cdf_path)
-        raise FileNotFoundError("CDF file does not exist: {}".format(cdf_path))
+        raise FileNotFoundError(f"CDF file does not exist: {cdf_path}")
 
     asset_root_path = (
         Path(asset_root).expanduser().resolve() if asset_root else None
@@ -1384,12 +1332,11 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
             or chr_path.name.casefold() != expected_chr_name.casefold()
         ):
             raise ValueError(
-                "Selected file must be named '{}' to match the CDF reference"
-                .format(expected_chr_name)
+                f"Selected file must be named '{expected_chr_name}' to match the CDF reference"
             )
         if not chr_path.is_file():
             raise FileNotFoundError(
-                "Selected CHR file does not exist: {}".format(chr_path)
+                f"Selected CHR file does not exist: {chr_path}"
             )
     bones = _read_bones(chr_path)
 
@@ -1431,9 +1378,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
     bpy.context.view_layer.objects.active = armature
     armature.select_set(True)
     print(
-        "Imported CDF '{}' with armature '{}' and {} skin mesh object(s).".format(
-            cdf_path, armature.name, len(imported_meshes)
-        )
+        f"Imported CDF '{cdf_path}' with armature '{armature.name}' and {len(imported_meshes)} skin mesh object(s)."
     )
     LOGGER.info(
         "Import completed successfully: %d bones, %d skin attachments",
@@ -1468,8 +1413,8 @@ def _create_skin_mesh(
                 name, armature.name
             )
             raise RuntimeError(
-                "Skin '{}' has weighted bone '{}' missing from skeleton "
-                "'{}'".format(path, name, armature.name)
+                f"Skin '{path}' has weighted bone '{name}' missing from skeleton "
+                f"'{armature.name}'"
             )
         if index is None:
             LOGGER.info(
@@ -1509,13 +1454,13 @@ def _create_skin_mesh(
                 continue
             if skin_bone >= len(skin_to_rig):
                 raise RuntimeError(
-                    "Skin '{}' references missing bone index {}".format(path, skin_bone)
+                    f"Skin '{path}' references missing bone index {skin_bone}"
                 )
             rig_index = skin_to_rig[skin_bone]
             if rig_index is None:
                 raise RuntimeError(
-                    "Skin '{}' has a weighted bone '{}' missing from skeleton "
-                    "'{}'".format(path, skin_bone_names[skin_bone], armature.name)
+                    f"Skin '{path}' has a weighted bone '{skin_bone_names[skin_bone]}' missing from skeleton "
+                    f"'{armature.name}'"
                 )
             groups[rig_index].add(
                 [vertex_index], weight, "REPLACE"
@@ -1540,21 +1485,21 @@ def _read_cgf_0745_from_chunks(chunks, path):
             mesh_entry = entry
             break
     if mesh_entry is None:
-        raise RuntimeError("No supported render mesh chunk in '{}'".format(path))
+        raise RuntimeError(f"No supported render mesh chunk in '{path}'")
 
     data, endian, _chunk_id, _version = mesh_entry
     path_display = str(path)
     if len(data) < 20:
-        raise RuntimeError("Truncated render mesh header in '{}'".format(path_display))
+        raise RuntimeError(f"Truncated render mesh header in '{path_display}'")
 
-    flags1, flags2, n_verts, n_tverts, n_faces, _vert_anim_id = struct.unpack_from(
+    flags1, _flags2, n_verts, n_tverts, n_faces, _vert_anim_id = struct.unpack_from(
         endian + "2B2x4i", data, 0
     )
     if n_verts <= 0 or n_faces <= 0:
-        raise RuntimeError("Render mesh has no vertices/faces in '{}'".format(path_display))
+        raise RuntimeError(f"Render mesh has no vertices/faces in '{path_display}'")
     if n_tverts not in (0, n_verts):
         raise RuntimeError(
-            "Render mesh UV count does not match vertex count in '{}'".format(path_display)
+            f"Render mesh UV count does not match vertex count in '{path_display}'"
         )
 
     pos = 20
@@ -1562,7 +1507,7 @@ def _read_cgf_0745_from_chunks(chunks, path):
     scale = BLENDER_UNITS_PER_CRYENGINE_METER
     for _ in range(n_verts):
         if pos + 24 > len(data):
-            raise RuntimeError("Truncated render mesh vertices in '{}'".format(path_display))
+            raise RuntimeError(f"Truncated render mesh vertices in '{path_display}'")
         px, py, pz, _nx, _ny, _nz = struct.unpack_from(endian + "6f", data, pos)
         pos += 24
         vertices.append((px * scale, py * scale, pz * scale))
@@ -1571,24 +1516,24 @@ def _read_cgf_0745_from_chunks(chunks, path):
     face_material_ids = []
     for _ in range(n_faces):
         if pos + 16 > len(data):
-            raise RuntimeError("Truncated render mesh faces in '{}'".format(path_display))
+            raise RuntimeError(f"Truncated render mesh faces in '{path_display}'")
         v0, v1, v2, material_id = struct.unpack_from(endian + "4i", data, pos)
         pos += 16
         if any(index < 0 or index >= n_verts for index in (v0, v1, v2)):
-            raise RuntimeError("Render mesh face index out of bounds in '{}'".format(path_display))
+            raise RuntimeError(f"Render mesh face index out of bounds in '{path_display}'")
         faces.append((v0, v1, v2))
         face_material_ids.append(material_id)
 
     topology_len = n_verts * 4
     if pos + topology_len > len(data):
-        raise RuntimeError("Truncated render mesh topology ids in '{}'".format(path_display))
+        raise RuntimeError(f"Truncated render mesh topology ids in '{path_display}'")
     pos += topology_len
 
     skin_uvs = None
     if n_tverts:
         uv_len = n_tverts * 8
         if pos + uv_len > len(data):
-            raise RuntimeError("Truncated render mesh UVs in '{}'".format(path_display))
+            raise RuntimeError(f"Truncated render mesh UVs in '{path_display}'")
         skin_uvs = [
             struct.unpack_from(endian + "2f", data, pos + index * 8)
             for index in range(n_tverts)
@@ -1599,14 +1544,14 @@ def _read_cgf_0745_from_chunks(chunks, path):
     if flags1 & 0x01:
         for vertex_index in range(n_verts):
             if pos + 4 > len(data):
-                raise RuntimeError("Truncated render mesh bone links in '{}'".format(path_display))
+                raise RuntimeError(f"Truncated render mesh bone links in '{path_display}'")
             num_links, = struct.unpack_from(endian + "i", data, pos)
             pos += 4
             if num_links < 0:
-                raise RuntimeError("Invalid bone link count in '{}'".format(path_display))
+                raise RuntimeError(f"Invalid bone link count in '{path_display}'")
             for _ in range(num_links):
                 if pos + 20 > len(data):
-                    raise RuntimeError("Truncated bone links in '{}'".format(path_display))
+                    raise RuntimeError(f"Truncated bone links in '{path_display}'")
                 bone_id, _off_x, _off_y, _off_z, blending = struct.unpack_from(
                     endian + "i3ff", data, pos
                 )
@@ -1669,7 +1614,7 @@ def _read_skin(path):
 
     vertex_data = vertex_payload[COMPILED_SKIN_VERTEX_HEADER_SIZE:]
     if not vertex_data or len(vertex_data) % COMPILED_SKIN_VERTEX_SIZE:
-        raise RuntimeError("Unexpected compiled skin-vertex size in '{}'".format(path))
+        raise RuntimeError(f"Unexpected compiled skin-vertex size in '{path}'")
     material_name = _compiled_material_name(chunks)
     vertices, influences = [], []
     count = len(vertex_data) // COMPILED_SKIN_VERTEX_SIZE
@@ -1680,7 +1625,7 @@ def _read_skin(path):
         bone_ids = struct.unpack_from(vertex_endian + "4H", record, 36)
         weights = struct.unpack_from(vertex_endian + "4f", record, 44)
         if not all(math.isfinite(value) for value in position + weights):
-            raise RuntimeError("Invalid vertex data in '{}'".format(path))
+            raise RuntimeError(f"Invalid vertex data in '{path}'")
         vertices.append(tuple(value * BLENDER_UNITS_PER_CRYENGINE_METER
                               for value in position))
         influences.append(tuple(zip(bone_ids, weights)))
@@ -1689,14 +1634,14 @@ def _read_skin(path):
     if remainder:
         padding = face_payload[-remainder:]
         if remainder > 3 or any(padding):
-            raise RuntimeError("Unexpected compiled face size in '{}'".format(path))
+            raise RuntimeError(f"Unexpected compiled face size in '{path}'")
         face_payload = face_payload[:-remainder]
     faces = [
         struct.unpack_from(face_endian + "3H", face_payload, offset)
         for offset in range(0, len(face_payload), 6)
     ]
     if any(index >= count for face in faces for index in face):
-        raise RuntimeError("Skin face index is out of bounds in '{}'".format(path))
+        raise RuntimeError(f"Skin face index is out of bounds in '{path}'")
 
     skin_uvs = None
     face_material_ids = [0] * len(faces)
@@ -1705,13 +1650,11 @@ def _read_skin(path):
         mesh_payload, mesh_endian, mesh_chunk_id, mesh_version = mesh_entries[0]
         if mesh_version not in (0x0800, 0x0801):
             raise RuntimeError(
-                "Unsupported skin mesh version 0x{:x} in '{}'".format(
-                    mesh_version, path
-                )
+                f"Unsupported skin mesh version 0x{mesh_version:x} in '{path}'"
             )
         if len(mesh_payload) < struct.calcsize(mesh_endian + "7i16i"):
             raise RuntimeError(
-                "Truncated skin mesh chunk {} in '{}'".format(mesh_chunk_id, path)
+                f"Truncated skin mesh chunk {mesh_chunk_id} in '{path}'"
             )
         mesh_values = struct.unpack_from(mesh_endian + "7i16i", mesh_payload)
         external_vertex_count = mesh_values[2]
@@ -1731,9 +1674,7 @@ def _read_skin(path):
             or position_size not in (8, 12)
         ):
             raise RuntimeError(
-                "Unsupported position stream in skin mesh chunk {} of '{}'".format(
-                    mesh_chunk_id, path
-                )
+                f"Unsupported position stream in skin mesh chunk {mesh_chunk_id} of '{path}'"
             )
 
         index_data, index_endian, actual_index_count, index_size = _read_cgf_stream(
@@ -1746,16 +1687,14 @@ def _read_skin(path):
             or index_size not in (2, 4)
         ):
             raise RuntimeError(
-                "Unsupported index stream in skin mesh chunk {} of '{}'".format(
-                    mesh_chunk_id, path
-                )
+                f"Unsupported index stream in skin mesh chunk {mesh_chunk_id} of '{path}'"
             )
         index_format = "H" if index_size == 2 else "I"
         external_indices = struct.unpack(
             index_endian + str(actual_index_count) + index_format, index_data
         )
         if any(index >= external_vertex_count for index in external_indices):
-            raise RuntimeError("Skin mesh index is out of bounds in '{}'".format(path))
+            raise RuntimeError(f"Skin mesh index is out of bounds in '{path}'")
         external_faces = [
             tuple(external_indices[index:index + 3])
             for index in range(0, actual_index_count, 3)
@@ -1768,7 +1707,7 @@ def _read_skin(path):
         if len(ext_to_int_payload) != external_vertex_count * 2:
             raise RuntimeError(
                 "External-to-internal vertex map does not match mesh vertex "
-                "count in '{}'".format(path)
+                f"count in '{path}'"
             )
         ext_to_int = struct.unpack(
             ext_to_int_endian + str(external_vertex_count) + "H",
@@ -1777,7 +1716,7 @@ def _read_skin(path):
         if any(index >= count for index in ext_to_int):
             raise RuntimeError(
                 "Skin external-to-internal map references an invalid vertex "
-                "in '{}'".format(path)
+                f"in '{path}'"
             )
         external_vertices = [vertices[index] for index in ext_to_int]
         external_influences = [influences[index] for index in ext_to_int]
@@ -1789,9 +1728,7 @@ def _read_skin(path):
             )
             if uv_count != external_vertex_count or uv_size not in (4, 8):
                 raise RuntimeError(
-                    "Unsupported texcoord stream in skin mesh chunk {} of '{}'".format(
-                        mesh_chunk_id, path
-                    )
+                    f"Unsupported texcoord stream in skin mesh chunk {mesh_chunk_id} of '{path}'"
                 )
             uv_format = "2f" if uv_size == 8 else "2e"
             skin_uvs = [
@@ -1806,25 +1743,21 @@ def _read_skin(path):
             )
             if subset_version != 0x0800 or len(subset_payload) < 16:
                 raise RuntimeError(
-                    "Unsupported or truncated skin mesh-subset chunk in '{}'".format(
-                        path
-                    )
+                    f"Unsupported or truncated skin mesh-subset chunk in '{path}'"
                 )
             _, actual_subset_count = struct.unpack_from(
                 subset_endian + "2i", subset_payload
             )
             if actual_subset_count != subset_count:
                 raise RuntimeError(
-                    "Skin mesh subset count does not match its header in '{}'".format(
-                        path
-                    )
+                    f"Skin mesh subset count does not match its header in '{path}'"
                 )
             face_material_ids = [0] * len(external_faces)
             for subset_index in range(actual_subset_count):
                 offset = 16 + subset_index * 36
                 if offset + 36 > len(subset_payload):
                     raise RuntimeError(
-                        "Truncated skin mesh-subset data in '{}'".format(path)
+                        f"Truncated skin mesh-subset data in '{path}'"
                     )
                 first_index, subset_indices, _, _, material_id = struct.unpack_from(
                     subset_endian + "5i", subset_payload, offset
@@ -1837,9 +1770,7 @@ def _read_skin(path):
                     or subset_indices % 3
                 ):
                     raise RuntimeError(
-                        "Invalid index range in skin mesh subset {} of '{}'".format(
-                            subset_index, path
-                        )
+                        f"Invalid index range in skin mesh subset {subset_index} of '{path}'"
                     )
                 first_face = first_index // 3
                 end_face = (first_index + subset_indices) // 3
@@ -1880,8 +1811,8 @@ def _single_chunk(chunks, chunk_type, path, description):
     matches = chunks.get(chunk_type, [])
     if not matches:
         raise RuntimeError(
-            "'{}' has no {} chunk; mesh data may be stripped or the format "
-            "may be unsupported".format(path, description)
+            f"'{path}' has no {description} chunk; mesh data may be stripped or the format "
+            "may be unsupported"
         )
     return matches[0][:2]
 
@@ -1893,10 +1824,10 @@ def _read_bones(path):
         chunks, CHUNK_COMPILED_BONES, path, "compiled bones"
     )
     if len(payload) < COMPILED_BONE_HEADER_SIZE:
-        raise RuntimeError("Truncated compiled-bone chunk in '{}'".format(path))
+        raise RuntimeError(f"Truncated compiled-bone chunk in '{path}'")
     bone_data = payload[COMPILED_BONE_HEADER_SIZE:]
     if not bone_data or len(bone_data) % COMPILED_BONE_SIZE:
-        raise RuntimeError("Unexpected compiled-bone record size in '{}'".format(path))
+        raise RuntimeError(f"Unexpected compiled-bone record size in '{path}'")
 
     bones = []
     count = len(bone_data) // COMPILED_BONE_SIZE
@@ -1909,7 +1840,7 @@ def _read_bones(path):
         parent_offset = struct.unpack_from(endian + "i", record, 572)[0]
         parent_index = index + parent_offset if parent_offset else -1
         if not name or parent_index < -1 or parent_index >= count or parent_index == index:
-            raise RuntimeError("Invalid compiled bone {} in '{}'".format(index, path))
+            raise RuntimeError(f"Invalid compiled bone {index} in '{path}'")
         transform = struct.unpack_from(endian + "12f", record, 264)
         bones.append({"name": name, "parent": parent_index, "matrix": transform})
         LOGGER.debug(
@@ -1922,7 +1853,7 @@ def _read_bones(path):
         visited = {index}
         while parent_index >= 0:
             if parent_index in visited:
-                raise RuntimeError("Bone hierarchy cycle in '{}'".format(path))
+                raise RuntimeError(f"Bone hierarchy cycle in '{path}'")
             visited.add(parent_index)
             parent_index = bones[parent_index]["parent"]
     LOGGER.info("Read %d bones from %s", len(bones), path.name)
@@ -1962,9 +1893,7 @@ def _resolve_asset(reference, cdf_dir, asset_root):
             return resolved
     checked = ", ".join(str(candidate) for candidate in candidates)
     raise FileNotFoundError(
-        "CDF reference '{}' was not found. Checked: {}".format(
-            reference, checked
-        )
+        f"CDF reference '{reference}' was not found. Checked: {checked}"
     )
 
 
@@ -2061,11 +1990,11 @@ def _read_cdf(cdf_path):
         root = ET.parse(str(cdf_path)).getroot()
     except (ET.ParseError, OSError) as exc:
         LOGGER.exception("Unable to parse CDF XML")
-        raise RuntimeError("Could not read CDF '{}': {}".format(cdf_path, exc))
+        raise RuntimeError(f"Could not read CDF '{cdf_path}': {exc}")
 
     model = root.find("./Model")
     if model is None or not model.get("File"):
-        raise RuntimeError("CDF has no Model File reference: {}".format(cdf_path))
+        raise RuntimeError(f"CDF has no Model File reference: {cdf_path}")
 
     attachments = []
     attachment_list = root.find("./AttachmentList")
@@ -2090,7 +2019,7 @@ def import_skin(skin_file, asset_root=None):
 
     skin_path = Path(skin_file).expanduser().resolve()
     if not skin_path.is_file():
-        raise FileNotFoundError("SKIN file does not exist: {}".format(skin_path))
+        raise FileNotFoundError(f"SKIN file does not exist: {skin_path}")
 
     chunks = _parse_chunks(skin_path)
     has_compiled_skin = (
@@ -2123,7 +2052,7 @@ def import_skin(skin_file, asset_root=None):
                 0.0, 0.0, 1.0, 0.0,
             )
             bones = [
-                {"name": "Bone{}".format(index), "parent": -1, "matrix": identity}
+                {"name": f"Bone{index}", "parent": -1, "matrix": identity}
                 for index in range(max_bone_id + 1)
             ]
 
@@ -2139,8 +2068,8 @@ def import_skin(skin_file, asset_root=None):
         )
     else:
         raise RuntimeError(
-            "'{}' has no supported skin chunks; mesh data may be stripped or "
-            "the format may be unsupported".format(skin_path)
+            f"'{skin_path}' has no supported skin chunks; mesh data may be stripped or "
+            "the format may be unsupported"
         )
 
     collection = _create_collection(skin_path.stem)

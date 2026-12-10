@@ -9,11 +9,11 @@ from time import process_time
 import bpy
 from mathutils import Matrix
 
+from .. import utils
 from ..core import exceptions
 from ..core.logger import bcPrint
-from ..engine.compiler import RCInstance
 from ..engine import udp
-from .. import utils
+from ..engine.compiler import RCInstance
 from .dae_base import CrytekDaeExporterBase
 
 
@@ -84,9 +84,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                         or object_.material_slots[index].material is None
                     ):
                         raise exceptions.BCryException(
-                            "Mesh {!r} has faces using empty material slot {}.".format(
-                                object_.name, index + 1
-                            )
+                            f"Mesh {object_.name!r} has faces using empty material slot {index + 1}."
                         )
 
         utils.clean_file(self._config.export_selected_nodes)
@@ -250,9 +248,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         layer = layers.get(attribute.name)
         if layer is None:
             raise exceptions.BCryException(
-                "Cannot read color attribute {!r} on mesh {!r}.".format(
-                    attribute.name, object_.name
-                )
+                f"Cannot read color attribute {attribute.name!r} on mesh {object_.name!r}."
             )
         return layer, attribute.domain
 
@@ -297,9 +293,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         material_slots = self._m_exporter.get_material_slots_for_object(object_)
         if any(face.material_index not in material_slots for face in bmesh_.faces):
             raise exceptions.BCryException(
-                "Mesh {!r} has faces without an exportable material.".format(
-                    object_.name
-                )
+                f"Mesh {object_.name!r} has faces without an exportable material."
             )
 
         for current_material_index, (_, materialname) in material_slots.items():
@@ -310,7 +304,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
             for face in bmesh_.faces:
                 norm_uv_indices = {}
-                for index in range(0, len(face.verts)):
+                for index in range(len(face.verts)):
                     # Direct integer indexing instead of cast-to-string operations
                     norm_uv_indices[face.verts[index].index] = normal_uv_index + index
 
@@ -628,10 +622,8 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 matrix = parent_matrix.inverted() @ matrix
             except ValueError as error:
                 raise exceptions.BCryException(
-                    "Cannot preserve the relative transform of {!r}: "
-                    "export parent {!r} has zero scale.".format(
-                        object_.name, parent_object.name
-                    )
+                    f"Cannot preserve the relative transform of {object_.name!r}: "
+                    f"export parent {parent_object.name!r} has zero scale."
                 ) from error
 
         location, rotation, scale = matrix.decompose()
@@ -646,11 +638,9 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             for column in range(4)
         ):
             raise exceptions.BCryException(
-                "Cannot preserve the relative transform of {!r}: "
+                f"Cannot preserve the relative transform of {object_.name!r}: "
                 "shear is not supported by Resource Compiler. "
-                "Apply parent rotation/scale before exporting.".format(
-                    object_.name
-                )
+                "Apply parent rotation/scale before exporting."
             )
         self._write_transforms(object_, node, matrix)
 
@@ -945,7 +935,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         properties = self._doc.createElement("properties")
 
         udp_list = ""
-        for key in object_.keys():
+        for key in object_.keys():  # noqa: SIM118 - Blender ID properties, not a dict
             if udp.is_user_defined_property(key):
                 udp_list = f"{udp_list}{key}={object_[key]}\n"
 
@@ -984,8 +974,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
             # Physic bones typically have a name ending in "_Phys"
             pose_bone_name = bone.name
-            if pose_bone_name.endswith("_Phys"):
-                pose_bone_name = pose_bone_name[:-5]
+            pose_bone_name = pose_bone_name.removesuffix("_Phys")
 
             pose_bone = armature.pose.bones.get(pose_bone_name)
             if pose_bone is None:

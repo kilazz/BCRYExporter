@@ -7,7 +7,7 @@ if "bpy" in locals():
     import importlib
 
     # Explicitly import submodules into current namespace before reloading to prevent NameError on script reloads
-    from . import icons, properties, config, logger, exceptions
+    from . import config, exceptions, icons, logger, properties
 
     importlib.reload(icons)
     importlib.reload(properties)
@@ -16,7 +16,8 @@ if "bpy" in locals():
     importlib.reload(exceptions)
 else:
     import bpy  # noqa: F401
-    from . import icons, properties, config, logger, exceptions
+
+    from . import config, exceptions, icons, logger, properties
 
 
 def register():

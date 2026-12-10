@@ -1,4 +1,3 @@
-# ruff: noqa: F403, F405
 # ------------------------------------------------------------------------------
 # Name:        utils/__init__.py
 # Purpose:     Unified package interface for BCRY Exporter utilities
@@ -34,9 +33,7 @@ from .scene_state import *
 
 def register():
     """No Blender class registration needed for pure Python helper utilities."""
-    pass
 
 
 def unregister():
     """No Blender class unregistration needed for pure Python helper utilities."""
-    pass
