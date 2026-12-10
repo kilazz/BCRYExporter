@@ -7,6 +7,7 @@ import importlib
 
 MODULE_NAMES = (
     "export_ops",
+    "validation_ops",
     "mesh_ops",
     "bone_ops",
     "material_ops",

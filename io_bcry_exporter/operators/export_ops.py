@@ -23,6 +23,31 @@ from ..exporter import dae_animation as export_animations
 from ..exporter import dae_geometry as export
 
 
+def _run_export_check(operator):
+    """Run the CryTools Export Check and return True when export must be cancelled."""
+    if not getattr(operator, "export_check", False):
+        return False
+
+    from ..exporter.validation import blocking_issues, validate_scene
+
+    issues = validate_scene(
+        selected_only=getattr(operator, "export_selected_nodes", False)
+    )
+    for issue in issues:
+        bcPrint(issue.format(), "error" if issue.blocking else "warning")
+
+    blocking = blocking_issues(issues)
+    if not blocking:
+        return False
+
+    message = (
+        f"Export Check found {len(blocking)} blocking issue(s) and "
+        f"{len(issues) - len(blocking)} warning(s). See console for details."
+    )
+    operator.report({"WARNING"}, message)
+    return True
+
+
 class PathSelectTemplate(ExportHelper):
     """Abstract template helper to handle directory and file picker transactions."""
 
@@ -443,6 +468,11 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         description="Apply all modifiers for objects before exporting.",
         default=True,
     )
+    export_check: BoolProperty(
+        name="Run Export Check",
+        description="Validate export nodes with CryTools Export Check before compiling.",
+        default=True,
+    )
     merge_all_nodes: BoolProperty(
         name="Merge All Nodes",
         description=constants.DESCRIPTIONS["merge_all_nodes"],
@@ -546,6 +576,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
             attributes = (
                 "filepath",
                 "apply_modifiers",
+                "export_check",
                 "merge_all_nodes",
                 "export_selected_nodes",
                 "custom_normals",
@@ -577,8 +608,11 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
 
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug", True)
+        if _run_export_check(self):
+            return {"CANCELLED"}
 
         Configuration.apply_modifiers = self.apply_modifiers
+        Configuration.export_check = self.export_check
         Configuration.merge_all_nodes = self.merge_all_nodes
         Configuration.export_selected_nodes = self.export_selected_nodes
         Configuration.custom_normals = self.custom_normals
@@ -625,6 +659,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
             return {"FINISHED"}
 
         self.apply_modifiers = Configuration.apply_modifiers
+        self.export_check = Configuration.export_check
         self.merge_all_nodes = Configuration.merge_all_nodes
         self.export_selected_nodes = Configuration.export_selected_nodes
         self.custom_normals = Configuration.custom_normals
@@ -656,6 +691,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="General", icon="WORLD")
         box.prop(self, "apply_modifiers")
+        box.prop(self, "export_check")
         box.prop(self, "merge_all_nodes")
         box.prop(self, "export_selected_nodes")
         box.prop(self, "custom_normals")
@@ -813,6 +849,11 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         description="Apply all modifiers for objects before exporting.",
         default=True,
     )
+    export_check: BoolProperty(
+        name="Run Export Check",
+        description="Validate export nodes with CryTools Export Check before compiling.",
+        default=True,
+    )
     merge_all_nodes: BoolProperty(
         name="Merge All Nodes",
         description=constants.DESCRIPTIONS["merge_all_nodes"],
@@ -916,6 +957,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
             attributes = (
                 "filepath",
                 "apply_modifiers",
+                "export_check",
                 "merge_all_nodes",
                 "export_selected_nodes",
                 "custom_normals",
@@ -947,9 +989,12 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
 
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug", True)
+        if _run_export_check(self):
+            return {"CANCELLED"}
         self.filepath = bpy.path.abspath("//")
 
         Configuration.apply_modifiers = self.apply_modifiers
+        Configuration.export_check = self.export_check
         Configuration.merge_all_nodes = self.merge_all_nodes
         Configuration.export_selected_nodes = self.export_selected_nodes
         Configuration.custom_normals = self.custom_normals
@@ -996,6 +1041,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
             return {"FINISHED"}
 
         self.apply_modifiers = Configuration.apply_modifiers
+        self.export_check = Configuration.export_check
         self.merge_all_nodes = Configuration.merge_all_nodes
         self.export_selected_nodes = Configuration.export_selected_nodes
         self.custom_normals = Configuration.custom_normals
@@ -1027,6 +1073,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="General", icon="WORLD")
         box.prop(self, "apply_modifiers")
+        box.prop(self, "export_check")
         box.prop(self, "merge_all_nodes")
         box.prop(self, "export_selected_nodes")
         box.prop(self, "custom_normals")

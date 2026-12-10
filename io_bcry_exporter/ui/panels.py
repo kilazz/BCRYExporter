@@ -376,6 +376,7 @@ class BCRY_PT_export_panel(View3DPanel, bpy.types.Panel):
             text="Export Animations",
             icon="RENDER_ANIMATION",
         )
+        col.operator("bcry.export_check", text="Export Check", icon="CHECKMARK")
         col.separator()
 
         # Access the global custom icon from our core module with a safe fallback

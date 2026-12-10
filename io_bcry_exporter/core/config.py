@@ -34,6 +34,7 @@ class __Configuration:
         "GAME_DIR": r"",
         "LEGACY_RC": False,
         "APPLY_MODIFIERS": True,
+        "EXPORT_CHECK": True,
         "MERGE_ALL_NODES": False,
         "EXPORT_SELECTED_NODES": False,
         "CUSTOM_NORMALS": True,
