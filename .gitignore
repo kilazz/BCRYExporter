@@ -7,3 +7,4 @@ __pycache__/
 *.code-workspace
 *.blend1
 *.ruff_cache/
+*.import.log
