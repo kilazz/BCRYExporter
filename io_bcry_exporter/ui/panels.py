@@ -213,13 +213,6 @@ class BCRY_PT_bone_utilities_panel(View3DPanel, bpy.types.Panel):
             icon="ARMATURE_DATA",
         )
 
-        row = col.row()
-        row.operator(
-            "bcry.rebuild_armature",
-            text="Rebuild armature",
-            icon="OUTLINER_DATA_ARMATURE",
-        )
-
 
 class BCRY_PT_mesh_utilities_panel(View3DPanel, bpy.types.Panel):
     bl_label = "Mesh Utilities"

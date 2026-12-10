@@ -1110,19 +1110,6 @@ class BCRY_OT_clear_skeleton_physics(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class BCRY_OT_rebuild_armature(bpy.types.Operator):
-    """Rebuild armature to fix export errors."""
-
-    bl_label = "Rebuild armature"
-    bl_idname = "bcry.rebuild_armature"
-    bl_options = {"REGISTER", "UNDO"}
-
-    def execute(self, context):
-        armature = context.active_object
-        utils.rebuild_armature(armature)
-        return {"FINISHED"}
-
-
 class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
     """Aligns bone tails to child heads to visually fix imported skeletons"""
 
@@ -1258,7 +1245,6 @@ classes = (
     BCRY_OT_add_primitive_mesh,
     BCRY_OT_physicalize_skeleton,
     BCRY_OT_clear_skeleton_physics,
-    BCRY_OT_rebuild_armature,
     BCRY_OT_fix_bone_orientations,
     BCRY_OT_prepare_biped_skeleton,
 )

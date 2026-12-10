@@ -6,38 +6,56 @@
 import bpy
 import bmesh
 
+_export_meshes = {}
+
 
 def get_bmesh(object_, apply_modifiers=False):
-    """Retrieves a BMesh representation of a mesh object.
-
-    Temporarily applies edge split operators to bridge the Blender 4.1+
-    'Smooth by Angle' modifier behavior to standard CryEngine-compatible geometries.
-    """
-    # Ensure object is active to set context safely
+    """Retrieves a BMesh representation of a mesh object."""
     bpy.context.view_layer.objects.active = object_
 
-    # Smooth by Angle workaround
     bcry_split_modifier(object_)
 
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-
-    if apply_modifiers:
-        object_eval = object_.evaluated_get(depsgraph)
-        mesh = object_eval.to_mesh()
+    mesh_owner = None
+    bmesh_ = None
+    try:
+        if apply_modifiers:
+            bpy.context.view_layer.update()
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            mesh_owner = object_.evaluated_get(depsgraph)
+        else:
+            mesh_owner = object_
+        mesh = mesh_owner.to_mesh()
+        _export_meshes[object_] = (mesh_owner, mesh)
         bmesh_ = bmesh.new()
         bmesh_.from_mesh(mesh)
-    else:
-        mesh = object_.to_mesh()
-        bmesh_ = bmesh.new()
-        bmesh_.from_mesh(mesh)
-
-    return bmesh_
+        return bmesh_
+    except Exception:
+        if bmesh_ is not None:
+            bmesh_.free()
+        if mesh_owner is not None:
+            mesh_owner.to_mesh_clear()
+        _export_meshes.pop(object_, None)
+        remove_bcry_split_modifier(object_)
+        raise
 
 
 def clear_bmesh(object_, bmesh_):
     """Disposes of the allocated BMesh and restores the original modifier layout."""
-    remove_bcry_split_modifier(object_)
-    object_.to_mesh_clear()
+    try:
+        bmesh_.free()
+    finally:
+        state = _export_meshes.pop(object_, None)
+        try:
+            if state is not None:
+                state[0].to_mesh_clear()
+        finally:
+            remove_bcry_split_modifier(object_)
+
+
+def get_export_mesh(object_):
+    """Returns the cached evaluated mesh for the object."""
+    state = _export_meshes.get(object_)
+    return state[1] if state is not None else object_.data
 
 
 def bcry_split_modifier(object_):

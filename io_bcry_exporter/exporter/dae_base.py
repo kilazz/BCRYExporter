@@ -106,11 +106,21 @@ class CrytekDaeExporterBase:
     # Transformation Utilities
     # ------------------------------------------------------------------------------
 
-    def _write_transforms(self, object_, node):
-        """Appends raw Translation, Rotation (XYZ), and Scale coordinates to visual scene nodes."""
-        trans = self._create_translation_node(object_)
-        rotx, roty, rotz = self._create_rotation_node(object_)
-        scale = self._create_scale_node(object_)
+    def _write_transforms(self, object_, node, matrix=None):
+        """Appends Translation, Rotation (XYZ), and Scale coordinates to visual scene nodes."""
+        if matrix is None:
+            location = object_.location
+            rotation = object_.rotation_euler
+            scale = object_.scale
+        else:
+            location, rotation, scale = matrix.decompose()
+            rotation = rotation.to_euler("XYZ")
+
+        trans = self._create_translation_node(object_, location)
+        rotx, roty, rotz = self._create_rotation_node(object_, rotation)
+        scale = self._create_scale_node(
+            object_, scale if matrix is not None else None
+        )
 
         node.appendChild(trans)
         node.appendChild(rotx)
@@ -118,21 +128,23 @@ class CrytekDaeExporterBase:
         node.appendChild(rotz)
         node.appendChild(scale)
 
-    def _create_translation_node(self, object_):
+    def _create_translation_node(self, object_, location=None):
         """Assembles <translate> XML element nodes."""
         trans = self._doc.createElement("translate")
         trans.setAttribute("sid", "translation")
+        values = object_.location if location is None else location
         trans_text = self._doc.createTextNode(
-            "{:f} {:f} {:f}".format(*object_.location)
+            "{:f} {:f} {:f}".format(*values)
         )
         trans.appendChild(trans_text)
         return trans
 
-    def _create_rotation_node(self, object_):
+    def _create_rotation_node(self, object_, rotation=None):
         """Assembles <rotate> XML element nodes for standard XYZ axis orders."""
-        rotz = self._write_rotation("z", "0 0 1 {:f}", object_.rotation_euler[2])
-        roty = self._write_rotation("y", "0 1 0 {:f}", object_.rotation_euler[1])
-        rotx = self._write_rotation("x", "1 0 0 {:f}", object_.rotation_euler[0])
+        rotation = object_.rotation_euler if rotation is None else rotation
+        rotz = self._write_rotation("z", "0 0 1 {:f}", rotation[2])
+        roty = self._write_rotation("y", "0 1 0 {:f}", rotation[1])
+        rotx = self._write_rotation("x", "1 0 0 {:f}", rotation[0])
         return rotz, roty, rotx
 
     def _write_rotation(self, axis, text_format, rotation):
@@ -145,12 +157,16 @@ class CrytekDaeExporterBase:
         rot.appendChild(rot_text)
         return rot
 
-    def _create_scale_node(self, object_):
+    def _create_scale_node(self, object_, values=None):
         """Assembles <scale> XML element nodes."""
         scale = self._doc.createElement("scale")
         scale.setAttribute("sid", "scale")
         scale_text = self._doc.createTextNode(
-            utils.floats_to_string(object_.scale, " ", "%s")
+            utils.floats_to_string(
+                object_.scale if values is None else values,
+                " ",
+                "%s" if values is None else "%.9g",
+            )
         )
         scale.appendChild(scale_text)
         return scale

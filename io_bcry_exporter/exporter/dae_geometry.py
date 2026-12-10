@@ -27,6 +27,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
     def export(self):
         """Executes the complete geometry compilation pass writing DAE structures to disk."""
         self._prepare_for_export()
+        self._snapshot_origin_transforms()
 
         root_element = self._doc.createElement("collada")
         root_element.setAttribute(
@@ -195,9 +196,13 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 break
 
         if self._config.custom_normals:
-            float_normals = utils.get_custom_normals(
-                bmesh_, use_edge_angle, split_angle
-            )
+            mesh = utils.get_export_mesh(object_)
+            float_normals = [
+                component
+                for face in bmesh_.faces
+                for index in mesh.polygons[face.index].loop_indices
+                for component in mesh.corner_normals[index].vector
+            ]
         else:
             float_normals = utils.get_normal_array(
                 bmesh_, use_edge_angle, use_edge_sharp, split_angle
@@ -226,31 +231,50 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         source = utils.write_source(id_, "float", float_uvs, "ST")
         mesh_node.appendChild(source)
 
+    def _get_vertex_color_layer(self, object_, bmesh_):
+        """Resolves the active color attribute, including POINT/CORNER domains."""
+        mesh = utils.get_export_mesh(object_)
+        attribute = mesh.color_attributes.active_color
+        if attribute is None:
+            return None
+        layers = (
+            bmesh_.loops.layers
+            if attribute.domain == "CORNER"
+            else bmesh_.verts.layers
+        )
+        layers = (
+            layers.color
+            if attribute.data_type == "BYTE_COLOR"
+            else layers.float_color
+        )
+        layer = layers.get(attribute.name)
+        if layer is None:
+            raise exceptions.BCryException(
+                "Cannot read color attribute {!r} on mesh {!r}.".format(
+                    attribute.name, object_.name
+                )
+            )
+        return layer, attribute.domain
+
     def _write_vertex_colors(self, object_, bmesh_, mesh_node, geometry_name):
-        """Assembles vertex colors, mapping custom visual element alphas."""
+        """Assembles vertex colors, supporting corner/point and byte/float attributes."""
         float_colors = []
         alpha_found = False
 
-        active_layer = bmesh_.loops.layers.color.active
-        if object_.data.vertex_colors:
+        color_layer = self._get_vertex_color_layer(object_, bmesh_)
+        if color_layer is not None:
+            active_layer, domain = color_layer
             if active_layer.name.lower() == "alpha":
                 alpha_found = True
-                for vert in bmesh_.verts:
-                    loop = vert.link_loops[0]
-                    color = loop[active_layer]
-                    alpha_color = (color[0] + color[1] + color[2]) / 3.0
-                    float_colors.extend([1.0, 1.0, 1.0, alpha_color])
-            else:
-                for vert in bmesh_.verts:
-                    if len(vert.link_loops) == 0:
-                        bcPrint(
-                            f"Mesh Warning: Vert {vert.index} lacks link loops. Clean mesh before export.",
-                            "warning",
-                        )
-                        continue
-                    loop = vert.link_loops[0]
-                    color = loop[active_layer]
-                    float_colors.extend([color[0], color[1], color[2]])
+            for face in bmesh_.faces:
+                for loop in face.loops:
+                    element = loop if domain == "CORNER" else loop.vert
+                    color = element[active_layer]
+                    if alpha_found:
+                        alpha = (color[0] + color[1] + color[2]) / 3.0
+                        float_colors.extend([1.0, 1.0, 1.0, alpha])
+                    else:
+                        float_colors.extend(color[:3])
 
         if float_colors:
             id_ = f"{geometry_name}-vcol"
@@ -269,6 +293,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
     def _write_triangle_list(self, object_, bmesh_, mesh_node, geometry_name):
         """Generates indices representing triangles."""
         tessfaces = utils.get_tessfaces(bmesh_)
+        vertex_colors = self._get_vertex_color_layer(object_, bmesh_)
         material_slots = self._m_exporter.get_material_slots_for_object(object_)
         if any(face.material_index not in material_slots for face in bmesh_.faces):
             raise exceptions.BCryException(
@@ -298,7 +323,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                                 vert,
                                 normal_uv,
                                 normal_uv,
-                                object_.data.vertex_colors,
+                                vertex_colors,
                             )
                             triangles_list.append(dae_vertex)
 
@@ -315,7 +340,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             inputs.append(utils.write_input(geometry_name, 0, "vtx", "VERTEX"))
             inputs.append(utils.write_input(geometry_name, 1, "normal", "NORMAL"))
             inputs.append(utils.write_input(geometry_name, 2, "uvs", "TEXCOORD"))
-            if object_.data.vertex_colors:
+            if vertex_colors is not None:
                 inputs.append(utils.write_input(geometry_name, 3, "vcol", "COLOR"))
 
             for input in inputs:
@@ -330,8 +355,8 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
     def _write_vertex_data(self, vert, normal, _uv, vertex_colors):
         """Assembles structured triangle index components."""
-        if vertex_colors:
-            return f"{vert:d} {normal:d} {_uv:d} {vert:d} "
+        if vertex_colors is not None:
+            return f"{vert:d} {normal:d} {_uv:d} {_uv:d} "
         else:
             return f"{vert:d} {normal:d} {_uv:d} "
 
@@ -548,6 +573,87 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         node.appendChild(extra)
         visual_scene.appendChild(node)
 
+    def _get_origin_matrix(self, object_, origin_objects):
+        """Returns the object's transform relative to its exported root object."""
+        ancestor = object_
+        origin = object_
+        while ancestor is not None:
+            if (
+                ancestor in origin_objects
+                and ancestor.type in ("MESH", "EMPTY")
+                and not utils.is_bone_geometry(ancestor)
+                and not utils.is_fakebone(ancestor)
+            ):
+                origin = ancestor
+            ancestor = ancestor.parent
+
+        worlds = getattr(self, "_origin_world_matrices", None)
+        if worlds is None:
+            matrix = object_.matrix_world.copy()
+            matrix.translation -= origin.matrix_world.translation
+        else:
+            matrix = worlds[object_].copy()
+            matrix.translation -= worlds[origin].translation
+        return matrix
+
+    def _snapshot_origin_transforms(self):
+        """Captures world matrices before bone helpers modify object frames."""
+        bpy.context.view_layer.update()
+        self._origin_world_matrices = {}
+        for group in utils.get_mesh_export_nodes(
+            self._config.export_selected_nodes
+        ):
+            if utils.get_node_type(group) != "cgf":
+                continue
+            for object_ in group.objects:
+                for candidate in [object_, *utils.get_lod_geometries(object_)]:
+                    self._origin_world_matrices[candidate] = (
+                        candidate.matrix_world.copy()
+                    )
+
+    def _write_object_transforms(
+        self, object_, node, origin_objects=None, parent_object=None
+    ):
+        """Writes absolute transforms, or CGF root-relative transforms."""
+        if origin_objects is None:
+            self._write_transforms(object_, node)
+            return
+
+        matrix = self._get_origin_matrix(object_, origin_objects)
+        if parent_object is not None:
+            parent_matrix = self._get_origin_matrix(
+                parent_object, origin_objects
+            )
+            try:
+                matrix = parent_matrix.inverted() @ matrix
+            except ValueError as error:
+                raise exceptions.BCryException(
+                    "Cannot preserve the relative transform of {!r}: "
+                    "export parent {!r} has zero scale.".format(
+                        object_.name, parent_object.name
+                    )
+                ) from error
+
+        location, rotation, scale = matrix.decompose()
+        reconstructed = Matrix.LocRotScale(location, rotation, scale)
+        largest_axis = max(
+            abs(value) for row in matrix.to_3x3() for value in row
+        )
+        tolerance = 1e-5 * max(1.0, largest_axis)
+        if any(
+            abs(matrix[row][column] - reconstructed[row][column]) > tolerance
+            for row in range(4)
+            for column in range(4)
+        ):
+            raise exceptions.BCryException(
+                "Cannot preserve the relative transform of {!r}: "
+                "shear is not supported by Resource Compiler. "
+                "Apply parent rotation/scale before exporting.".format(
+                    object_.name
+                )
+            )
+        self._write_transforms(object_, node, matrix)
+
     def _write_visual_scene_node(self, objects, parent_node, group):
         """Iterates and builds layout nodes for mesh objects (with parent-independent armature resolver)."""
         for object_ in objects:
@@ -569,7 +675,11 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 node.setAttribute("name", prop_name)
                 node.setIdAttribute("id")
 
-                self._write_transforms(object_, node)
+                origin_objects = None
+                if node_type == "cgf":
+                    origin_objects = set(group.objects)
+                    origin_objects.update(utils.get_lod_geometries(object_))
+                self._write_object_transforms(object_, node, origin_objects)
 
                 if not utils.is_dummy(object_):
                     ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
@@ -586,8 +696,12 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
                 if utils.is_has_lod(object_):
                     _sub_node = node
+                    _lod_parent = object_
                     for lod in utils.get_lod_geometries(object_):
-                        _sub_node = self._write_lods(lod, _sub_node, group)
+                        _sub_node = self._write_lods(
+                            lod, _sub_node, group, origin_objects, _lod_parent
+                        )
+                        _lod_parent = lod
 
                 # Восстановлен умный обход привязки скелета без парентинга через модификатор Armature
                 armature = utils.get_armature_for_object(object_)
@@ -605,11 +719,11 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                             group,
                         )
                 else:
-                    self._write_child_objects(object_, node, group)
+                    self._write_child_objects(object_, node, group, origin_objects)
 
         return parent_node
 
-    def _write_child_objects(self, parent_object, parent_node, group):
+    def _write_child_objects(self, parent_object, parent_node, group, origin_objects=None):
         """Builds standard parenting links."""
         for child_object in parent_object.children:
             if utils.is_lod_geometry(child_object):
@@ -623,7 +737,9 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             node.setAttribute("name", prop_name)
             node.setIdAttribute("id")
 
-            self._write_transforms(child_object, node)
+            self._write_object_transforms(
+                child_object, node, origin_objects, parent_object
+            )
 
             ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
             if utils.get_node_type(group) in ALLOWED_NODE_TYPES:
@@ -635,12 +751,16 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             if udp_extra is not None:
                 node.appendChild(udp_extra)
 
-            self._write_child_objects(child_object, node, group)
+            self._write_child_objects(
+                child_object, node, group, origin_objects
+            )
             parent_node.appendChild(node)
 
         return parent_node
 
-    def _write_lods(self, object_, parent_node, group):
+    def _write_lods(
+        self, object_, parent_node, group, origin_objects=None, parent_object=None
+    ):
         """Assembles visual nodes representing Level of Detail steps."""
         prop_name = utils.changed_lod_name(object_.name)
         node_type = utils.get_node_type(group)
@@ -652,7 +772,9 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         node.setAttribute("name", prop_name)
         node.setIdAttribute("id")
 
-        self._write_transforms(object_, node)
+        self._write_object_transforms(
+            object_, node, origin_objects, parent_object
+        )
 
         ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
         if utils.get_node_type(group) in ALLOWED_NODE_TYPES:
