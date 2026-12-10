@@ -5,6 +5,7 @@
 import math
 from typing import ClassVar
 
+import bmesh
 import bpy
 import mathutils
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
@@ -269,6 +270,7 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
 
     bl_label = "Find Weightless Vertices"
     bl_idname = "bcry.find_weightless"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     weight_epsilon = 0.0001
     message = ""
@@ -277,50 +279,82 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
     def execute(self, context):
         self.vert_count = 0
 
-        if context.active_object is None or context.active_object.type != "MESH":
-            self.report({"ERROR"}, "Please select a mesh in OBJECT mode.")
-            return None
-
         object_ = context.active_object
-        if object_.parent is None or object_.parent.type != "ARMATURE":
-            self.report({"ERROR"}, "Please select a mesh in OBJECT mode.")
-            return None
+        if object_ is None or object_.type != "MESH":
+            self.report({"ERROR"}, "Please select a mesh.")
+            return {"CANCELLED"}
 
-        armature = object_.parent
+        armature = utils.get_armature_for_object(object_)
+        if armature is None:
+            self.report({"ERROR"}, "Mesh has no parent or modifier Armature.")
+            return {"CANCELLED"}
 
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="DESELECT")
-        bpy.ops.object.mode_set(mode="OBJECT")
-        if object_.type == "MESH":
-            for v in object_.data.vertices:
-                if not v.groups:
-                    v.select = True
+        original_mode = object_.mode
+        original_active = context.view_layer.objects.active
+        original_selected = list(context.selected_objects)
+        original_vertex_selection = [vert.select for vert in object_.data.vertices]
+        bone_names = {bone.name for bone in armature.data.bones}
+
+        try:
+            if original_mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            for obj in original_selected:
+                obj.select_set(False)
+            object_.select_set(True)
+            context.view_layer.objects.active = object_
+
+            for vertex in object_.data.vertices:
+                vertex.select = False
+                if not vertex.groups:
+                    vertex.select = True
                     self.vert_count += 1
-                else:
-                    weight = 0
-                    for g in v.groups:
-                        group_name = object_.vertex_groups[g.group].name
-                        if group_name in armature.pose.bones:
-                            weight += g.weight
-                    if weight < self.weight_epsilon:
-                        v.select = True
-                        self.vert_count += 1
-        object_.data.update()
+                    continue
+                influence = 0.0
+                for group in vertex.groups:
+                    group_name = object_.vertex_groups[group.group].name
+                    if (
+                        group_name in bone_names
+                        and math.isfinite(group.weight)
+                        and abs(group.weight) > 1e-12
+                    ):
+                        influence += abs(group.weight)
+                if influence < self.weight_epsilon:
+                    vertex.select = True
+                    self.vert_count += 1
+            object_.data.update()
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ):
+            if object_.mode != original_mode:
+                bpy.ops.object.mode_set(mode=original_mode)
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in original_selected:
+                obj.select_set(True)
+            for index, selected in enumerate(original_vertex_selection):
+                object_.data.vertices[index].select = selected
+            context.view_layer.objects.active = original_active
+            raise
 
         if self.vert_count == 0:
             self.message = "Selected mesh has no weightless vertices."
         else:
             self.message = f"Selected mesh has {self.vert_count} weightless vertices."
+        self.report({"INFO"}, self.message)
         return {"FINISHED"}
 
     def invoke(self, context, event):
         if context.object is None or context.object.type != "MESH":
-            self.report({"ERROR"}, "Please select a mesh in OBJECT mode.")
-            return {"FINISHED"}
-        object_ = context.object
-        if object_.parent is None or object_.parent.type != "ARMATURE":
-            self.report({"ERROR"}, "Please select a mesh in OBJECT mode.")
-            return {"FINISHED"}
+            self.report({"ERROR"}, "Please select a mesh.")
+            return {"CANCELLED"}
+        if utils.get_armature_for_object(context.object) is None:
+            self.report({"ERROR"}, "Mesh has no Armature.")
+            return {"CANCELLED"}
 
         return context.window_manager.invoke_props_dialog(self)
 
@@ -330,28 +364,32 @@ class BCRY_OT_remove_all_weight(bpy.types.Operator):
 
     bl_label = "Remove All Weight from Selected Vertices"
     bl_idname = "bcry.remove_weight"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         object_ = context.active_object
-        if object_.type == "MESH":
-            verts = []
-            for v in object_.data.vertices:
-                if v.select:
-                    verts.append(v)
-            for v in verts:
-                for g in v.groups:
-                    g.weight = 0
+        if object_ is None or object_.type != "MESH" or object_.mode != "EDIT":
+            self.report({"ERROR"}, "Select mesh vertices in EDIT mode.")
+            return {"CANCELLED"}
+
+        bmesh_ = bmesh.from_edit_mesh(object_.data)
+        selected_vertices = [vert for vert in bmesh_.verts if vert.select]
+        if not selected_vertices:
+            self.report({"ERROR"}, "No vertices selected.")
+            return {"CANCELLED"}
+
+        deform_layer = bmesh_.verts.layers.deform.active
+        if deform_layer is None:
+            deform_layer = bmesh_.verts.layers.deform.new("Group")
+        for vert in selected_vertices:
+            vert[deform_layer].clear()
+        bmesh.update_edit_mesh(object_.data)
+        self.report(
+            {"INFO"}, f"Cleared weights on {len(selected_vertices)} vertex(es)."
+        )
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if (
-            context.object is None
-            or context.object.type != "MESH"
-            or context.object.mode != "EDIT"
-        ):
-            self.report({"ERROR"}, "Select one or more vertices in EDIT mode.")
-            return {"FINISHED"}
-
         return self.execute(context)
 
 
@@ -397,36 +435,35 @@ class BCRY_OT_add_uv_texture(bpy.types.Operator):
 
 
 class BCRY_OT_remove_unused_vertex_groups(bpy.types.Operator):
-    """Remove vertex groups that have no weights assigned on any vertices."""
+    """Remove vertex groups that have no non-zero weights assigned on any vertices."""
 
     bl_label = "Remove Unused Vertex Groups"
     bl_idname = "bcry.remove_unused_vertex_groups"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        old_mode = bpy.context.mode
+        object_ = context.active_object
+        if object_ is None or object_.type != "MESH":
+            self.report({"ERROR"}, "Select a mesh object.")
+            return {"CANCELLED"}
+
+        old_mode = object_.mode
         if old_mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 
-        object_ = bpy.context.active_object
+        try:
+            used_names = set()
+            for vertex in object_.data.vertices:
+                for group in vertex.groups:
+                    if math.isfinite(group.weight) and abs(group.weight) > 1e-12:
+                        used_names.add(object_.vertex_groups[group.group].name)
 
-        used_indices = []
-
-        for vertex in object_.data.vertices:
-            for group in vertex.groups:
-                index = group.group
-                if index not in used_indices:
-                    used_indices.append(index)
-
-        used_vertex_groups = []
-        for index in used_indices:
-            used_vertex_groups.append(object_.vertex_groups[index])
-
-        for vertex_group in list(object_.vertex_groups):
-            if vertex_group not in used_vertex_groups:
-                object_.vertex_groups.remove(vertex_group)
-
-        if old_mode != "OBJECT":
-            bpy.ops.object.mode_set(mode=old_mode)
+            for vertex_group in list(object_.vertex_groups):
+                if vertex_group.name not in used_names:
+                    object_.vertex_groups.remove(vertex_group)
+        finally:
+            if old_mode != "OBJECT":
+                bpy.ops.object.mode_set(mode=old_mode)
 
         return {"FINISHED"}
 

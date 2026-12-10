@@ -9,7 +9,6 @@ from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from .. import utils
-from ..core import exceptions
 
 # Modular package imports
 from ..core.config import VERSION, Configuration
@@ -45,25 +44,38 @@ class BCRY_OT_add_material(bpy.types.Operator):
     exportNode = None
 
     def execute(self, context):
-        if bpy.context.selected_objects:
-            # Get new index for material in this group (export node)
-            # CryEngine material slot starts with 01 instead of 00 (matches 3ds Max indexes)
-            index = (
-                len(material_utils.get_materials_per_group(self.exportNode.name)) + 1
-            )
-
-            # Generate new material with standard physical naming structure
-            material = bpy.data.materials.new(
-                f"{utils.get_node_name(self.exportNode)}__{index:02d}__{self.material_name}__{self.physics_type}"
-            )
-
-            for _object in bpy.context.selected_objects:
-                _object.data.materials.append(material)
-                message = f"Assigned material: {material.name} to {_object.name}"
-                bcPrint(message)
-        else:
+        if not bpy.context.selected_objects:
             self.report({"ERROR"}, "No Objects Selected")
             return {"CANCELLED"}
+        if not self.material_name.strip():
+            self.report({"ERROR"}, "Material name cannot be empty.")
+            return {"CANCELLED"}
+        if self.exportNode is None:
+            self.report({"ERROR"}, "No Cry Export Node selected.")
+            return {"CANCELLED"}
+
+        selected_meshes = [
+            obj
+            for obj in bpy.context.selected_objects
+            if obj.type == "MESH" and obj.data is not None
+        ]
+        if not selected_meshes:
+            self.report({"ERROR"}, "No mesh objects selected.")
+            return {"CANCELLED"}
+
+        # Get new index for material in this group (export node)
+        # CryEngine material slot starts with 01 instead of 00 (matches 3ds Max indexes)
+        index = len(material_utils.get_materials_per_group(self.exportNode.name)) + 1
+
+        # Generate new material with standard physical naming structure
+        material = bpy.data.materials.new(
+            f"{utils.get_node_name(self.exportNode)}__{index:02d}__{self.material_name.strip()}__{self.physics_type}"
+        )
+
+        for _object in selected_meshes:
+            _object.data.materials.append(material)
+            message = f"Assigned material: {material.name} to {_object.name}"
+            bcPrint(message)
 
         self.report({"INFO"}, "Assigned material successfully.")
         return {"FINISHED"}
@@ -126,7 +138,8 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
 
     def execute(self, context):
         if self.errorReport is not None:
-            return {"FINISHED"}
+            self.report({"ERROR"}, self.errorReport)
+            return {"CANCELLED"}
 
         # Fetch active physical parameters across all registry settings
         physics_properties = material_utils.get_material_physics()
@@ -200,20 +213,25 @@ class BCRY_OT_discard_material_properties(bpy.types.Operator):
     bl_idname = "bcry.discard_material_properties"
 
     def execute(self, context):
-        active_mat = context.active_object.active_material
-        if not active_mat:
+        active_object = context.active_object
+        if active_object is None:
+            self.report({"ERROR"}, "No active object selected.")
+            return {"CANCELLED"}
+        active_mat = active_object.active_material
+        if active_mat is None:
             self.report({"ERROR"}, "No active material slot found on object.")
             return {"CANCELLED"}
 
         new_name = material_utils.remove_bcry_properties(active_mat.name)
-        if new_name is not None:
-            active_mat.name = new_name
-            message = "Removed BCry Exporter properties from material names"
-            self.report({"INFO"}, message)
-        else:
-            message = "Remove properties failed"
-            self.report({"ERROR"}, message)
+        if new_name == active_mat.name:
+            message = "No BCry Exporter properties found in material name"
+            self.report({"WARNING"}, message)
+            bcPrint(message, "warning")
+            return {"CANCELLED"}
 
+        active_mat.name = new_name
+        message = "Removed BCry Exporter properties from material names"
+        self.report({"INFO"}, message)
         bcPrint(message)
         return {"FINISHED"}
 
@@ -266,19 +284,34 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
         try:
             config = BCRY_OT_generate_materials.Config(config=self)
             material_utils.generate_mtl_files(config)
-        except exceptions.BCryException as exception:
-            bcPrint(exception.what(), "error")
-            bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=exception.what())
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            message = str(exception)
+            bcPrint(message, "error")
+            self.report({"ERROR"}, message)
+            try:
+                bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=message)
+            except RuntimeError:
+                pass
+            return {"CANCELLED"}
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if not Configuration.configured():
+        if self.convert_textures and not Configuration.configured():
             self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
         if not utils.get_export_nodes():
             self.report({"ERROR"}, "No active CryExportNode groups found in scene.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
 
         return ExportHelper.invoke(self, context, event)
 

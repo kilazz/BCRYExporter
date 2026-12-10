@@ -58,39 +58,32 @@ class RCInstance:
 
                 # Check if green channel inversion is required (Normal maps)
                 is_normal_map = "_ddn" in image.name
-                temp_image = None
-
-                if is_normal_map:
-                    # Create a copy in memory to avoid altering the original in the scene
-                    temp_image = image.copy()
-                    self._invert_green_channel_safe(temp_image)
-                    img_to_save = temp_image
-                else:
-                    img_to_save = image
-
-                # Save as a temporary TIF
-                img_to_save.filepath_raw = temp_tiff_path
-                img_to_save.file_format = "TIFF"
-                img_to_save.save()
-
-                # Restore original paths
-                if not is_normal_map:
-                    img_to_save.filepath = original_path
-
-                # Remove the temporary copy from Blender's memory if one was created
-                if temp_image:
-                    bpy.data.images.remove(temp_image)
+                temporary_image = image.copy()
+                try:
+                    if is_normal_map:
+                        self._invert_green_channel_safe(temporary_image)
+                    temporary_image.filepath_raw = temp_tiff_path
+                    temporary_image.file_format = "TIFF"
+                    temporary_image.save()
+                finally:
+                    bpy.data.images.remove(temporary_image)
 
                 # Map temporary path to the final destination path
                 prepared_files[temp_tiff_path] = tiff_image_absolute_path
 
             except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as e:
                 bcPrint(f"Failed to prepare image {image.name} for RC: {e}", "warning")
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise exceptions.BCryException(
+                    f"Failed to prepare image {image.name!r} for RC: {e}"
+                ) from e
 
         # 2. Run the Resource Compiler synchronously so failures reach the caller.
         if prepared_files:
             converter = _TIFConverter(self.__config, prepared_files, tmp_dir)
             converter()
+        else:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _invert_green_channel_safe(self, image):
         """Fast G-channel inversion without using bpy.ops (Safe for all contexts)."""
@@ -113,6 +106,7 @@ class RCInstance:
     def convert_dae(self, source):
         """Compiles the DAE synchronously so RC failures can be reported."""
         filepath = bpy.path.ensure_ext(self.__config.filepath, ".dae")
+        filepath = os.path.abspath(bpy.path.abspath(os.path.expanduser(filepath)))
         dae_path = utils.get_absolute_path_for_rc(filepath)
 
         converter = _DAEConverter(self.__config, source, filepath, dae_path)
@@ -139,7 +133,7 @@ class _DAEConverter:
                 "/refresh",
             ]
             if self.__config.vcloth_pre_process:
-                rc_params.append("/wait=0 /forceVCloth")
+                rc_params.extend(("/wait=0", "/forceVCloth"))
 
             rc_process = run_rc(self.__config.rc_path, self.__dae_path, rc_params)
 
@@ -147,18 +141,18 @@ class _DAEConverter:
                 _wait_for_rc(rc_process, self.__dae_path)
 
                 if not self.__config.is_animation_process:
-                    self.__recompile(self.__dae_path)
+                    self.__recompile(os.path.abspath(self.__filepath))
                 else:
-                    self.__rename_anm_files(self.__dae_path)
+                    self.__rename_anm_files(os.path.abspath(self.__filepath))
 
         if self.__config.make_layer:
             lyr_contents = self.__make_layer()
             lyr_path = os.path.splitext(self.__filepath)[0] + ".lyr"
-            utils.generate_file(lyr_path, lyr_contents)
+            utils.generate_file(lyr_path, lyr_contents, overwrite=True)
 
         if not self.__config.save_dae:
-            rcdone_path = f"{self.__dae_path}.rcdone"
-            utils.remove_file(self.__dae_path)
+            rcdone_path = os.path.abspath(self.__filepath) + ".rcdone"
+            utils.remove_file(os.path.abspath(self.__filepath))
             utils.remove_file(rcdone_path)
 
     def __recompile(self, dae_path):
@@ -178,7 +172,12 @@ class _DAEConverter:
                     "/vertexindexformat=u16",
                     out_file,
                 ]
-                subprocess.Popen(args)
+                process = subprocess.Popen(args)
+                _wait_for_rc(process, out_file)
+                if not os.path.isfile(out_file):
+                    raise exceptions.BCryException(
+                        f"Resource Compiler produced no output for {out_file!r}."
+                    )
             elif node_type == "i_caf":
                 try:
                     caf_path = os.path.join(output_path, ".caf")
@@ -364,23 +363,24 @@ class _TIFConverter:
 
     def __call__(self):
         # WARNING: No bpy.* calls here! Fully safe for background threading.
-        for tmp_image_path, dest_image_path in self.__prepared_files.items():
-            rc_params = self.__get_rc_params(dest_image_path)
-            tiff_image_for_rc = utils.get_absolute_path_for_rc(tmp_image_path)
+        try:
+            for tmp_image_path, dest_image_path in self.__prepared_files.items():
+                rc_params = self.__get_rc_params(dest_image_path)
+                tiff_image_for_rc = utils.get_absolute_path_for_rc(tmp_image_path)
 
-            bcPrint(tiff_image_for_rc)
+                bcPrint(tiff_image_for_rc)
 
-            # Trigger external compiler
-            rc_process = run_rc(
-                self.__config.texture_rc_path, tiff_image_for_rc, rc_params
-            )
+                # Trigger external compiler
+                rc_process = run_rc(
+                    self.__config.texture_rc_path, tiff_image_for_rc, rc_params
+                )
 
-            _wait_for_rc(rc_process, tiff_image_for_rc)
+                _wait_for_rc(rc_process, tiff_image_for_rc)
 
-        if self.__config.texture_rc_path:
-            self.__save_tiffs()
-
-        self.__remove_tmp_files()
+            if getattr(self.__config, "save_tiffs", False):
+                self.__save_tiffs()
+        finally:
+            self.__remove_tmp_files()
 
     def __get_rc_params(self, destination_path):
         rc_params = [
@@ -418,7 +418,7 @@ class _TIFConverter:
 
         try:
             if os.path.exists(self.__tmp_dir):
-                os.removedirs(self.__tmp_dir)
+                os.rmdir(self.__tmp_dir)
         except OSError:
             pass
         self.__prepared_files.clear()
@@ -441,6 +441,7 @@ def run_rc(rc_path, files_to_process, params=None):
     else:
         process_params.append(files_to_process)
 
+    params = list(params or ())
     process_params.extend(params)
 
     bcPrint(f"RC Parameters: {params}")
@@ -452,7 +453,7 @@ def run_rc(rc_path, files_to_process, params=None):
         run_object = subprocess.Popen(process_params, cwd=rc_dir)
     except (FileNotFoundError, OSError) as e:
         bcPrint(f"Failed to execute Resource Compiler: {e}", "error")
-        raise exceptions.NoRcSelectedException()
+        raise exceptions.NoRcSelectedException() from e
 
     print()
     return run_object

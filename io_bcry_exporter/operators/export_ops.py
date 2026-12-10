@@ -13,7 +13,6 @@ from bpy_extras.io_utils import ExportHelper
 from .. import utils
 
 # Modular package imports
-from ..core import exceptions
 from ..core.config import VERSION, Configuration
 from ..core.logger import bcPrint
 from ..engine import constants
@@ -21,6 +20,42 @@ from ..exporter import dae_animation as export_animations
 
 # Import the actual exporters under legacy aliases to maintain exact compatibility
 from ..exporter import dae_geometry as export
+
+
+def _report_operator_error(operator, message):
+    message = str(message)
+    bcPrint(message, "error")
+    operator.report({"ERROR"}, message)
+    try:
+        bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=message)
+    except RuntimeError:
+        pass
+
+
+def _unique_quick_export_output(output_dir, stem):
+    """Return a collision-free scene output path in output_dir."""
+    stem = utils.replace_invalid_rc_characters(stem or "untitled") or "untitled"
+    generated_extensions = (
+        ".dae",
+        ".cgf",
+        ".cga",
+        ".chr",
+        ".skin",
+        ".mtl",
+        ".cryasset",
+        ".lyr",
+        ".cdf",
+        ".chrparams",
+    )
+    candidate = stem
+    counter = 1
+    while any(
+        os.path.exists(os.path.join(output_dir, candidate + extension))
+        for extension in generated_extensions
+    ):
+        candidate = f"{stem}_{counter}"
+        counter += 1
+    return os.path.join(output_dir, candidate + ".dae")
 
 
 def _run_export_check(operator):
@@ -148,31 +183,42 @@ class BCRY_OT_add_cry_export_node(bpy.types.Operator):
     node_name: StringProperty(name="Name")
 
     def execute(self, context):
-        bpy.ops.object.mode_set(mode="OBJECT")
-        if bpy.context.selected_objects:
-            scene = bpy.context.scene
-            node_name = f"{self.node_name}.{self.node_type}"
-            export_node_collection = bpy.data.collections.get("cry_export_nodes")
+        selected_objects = list(bpy.context.selected_objects)
+        if not selected_objects:
+            self.report({"ERROR"}, "No Objects Selected")
+            return {"CANCELLED"}
+        if not self.node_name.strip():
+            self.report({"ERROR"}, "Export node name cannot be empty.")
+            return {"CANCELLED"}
 
-            # Initialize parent collection if missing
-            if export_node_collection is None:
-                export_node_collection = bpy.data.collections.new("cry_export_nodes")
-                scene.collection.children.link(export_node_collection)
+        if context.active_object is not None and context.active_object.mode != "OBJECT":
+            mode_result = bpy.ops.object.mode_set(mode="OBJECT")
+            if "CANCELLED" in mode_result:
+                self.report({"ERROR"}, "Cannot switch to Object mode.")
+                return {"CANCELLED"}
 
-            collection = bpy.data.collections.get(node_name)
-            if collection is None:
-                collection = bpy.data.collections.new(node_name)
-                export_node_collection.children.link(collection)
+        scene = context.scene
+        node_name = f"{self.node_name.strip()}.{self.node_type}"
+        export_node_collection = bpy.data.collections.get("cry_export_nodes")
 
-            for obj in bpy.context.selected_objects:
-                if obj.name not in collection.objects:
-                    if len(obj.users_collection) > 0:
-                        for c in list(obj.users_collection):
-                            c.objects.unlink(obj)
-                    collection.objects.link(obj)
-            message = f"Added objects to {node_name}"
-        else:
-            message = "No Objects Selected"
+        # Initialize parent collection if missing
+        if export_node_collection is None:
+            export_node_collection = bpy.data.collections.new("cry_export_nodes")
+            scene.collection.children.link(export_node_collection)
+
+        collection = bpy.data.collections.get(node_name)
+        if collection is None:
+            collection = bpy.data.collections.new(node_name)
+            export_node_collection.children.link(collection)
+        elif not any(child == collection for child in export_node_collection.children):
+            # Reuse an existing collection only when it can be an export child.
+            export_node_collection.children.link(collection)
+
+        for obj in selected_objects:
+            if obj.name not in collection.objects:
+                # Adding to an export node must not discard scene/user membership.
+                collection.objects.link(obj)
+        message = f"Added objects to {node_name}"
 
         self.report({"INFO"}, message)
         return {"FINISHED"}
@@ -431,13 +477,16 @@ class BCRY_OT_selected_to_cry_export_nodes(bpy.types.Operator):
 
         for object_ in selected:
             name = f"{object_.name}.cgf"
-            if len(object_.users_collection) > 0:
-                for collection in list(object_.users_collection):
-                    collection.objects.unlink(object_)
-
-            new_collection = bpy.data.collections.new(name)
-            new_collection.objects.link(object_)
-            export_node_collection.children.link(new_collection)
+            # Reuse an existing output node and preserve all current membership.
+            output_collection = bpy.data.collections.get(name)
+            if output_collection is None:
+                output_collection = bpy.data.collections.new(name)
+            if not any(
+                child == output_collection for child in export_node_collection.children
+            ):
+                export_node_collection.children.link(output_collection)
+            if object_.name not in output_collection.objects:
+                output_collection.objects.link(object_)
 
         message = "Assigned objects to custom individual nodes."
         self.report({"INFO"}, message)
@@ -644,19 +693,28 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
                 )
             else:
                 export.save(config)
-        except exceptions.BCryException as exception:
-            bcPrint(exception.what(), "error")
-            bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=exception.what())
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            _report_operator_error(self, exception)
+            return {"CANCELLED"}
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if not Configuration.configured():
+        if not self.disable_rc and not Configuration.configured():
             self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
         if not utils.get_export_nodes():
             self.report({"ERROR"}, "No CryExportNode groups found in scene.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
 
         self.apply_modifiers = Configuration.apply_modifiers
         self.export_check = Configuration.export_check
@@ -742,6 +800,11 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
     filename_ext = ".dae"
     filter_glob: StringProperty(default="*.dae", options={"HIDDEN"})
 
+    export_selected_nodes: BoolProperty(
+        name="Export Selected Nodes",
+        description="Just exports selected animation nodes.",
+        default=False,
+    )
     export_for_lumberyard: BoolProperty(
         name="Export for LumberYard",
         description="Export for LumberYard engine instead of CryEngine.",
@@ -781,9 +844,21 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 "disable_rc",
                 "save_dae",
                 "run_in_profiler",
+                "export_selected_nodes",
+                "apply_modifiers",
+                "custom_normals",
+                "use_f32_vertex_format",
+                "eight_weights_per_vertex",
+                "fix_weights",
+                "include_material_textures",
+                "convert_textures",
+                "save_tiffs",
+                "legacy_rc",
+                "make_chrparams",
+                "make_cdf",
             )
             for attribute in attributes:
-                setattr(self, attribute, getattr(config, attribute))
+                setattr(self, attribute, getattr(config, attribute, False))
 
             self.bcry_version = VERSION
             self.rc_path = Configuration.rc_path
@@ -804,19 +879,28 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 )
             else:
                 export_animations.save(config)
-        except exceptions.BCryException as exception:
-            bcPrint(exception.what(), "error")
-            bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=exception.what())
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            _report_operator_error(self, exception)
+            return {"CANCELLED"}
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if not Configuration.configured():
+        if not self.disable_rc and not Configuration.configured():
             self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
         if not utils.get_export_nodes():
             self.report({"ERROR"}, "No CryExportNode groups found in scene.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
 
         return ExportHelper.invoke(self, context, event)
 
@@ -991,7 +1075,16 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         bcPrint(Configuration.rc_path, "debug", True)
         if _run_export_check(self):
             return {"CANCELLED"}
-        self.filepath = bpy.path.abspath("//")
+
+        output_dir = os.path.abspath(bpy.path.abspath("//"))
+        if bpy.data.filepath:
+            source_path = os.path.abspath(bpy.data.filepath)
+            output_dir = os.path.dirname(source_path)
+            output_stem = os.path.splitext(os.path.basename(source_path))[0]
+        else:
+            output_stem = "untitled"
+        os.makedirs(output_dir, exist_ok=True)
+        self.filepath = _unique_quick_export_output(output_dir, output_stem)
 
         Configuration.apply_modifiers = self.apply_modifiers
         Configuration.export_check = self.export_check
@@ -1026,19 +1119,28 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
                 )
             else:
                 export.save(config)
-        except exceptions.BCryException as exception:
-            bcPrint(exception.what(), "error")
-            bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=exception.what())
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            _report_operator_error(self, exception)
+            return {"CANCELLED"}
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if not Configuration.configured():
+        if not self.disable_rc and not Configuration.configured():
             self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
         if not utils.get_export_nodes():
             self.report({"ERROR"}, "No CryExportNode groups found in scene.")
-            return {"FINISHED"}
+            return {"CANCELLED"}
 
         self.apply_modifiers = Configuration.apply_modifiers
         self.export_check = Configuration.export_check

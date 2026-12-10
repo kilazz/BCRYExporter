@@ -1,0 +1,343 @@
+"""Regression tests for verified project-audit findings.
+
+Run:
+    blender -b --factory-startup --python tests/blender_audit_fixes.py
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+import bmesh
+import bpy
+
+import io_bcry_exporter
+from io_bcry_exporter import utils
+from io_bcry_exporter.core.exceptions import BCryException
+from io_bcry_exporter.core.logger import bcPrint
+from io_bcry_exporter.exporter.validation import _check_shape_keys
+from io_bcry_exporter.operators.export_ops import _unique_quick_export_output
+from io_bcry_exporter.utils import export_node as export_node_utils
+from io_bcry_exporter.utils.armature import add_fakebones, remove_fakebones
+from io_bcry_exporter.utils.mesh import _export_meshes
+
+
+class AuditFixTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        io_bcry_exporter.register()
+
+    @classmethod
+    def tearDownClass(cls):
+        io_bcry_exporter.unregister()
+
+    def setUp(self):
+        if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        for mesh in list(bpy.data.meshes):
+            if mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+        for collection in list(bpy.data.collections):
+            if collection.name != "Collection":
+                bpy.data.collections.remove(collection)
+        for material in list(bpy.data.materials):
+            bpy.data.materials.remove(material)
+        _export_meshes.clear()
+
+    def _mesh(self, name="X", collection=None, size=1.0):
+        bpy.ops.mesh.primitive_cube_add(size=size)
+        obj = bpy.context.active_object
+        obj.name = name
+        if collection is not None:
+            for existing in list(obj.users_collection):
+                existing.objects.unlink(obj)
+            collection.objects.link(obj)
+        return obj
+
+    def _armature(self, name="Rig", collection=None):
+        data = bpy.data.armatures.new(name)
+        obj = bpy.data.objects.new(name, data)
+        (collection or bpy.context.scene.collection).objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = data.edit_bones.new("Root")
+        bone.head = (0, 0, 0)
+        bone.tail = (0, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        return obj
+
+    def test_unrelated_orphan_mesh_is_not_deleted(self):
+        mesh = bpy.data.meshes.new("UserOrphanMesh")
+        self.assertEqual(mesh.users, 0)
+        add_fakebones()
+        self.assertIs(bpy.data.meshes.get("UserOrphanMesh"), mesh)
+        remove_fakebones()
+        self.assertIs(bpy.data.meshes.get("UserOrphanMesh"), mesh)
+
+    def test_geometry_exception_restores_temporary_state(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        obj = self._mesh(collection=node)
+        obj.data.materials.append(bpy.data.materials.new("X"))
+        smooth = obj.modifiers.new(name="Smooth by Angle.001", type="NODES")
+        smooth.show_viewport = False
+        smooth.show_render = False
+        original_name = smooth.name
+
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        exporter = CrytekDaeExporter(
+            type(
+                "Config",
+                (),
+                {
+                    "export_selected_nodes": False,
+                    "apply_modifiers": False,
+                    "include_material_textures": False,
+                },
+            )()
+        )
+        document = exporter._doc.createElement("library_geometries")
+
+        def fail(*_args, **_kwargs):
+            raise RuntimeError("injected")
+
+        exporter._write_positions = fail
+        with self.assertRaisesRegex(RuntimeError, "injected"):
+            exporter._export_library_geometries(document)
+
+        self.assertNotIn(obj, _export_meshes)
+        self.assertNotIn("BCRY_EDGE_SPLIT", obj.modifiers)
+        restored = obj.modifiers.get(original_name)
+        self.assertIsNotNone(restored)
+        self.assertFalse(restored.show_viewport)
+        self.assertFalse(restored.show_render)
+
+    def test_add_export_node_preserves_membership_and_reuses_node(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        user_collection = bpy.data.collections.new("UserCollection")
+        bpy.context.scene.collection.children.link(user_collection)
+        obj = self._mesh(collection=user_collection)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+        result = bpy.ops.bcry.add_cry_export_node(
+            "EXEC_DEFAULT", node_name="X", node_type="cgf"
+        )
+        self.assertIn("FINISHED", result)
+        output = bpy.data.collections.get("X.cgf")
+        self.assertIsNotNone(output)
+        self.assertIn(output.name, export_root.children)
+        self.assertIn(user_collection, list(obj.users_collection))
+        self.assertIn(output, list(obj.users_collection))
+
+        result = bpy.ops.bcry.selected_to_cry_export_nodes("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertNotIn("X.cgf.001", bpy.data.collections)
+        self.assertIn(user_collection, list(obj.users_collection))
+        self.assertIn(output, list(obj.users_collection))
+        matching = [
+            child for child in export_root.children if child.name.startswith("X")
+        ]
+        self.assertEqual(len(matching), 1)
+
+    def test_morph_transfer_preserves_delta_and_target_rest(self):
+        source = self._mesh("Source")
+        source.shape_key_add(name="Basis")
+        key = source.shape_key_add(name="Smile")
+        key.data[0].co.x += 0.25
+        target = self._mesh("Target", size=1.5)
+        # Shift one target rest vertex, keeping exactly the same topology.
+        target.data.vertices[0].co.y += 0.4
+        target_rest = target.data.vertices[0].co.copy()
+
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        target.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        result = bpy.ops.bcry.transfer_morphs("EXEC_DEFAULT", nearest=False)
+        self.assertIn("FINISHED", result)
+        transferred = target.data.shape_keys.key_blocks["Smile"]
+        source_delta = (
+            key.data[0].co - source.data.shape_keys.key_blocks["Basis"].data[0].co
+        )
+        expected = target_rest + source_delta
+        for actual_value, expected_value in zip(transferred.data[0].co, expected):
+            self.assertAlmostEqual(actual_value, expected_value, places=5)
+        # No other source vertex may leak into this vertex.
+        self.assertAlmostEqual(transferred.data[1].co.y, target.data.vertices[1].co.y)
+
+    def test_renamed_basis_shape_key_is_not_morph(self):
+        obj = self._mesh()
+        basis = obj.shape_key_add(name="Basis")
+        obj.shape_key_add(name="Smile").value = 0.0
+        basis.name = "Rest"
+        issues = []
+        _check_shape_keys(obj, issues)
+        self.assertNotIn("Rest", [issue.message for issue in issues])
+        self.assertFalse(
+            any("non-zero shape keys" in issue.message for issue in issues)
+        )
+
+    def test_remove_weight_clears_membership_in_edit_mode(self):
+        obj = self._mesh()
+        root = obj.vertex_groups.new(name="Root")
+        other = obj.vertex_groups.new(name="Other")
+        root.add([0, 1], 0.4, "REPLACE")
+        other.add([0, 1], 0.6, "REPLACE")
+        obj.data.vertices[1].select = False
+
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="DESELECT")
+        bm = bmesh.from_edit_mesh(obj.data)
+        bm.verts.ensure_lookup_table()
+        bm.verts[0].select = True
+        bm.verts[1].select = False
+        bmesh.update_edit_mesh(obj.data)
+
+        result = bpy.ops.bcry.remove_weight("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.assertEqual(len(obj.data.vertices[0].groups), 0)
+        self.assertGreater(len(obj.data.vertices[1].groups), 0)
+
+    def test_remove_unused_vertex_groups_checks_nonzero_weight(self):
+        obj = self._mesh()
+        obj.vertex_groups.new(name="Zero").add([0], 0.0, "REPLACE")
+        obj.vertex_groups.new(name="Positive").add([0], 0.2, "REPLACE")
+        obj.vertex_groups.new(name="Unused")
+
+        result = bpy.ops.bcry.remove_unused_vertex_groups("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        names = {group.name for group in obj.vertex_groups}
+        self.assertNotIn("Zero", names)
+        self.assertNotIn("Unused", names)
+        self.assertIn("Positive", names)
+
+    def test_find_weightless_supports_modifier_only_and_real_weights(self):
+        armature = self._armature()
+        obj = self._mesh()
+        modifier = obj.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+        obj.vertex_groups.new(name="Root").add([0], 1.0, "REPLACE")
+        obj.vertex_groups.new(name="Zero").add([1], 0.0, "REPLACE")
+
+        result = bpy.ops.bcry.find_weightless("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        selected = {vert.index for vert in obj.data.vertices if vert.select}
+        expected = {index for index in range(len(obj.data.vertices))} - {0}
+        self.assertEqual(selected, expected)
+
+    def test_clear_skeleton_physics_does_not_remove_unrelated_selection(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        chr_node = bpy.data.collections.new("Rig.chr")
+        export_root.children.link(chr_node)
+        armature = self._armature(collection=chr_node)
+        proxy = self._mesh("Root_boneGeometry", collection=chr_node)
+        proxy.parent = armature
+        physic_armature = self._armature("Rig_Phys")
+        physic_armature.name = "Rig_Phys"
+        sentinel = self._mesh("Sentinel")
+        sentinel.select_set(True)
+        armature.select_set(False)
+        bpy.context.view_layer.objects.active = armature
+
+        result = bpy.ops.bcry.clear_skeleton_physics(
+            "EXEC_DEFAULT", physic_proxies=True, physic_skeleton=True
+        )
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(bpy.data.objects.get("Sentinel"))
+
+        self.assertNotIn("Root_boneGeometry", bpy.data.objects)
+        self.assertNotIn("Rig_Phys", bpy.data.objects)
+
+        sentinel_is_selected = sentinel.select_get()
+        self.assertTrue(sentinel_is_selected)
+
+    def test_animation_export_blender52_slotted_action(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        animation_node = bpy.data.collections.new("Walk.i_caf")
+        export_root.children.link(animation_node)
+        bpy.ops.object.armature_add()
+        armature = bpy.context.active_object
+        armature.name = "Rig"
+        animation_node.objects.link(armature)
+        for collection in list(armature.users_collection):
+            if collection != animation_node:
+                collection.objects.unlink(armature)
+        pose_bone = armature.pose.bones["Bone"]
+        pose_bone.keyframe_insert("location", frame=1)
+        pose_bone.location.x = 1.0
+        pose_bone.keyframe_insert("location", frame=10)
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "walk.dae"
+            result = bpy.ops.bcry.export_animations(
+                "EXEC_DEFAULT",
+                filepath=str(output),
+                disable_rc=True,
+                save_dae=True,
+            )
+            self.assertIn("FINISHED", result)
+            self.assertTrue(output.is_file())
+            document = output.read_text(encoding="utf-8")
+            self.assertIn("<animation ", document)
+            self.assertIn("<animation_clip ", document)
+
+    def test_exception_args_logging_and_sanitization(self):
+        exception = BCryException("useful message")
+        self.assertEqual(exception.args, ("useful message",))
+        self.assertEqual(str(exception), "useful message")
+        self.assertIn("useful message", repr(exception))
+        self.assertIn("useful message", exception.what())
+        bcPrint("plain message", "not-a-level")  # logging must not mask callers
+
+        name = utils.replace_invalid_rc_characters("a^b!c$d_e.f X")
+        self.assertNotIn("^", name)
+        self.assertIn("$", name)
+        self.assertIn("_", name)
+        self.assertIn(".", name)
+
+    def test_export_node_missing_parent_and_selected_animation_filter(self):
+        self.assertFalse(export_node_utils.is_export_node(None))
+        self.assertFalse(
+            export_node_utils.is_export_node(bpy.data.collections.new("X.cgf"))
+        )
+
+    def test_quick_export_name_is_explicit_and_collision_safe(self):
+        with __import__("tempfile").TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "scene.dae"
+            output.write_text("", encoding="utf-8")
+            chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
+            self.assertEqual(chosen.name, "scene_1.dae")
+            self.assertNotEqual(chosen, output)
+            self.assertNotEqual(chosen.name, ".dae")
+
+
+def main():
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -4,7 +4,14 @@
 # ------------------------------------------------------------------------------
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    IntProperty,
+    StringProperty,
+)
+from mathutils import Vector
 
 from .. import utils
 
@@ -577,7 +584,9 @@ class BCRY_OT_edit_render_mesh(bpy.types.Operator):
     )
 
     is_pieces: BoolProperty(name="Use Pieces", description=info.format("pieces"))
-    pieces: FloatProperty(name="Pieces", description=constants.DESCRIPTIONS["pieces"])
+    pieces: IntProperty(
+        name="Pieces", description=constants.DESCRIPTIONS["pieces"], min=1
+    )
 
     is_dynamic: BoolProperty(
         name="Dynamic", description=constants.DESCRIPTIONS["is_dynamic"]
@@ -885,13 +894,24 @@ class BCRY_OT_fix_wheel_transforms(bpy.types.Operator):
 
     def execute(self, context):
         ob = context.active_object
-        if ob is None or ob.type != "MESH":
+        if ob is None or ob.type != "MESH" or ob.data is None:
             self.report({"ERROR"}, "Please select a vehicle wheel mesh.")
             return {"CANCELLED"}
+        if not ob.data.vertices:
+            self.report({"ERROR"}, "Vehicle wheel mesh has no vertices.")
+            return {"CANCELLED"}
 
-        ob.location.x = (ob.bound_box[0][0] + ob.bound_box[1][0]) / 2.0
-        ob.location.y = (ob.bound_box[2][0] + ob.bound_box[3][0]) / 2.0
-        ob.location.z = (ob.bound_box[4][0] + ob.bound_box[5][0]) / 2.0
+        coordinates = [vertex.co for vertex in ob.data.vertices]
+        minimum = [min(co[axis] for co in coordinates) for axis in range(3)]
+        maximum = [max(co[axis] for co in coordinates) for axis in range(3)]
+        local_center = Vector(
+            (minimum[axis] + maximum[axis]) * 0.5 for axis in range(3)
+        )
+        world_center = ob.matrix_world @ local_center
+        if ob.parent is None:
+            ob.location = world_center
+        else:
+            ob.location = ob.parent.matrix_world.inverted() @ world_center
         return {"FINISHED"}
 
 

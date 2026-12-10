@@ -1071,7 +1071,7 @@ class BCRY_OT_clear_skeleton_physics(bpy.types.Operator):
 
     def invoke(self, context, event):
         armature = context.active_object
-        if armature.type != "ARMATURE":
+        if armature is None or armature.type != "ARMATURE":
             self.report({"ERROR"}, "You have to select a armature object!")
             return {"CANCELLED"}
         group = utils.get_chr_node_from_skeleton(armature)
@@ -1094,26 +1094,56 @@ class BCRY_OT_clear_skeleton_physics(bpy.types.Operator):
 
     def execute(self, context):
         armature = context.active_object
-        physic_armature = None
+        if armature is None or armature.type != "ARMATURE":
+            self.report({"ERROR"}, "Select an armature object.")
+            return {"CANCELLED"}
+
         physic_name = f"{armature.name}_Phys"
         group = utils.get_chr_node_from_skeleton(armature)
+        original_active = context.view_layer.objects.active
+        original_selected = list(context.selected_objects)
+        original_mode = armature.mode
 
+        objects_to_remove = []
         if self.physic_proxies and group:
-            armature.select_set(False)
             for object_ in group.objects:
                 if utils.is_bone_geometry(object_):
-                    object_.select_set(True)
-                    bpy.context.view_layer.objects.active = object_
-            bpy.ops.object.delete()
+                    objects_to_remove.append(object_)
+        if self.physic_skeleton:
+            physic_armature = bpy.data.objects.get(physic_name)
+            if physic_armature is not None and physic_armature.type == "ARMATURE":
+                objects_to_remove.append(physic_armature)
 
-        if self.physic_skeleton and (physic_name in bpy.data.objects):
-            physic_armature = bpy.data.objects[physic_name]
-
-            armature.select_set(False)
-            physic_armature.select_set(True)
-            bpy.context.view_layer.objects.active = physic_armature
-            bpy.ops.object.delete()
-
+        # De-duplicate without deleting arbitrary currently selected scene data.
+        unique_objects = {obj.name: obj for obj in objects_to_remove}.values()
+        try:
+            if armature.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            for obj in unique_objects:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        finally:
+            # Restore selection/active/mode without retaining removed objects.
+            context.view_layer.objects.active = armature
+            for obj in context.view_layer.objects:
+                obj.select_set(False)
+            for obj in original_selected:
+                if obj.name in bpy.data.objects:
+                    obj.select_set(True)
+            active_to_restore = (
+                original_active
+                if original_active is not None
+                and original_active.name in bpy.data.objects
+                else armature
+            )
+            context.view_layer.objects.active = active_to_restore
+            if original_mode != "OBJECT" and armature.name in bpy.data.objects:
+                context.view_layer.objects.active = armature
+                armature.select_set(True)
+                try:
+                    bpy.ops.object.mode_set(mode=original_mode)
+                except RuntimeError:
+                    pass
+                context.view_layer.objects.active = active_to_restore
         return {"FINISHED"}
 
 

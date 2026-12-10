@@ -5,7 +5,6 @@
 
 import json
 import os
-import pickle
 from typing import ClassVar
 
 import bpy
@@ -112,13 +111,15 @@ class __Configuration:
 
         if os.path.isdir(self._CONFIG_PATH):
             try:
-                with open(self._CONFIG_FILEPATH, "w", encoding="utf-8") as f:
-                    json.dump(self._config, f, indent=4, ensure_ascii=False)
-                    bcPrint("Configuration file saved.")
-
+                serialized = json.dumps(self._config, indent=4, ensure_ascii=False)
+                temporary_path = self._CONFIG_FILEPATH + ".tmp"
+                with open(temporary_path, "w", encoding="utf-8") as f:
+                    f.write(serialized)
+                os.replace(temporary_path, self._CONFIG_FILEPATH)
+                bcPrint("Configuration file saved.")
                 bcPrint(f"Saved {self._CONFIG_FILEPATH}")
 
-            except OSError as e:
+            except (OSError, ValueError, TypeError) as e:
                 bcPrint(f"[IO] Can not write {self._CONFIG_FILEPATH!r}: {e}", "error")
 
         else:
@@ -128,36 +129,23 @@ class __Configuration:
             )
 
     def __load(self, current_configuration):
-        """Loads persistent JSON configuration with legacy pickle (.cfg) file migration fallback."""
+        """Load validated persistent JSON; never deserialize legacy pickle data."""
         new_configuration = {}
         new_configuration.update(self._DEFAULT_CONFIGURATION)
         new_configuration.update(current_configuration)
 
-        # Migrate legacy pickle-based configuration (.cfg) if it exists
-        legacy_path = os.path.join(self._CONFIG_PATH, "bcry.cfg")
-        if os.path.isfile(legacy_path):
-            try:
-                with open(legacy_path, "rb") as f:
-                    legacy_data = pickle.load(f)
-                    new_configuration.update(legacy_data)
-                    bcPrint("Legacy configuration (.cfg) migrated to JSON format.")
-                os.remove(legacy_path)
-            except (
-                OSError,
-                EOFError,
-                ValueError,
-                TypeError,
-                AttributeError,
-                ImportError,
-                pickle.UnpicklingError,
-            ) as e:
-                bcPrint(f"[IO] Failed to migrate legacy configuration: {e}", "warning")
-
         if os.path.isfile(self._CONFIG_FILEPATH):
             try:
                 with open(self._CONFIG_FILEPATH, encoding="utf-8") as f:
-                    new_configuration.update(json.load(f))
-                    bcPrint("Configuration file loaded.")
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    raise TypeError("configuration root must be a JSON object")
+                # Keep schema keys only; per-value checks happen at consumers.
+                known_keys = set(self._DEFAULT_CONFIGURATION)
+                new_configuration.update(
+                    {key: value for key, value in loaded.items() if key in known_keys}
+                )
+                bcPrint("Configuration file loaded.")
             except (OSError, ValueError, TypeError) as e:
                 bcPrint(f"[IO] Can not read {self._CONFIG_FILEPATH!r}: {e}", "error")
 

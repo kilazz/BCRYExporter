@@ -103,10 +103,21 @@ def _check_materials(obj, issues):
 def _check_shape_keys(obj, issues):
     if not obj.data.shape_keys:
         return
+    blocks = list(obj.data.shape_keys.key_blocks)
+    basis = None
+    if "Basis" in obj.data.shape_keys.key_blocks:
+        basis = obj.data.shape_keys.key_blocks["Basis"]
+    elif len(blocks) > 1:
+        for block in blocks:
+            if block.relative_key == block:
+                basis = block
+                break
     nonzero = [
         block.name
-        for block in obj.data.shape_keys.key_blocks
-        if block.name.casefold() != "basis" and abs(block.value) > 1e-6
+        for block in blocks
+        if block != basis
+        and block.name.casefold() != "basis"
+        and abs(block.value) > 1e-6
     ]
     if nonzero:
         issues.append(

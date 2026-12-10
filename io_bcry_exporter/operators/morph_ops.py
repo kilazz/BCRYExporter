@@ -110,7 +110,11 @@ def _transfer_coords(source, target, nearest=False):
         if key == basis:
             continue
         if len(key.data) == len(target.data.vertices) and not nearest:
-            result[key.name] = [point.co.copy() for point in key.data]
+            result[key.name] = [
+                vertex.co + (key.data[index].co - source_base[index])
+                for index, vertex in enumerate(target.data.vertices)
+            ]
+            result[key.name] = [co.copy() for co in result[key.name]]
             continue
         tree = kdtree.KDTree(len(source_base))
         for index, co in enumerate(source_base):

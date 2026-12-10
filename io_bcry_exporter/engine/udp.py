@@ -61,6 +61,8 @@ def is_user_defined_property(property_name):
         "gameplay_critical",
         "constraint_limit",
         "constraint_minang",
+        "constraint_maxang",
+        # Legacy typo accepted on input; output uses `constraint_maxang`.
         "consrtaint_maxang",
         "constraint_damping",
         "constraint_collides",
@@ -74,6 +76,7 @@ def is_user_defined_property(property_name):
         "notaprim",
         "hull",
         "wheel",
+        "other_rendermesh",
     ]
 
     return property_name in prop_list

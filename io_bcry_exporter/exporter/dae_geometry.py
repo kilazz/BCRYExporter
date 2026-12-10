@@ -75,10 +75,21 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             for object_ in group.objects:
                 if object_.type != "MESH":
                     continue
+                if object_.data.polygons:
+                    if not object_.material_slots:
+                        raise exceptions.BCryException(
+                            f"Mesh {object_.name!r} has no material slot."
+                        )
+                    for index, slot in enumerate(object_.material_slots):
+                        if slot.material is None:
+                            raise exceptions.BCryException(
+                                f"Mesh {object_.name!r} has empty material slot {index + 1}."
+                            )
                 for polygon in object_.data.polygons:
                     index = polygon.material_index
                     if (
-                        index >= len(object_.material_slots)
+                        index < 0
+                        or index >= len(object_.material_slots)
                         or object_.material_slots[index].material is None
                     ):
                         raise exceptions.BCryException(
@@ -98,12 +109,12 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         if config.make_chrparams:
             chrparams_path = f"{filepath}.chrparams"
             chr_contents = utils.generate_file_contents("chrparams")
-            utils.generate_file(chrparams_path, chr_contents)
+            utils.generate_file(chrparams_path, chr_contents, overwrite=True)
 
         if config.make_cdf:
             cdf_path = f"{filepath}.cdf"
             cdf_contents = utils.generate_file_contents("cdf")
-            utils.generate_file(cdf_path, cdf_contents)
+            utils.generate_file(cdf_path, cdf_contents, overwrite=True)
 
     # ------------------------------------------------------------------------------
     # Library Geometries
@@ -125,45 +136,50 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 if utils.get_node_type(collection) in ("chr", "skin"):
                     apply_modifiers = False
 
-                bmesh_ = utils.get_bmesh(object_, apply_modifiers)
-                geometry_node = self._doc.createElement("geometry")
-                geometry_name = utils.get_geometry_name(collection, object_)
-                geometry_node.setAttribute("id", geometry_name)
-                mesh_node = self._doc.createElement("mesh")
+                bmesh_ = None
+                try:
+                    bmesh_ = utils.get_bmesh(object_, apply_modifiers)
+                    geometry_node = self._doc.createElement("geometry")
+                    geometry_name = utils.get_geometry_name(collection, object_)
+                    geometry_node.setAttribute("id", geometry_name)
+                    mesh_node = self._doc.createElement("mesh")
 
-                print()
-                bcPrint(f'"{object_.name}" object is being processed...')
+                    print()
+                    bcPrint(f'"{object_.name}" object is being processed...')
 
-                start_time = process_time()
-                self._write_positions(bmesh_, mesh_node, geometry_name)
-                bcPrint(f"Positions written: {process_time() - start_time:.4f}s")
+                    start_time = process_time()
+                    self._write_positions(bmesh_, mesh_node, geometry_name)
+                    bcPrint(f"Positions written: {process_time() - start_time:.4f}s")
 
-                start_time = process_time()
-                self._write_normals(object_, bmesh_, mesh_node, geometry_name)
-                bcPrint(f"Normals written: {process_time() - start_time:.4f}s")
+                    start_time = process_time()
+                    self._write_normals(object_, bmesh_, mesh_node, geometry_name)
+                    bcPrint(f"Normals written: {process_time() - start_time:.4f}s")
 
-                start_time = process_time()
-                self._write_uvs(object_, bmesh_, mesh_node, geometry_name)
-                bcPrint(f"UVs written: {process_time() - start_time:.4f}s")
+                    start_time = process_time()
+                    self._write_uvs(object_, bmesh_, mesh_node, geometry_name)
+                    bcPrint(f"UVs written: {process_time() - start_time:.4f}s")
 
-                start_time = process_time()
-                self._write_vertex_colors(object_, bmesh_, mesh_node, geometry_name)
-                bcPrint(f"Colors written: {process_time() - start_time:.4f}s")
+                    start_time = process_time()
+                    self._write_vertex_colors(object_, bmesh_, mesh_node, geometry_name)
+                    bcPrint(f"Colors written: {process_time() - start_time:.4f}s")
 
-                start_time = process_time()
-                self._write_vertices(mesh_node, geometry_name)
-                bcPrint(f"Vertices written: {process_time() - start_time:.4f}s")
+                    start_time = process_time()
+                    self._write_vertices(mesh_node, geometry_name)
+                    bcPrint(f"Vertices written: {process_time() - start_time:.4f}s")
 
-                start_time = process_time()
-                self._write_triangle_list(object_, bmesh_, mesh_node, geometry_name)
-                bcPrint(f"Triangle list written: {process_time() - start_time:.4f}s")
+                    start_time = process_time()
+                    self._write_triangle_list(object_, bmesh_, mesh_node, geometry_name)
+                    bcPrint(
+                        f"Triangle list written: {process_time() - start_time:.4f}s"
+                    )
 
-                extra = self._create_double_sided_extra("MAYA")
-                mesh_node.appendChild(extra)
-                geometry_node.appendChild(mesh_node)
-                libgeo.appendChild(geometry_node)
-
-                utils.clear_bmesh(object_, bmesh_)
+                    extra = self._create_double_sided_extra("MAYA")
+                    mesh_node.appendChild(extra)
+                    geometry_node.appendChild(mesh_node)
+                    libgeo.appendChild(geometry_node)
+                finally:
+                    if bmesh_ is not None:
+                        utils.clear_bmesh(object_, bmesh_)
                 bcPrint(
                     f'"{object_.name}" object complete for node "{collection.name}".'
                 )
@@ -921,9 +937,46 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         properties = self._doc.createElement("properties")
 
         udp_list = ""
+        boolean_properties = {
+            "colltype_player",
+            "no_explosion_occlusion",
+            "entity",
+            "dynamic",
+            "no_hit_refinement",
+            "player_can_break",
+            "gameplay_critical",
+            "constraint_collides",
+            "notaprim",
+            "hull",
+            "wheel",
+            "other_rendermesh",
+        }
+        property_aliases = {"consrtaint_maxang": "constraint_maxang"}
         for key in object_.keys():  # noqa: SIM118 - Blender ID properties, not a dict
             if udp.is_user_defined_property(key):
-                udp_list = f"{udp_list}{key}={object_[key]}\n"
+                output_key = property_aliases.get(key, key)
+                value = object_[key]
+                if output_key in boolean_properties:
+                    if (
+                        value is True
+                        or value == 1
+                        or value == output_key
+                        or value == key
+                    ):
+                        value = 1
+                    elif value is False or value == 0 or value in ("", None):
+                        value = 0
+                    elif isinstance(value, str) and value.casefold() in {
+                        "1",
+                        "true",
+                        "yes",
+                        key.casefold(),
+                        output_key.casefold(),
+                    }:
+                        value = 1
+                    else:
+                        value = 0
+                udp_list = f"{udp_list}{output_key}={value}\n"
 
         if udp_list:
             node_props = self._doc.createTextNode(udp_list)

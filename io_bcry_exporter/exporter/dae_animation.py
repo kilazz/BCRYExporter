@@ -23,6 +23,32 @@ AXES = {
 }
 
 
+def _action_fcurves(action, object_=None):
+    """Return FCurves from legacy or Blender 5.2 slotted Actions."""
+    if action is None:
+        return []
+
+    legacy_curves = getattr(action, "fcurves", None)
+    if legacy_curves is not None:
+        return list(legacy_curves)
+
+    animation_data = getattr(object_, "animation_data", None)
+    active_slot = getattr(animation_data, "action_slot", None)
+    curves = []
+    for layer in getattr(action, "layers", ()):
+        for strip in getattr(layer, "strips", ()):
+            if getattr(strip, "type", "KEYFRAME") != "KEYFRAME":
+                continue
+            for channelbag in getattr(strip, "channelbags", ()):
+                if (
+                    active_slot is not None
+                    and getattr(channelbag, "slot", None) != active_slot
+                ):
+                    continue
+                curves.extend(channelbag.fcurves)
+    return curves
+
+
 class CrytekDaeAnimationExporter(CrytekDaeExporter):
     """COLLADA Exporter class specializing in skeletal joint keyframe animation tracks."""
 
@@ -59,7 +85,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         initial_frame_end = bpy.context.scene.frame_end
 
         ALLOWED_NODE_TYPES = ("i_caf", "anm")
-        for group in utils.get_animation_export_nodes():
+        for group in utils.get_animation_export_nodes(
+            just_selected=getattr(self._config, "export_selected_nodes", False)
+        ):
             node_type = utils.get_node_type(group)
             node_name = utils.get_node_name(group)
 
@@ -92,8 +120,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     )
                     # Inherited visual scene writer parses the node cleanly
                     self._export_library_visual_scenes(visual_scene)
-                except RuntimeError as e:
-                    bcPrint(f"Skeletal animation compilation skipped: {e}", "warning")
+                except RuntimeError:
+                    bcPrint("Skeletal animation compilation failed.", "error")
+                    raise
                 finally:
                     if node_type == "i_caf":
                         utils.remove_fakebones()
@@ -102,7 +131,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     bcPrint("Animation track generated.")
 
         # Restore original workspace frames
-        bpy.context.scene.frame_current = initial_frame_active
+        bpy.context.scene.frame_set(initial_frame_active)
         bpy.context.scene.frame_start = initial_frame_start
         bpy.context.scene.frame_end = initial_frame_end
         print()
@@ -115,7 +144,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 
     def _prepare_for_export(self):
         """Sanitizes names prior to animation tracks evaluation."""
-        utils.clean_file()
+        utils.clean_file(getattr(self._config, "export_selected_nodes", False))
 
     # ------------------------------------------------------------------------------
     # Library Animations & Clips
@@ -167,7 +196,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
     def _export_instance_animation_parameters(self, object_, animation_clip, anim_id):
         """Binds location and rotation parameters inside the clip node."""
         location_exists = rotation_exists = False
-        for curve in object_.animation_data.action.fcurves:
+        for curve in _action_fcurves(object_.animation_data.action, object_):
             for axis in iter(AXES):
                 if curve.array_index == AXES[axis]:
                     if curve.data_path == "location":
@@ -225,7 +254,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         id_prefix = f"{anim_id!s}-{object_.name!s}_{attribute_type!s}_{axis!s}"
         source_prefix = f"#{id_prefix!s}"
 
-        for curve in object_.animation_data.action.fcurves:
+        for curve in _action_fcurves(object_.animation_data.action, object_):
             if curve.data_path == attribute_type and curve.array_index == AXES[axis]:
                 keyframe_points = curve.keyframe_points
                 sources = {

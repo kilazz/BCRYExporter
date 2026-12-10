@@ -10,10 +10,19 @@ from typing import ClassVar
 import bpy
 from bpy.props import BoolProperty, StringProperty
 
+from .. import utils
 from ..core.config import Configuration
 from ..core.logger import bcPrint
 from ..exporter import dae_geometry as export
 from ..exporter.validation import blocking_issues, validate_scene
+
+
+def _resolve_path(value):
+    """Resolve ordinary, user-home, and Blender-relative (`//`) paths."""
+    value = value.strip()
+    if value.startswith("//"):
+        value = bpy.path.abspath(value)
+    return Path(value).expanduser().resolve()
 
 
 def _detect_bone(filename, bone_names):
@@ -81,83 +90,203 @@ class BCRY_OT_batch_export(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        source = Path(self.source_dir).expanduser().resolve()
-        output = Path(self.output_dir).expanduser().resolve()
+        if not self.source_dir.strip():
+            self.report({"ERROR"}, "Source folder is required.")
+            return {"CANCELLED"}
+        if not self.check_only and not self.output_dir.strip():
+            self.report({"ERROR"}, "Output folder is required.")
+            return {"CANCELLED"}
+
+        source = _resolve_path(self.source_dir)
+        output = _resolve_path(self.output_dir) if self.output_dir.strip() else None
         if not source.is_dir():
             self.report({"ERROR"}, "Source folder does not exist.")
             return {"CANCELLED"}
-        if not self.check_only and not output.is_dir():
-            output.mkdir(parents=True, exist_ok=True)
 
-        original = Path(bpy.data.filepath).resolve() if bpy.data.filepath else None
+        pattern = self.file_pattern.strip()
+        if not pattern:
+            self.report({"ERROR"}, "File pattern cannot be empty.")
+            return {"CANCELLED"}
+        if Path(pattern).is_absolute() or pattern.startswith(("/", "\\", "..")):
+            self.report({"ERROR"}, "File pattern must be relative and contained.")
+            return {"CANCELLED"}
+        if ".." in Path(pattern).parts:
+            self.report({"ERROR"}, "File pattern cannot contain '..'.")
+            return {"CANCELLED"}
+
+        original_path = bpy.data.filepath
+        original = _resolve_path(original_path) if original_path else None
+        restore_original = self.restore_original
+        if bpy.data.is_dirty:
+            self.report(
+                {"ERROR"},
+                "Current scene has unsaved changes; save or discard them before batch.",
+            )
+            return {"CANCELLED"}
+        if restore_original and (original is None or not original.is_file()):
+            self.report(
+                {"ERROR"},
+                "Save current scene or disable restore original before batch.",
+            )
+            return {"CANCELLED"}
+
         bone_tokens = [
             name.strip() for name in self.bone_names.split(",") if name.strip()
         ]
-        files = sorted(
-            path for path in source.rglob(self.file_pattern) if path.is_file()
-        )
-        if not files:
-            self.report({"WARNING"}, "No files matched the pattern.")
-            return {"FINISHED"}
-
+        checked = 0
         exported = 0
         skipped = 0
-        for path in files:
-            try:
-                bpy.ops.wm.open_mainfile(filepath=str(path))
-            except (OSError, RuntimeError, ValueError) as exception:
-                bcPrint(f"Batch: cannot open '{path}': {exception}", "warning")
-                skipped += 1
-                continue
+        failed = 0
+        claimed_targets = {}
 
-            detected = None
-            if self.use_bone_detection:
-                detected = _detect_bone(path.name, bone_tokens)
-                if detected:
-                    bpy.context.scene["bcry_batch_detected_bone"] = detected
-                elif "bcry_batch_detected_bone" in bpy.context.scene:
-                    del bpy.context.scene["bcry_batch_detected_bone"]
+        try:
+            if not self.check_only and output is not None:
+                output.mkdir(parents=True, exist_ok=True)
 
-            issues = validate_scene(selected_only=False)
-            blocking = blocking_issues(issues)
-            for issue in issues:
-                bcPrint(
-                    f"Batch '{path.name}': {issue.format()}",
-                    "error" if issue.blocking else "warning",
-                )
-            if self.check_only:
+            files = sorted(path for path in source.rglob(pattern) if path.is_file())
+            total = len(files)
+            if not files:
+                self.report({"WARNING"}, "No files matched the pattern.")
+                return {"FINISHED"}
+
+            for path in files:
+                checked += 1
+                try:
+                    opened = bpy.ops.wm.open_mainfile(filepath=str(path))
+                    if "CANCELLED" in opened:
+                        raise RuntimeError("Blender refused to open source file")
+                except (OSError, RuntimeError, ValueError, TypeError) as exception:
+                    bcPrint(f"Batch: cannot open '{path}': {exception}", "warning")
+                    failed += 1
+                    skipped += 1
+                    continue
+
+                if self.use_bone_detection:
+                    detected = _detect_bone(path.name, bone_tokens)
+                    if detected:
+                        bpy.context.scene["bcry_batch_detected_bone"] = detected
+                    elif "bcry_batch_detected_bone" in bpy.context.scene:
+                        del bpy.context.scene["bcry_batch_detected_bone"]
+
+                if not utils.get_export_nodes():
+                    bcPrint(
+                        f"Batch '{path.name}': no CryExportNode groups found",
+                        "error",
+                    )
+                    skipped += 1
+                    continue
+
+                try:
+                    issues = validate_scene(selected_only=False)
+                except (
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                    AttributeError,
+                    IndexError,
+                    OverflowError,
+                ) as exception:
+                    bcPrint(
+                        f"Batch '{path.name}': validation failed: {exception}", "error"
+                    )
+                    failed += 1
+                    skipped += 1
+                    continue
+
+                blocking = blocking_issues(issues)
+                for issue in issues:
+                    bcPrint(
+                        f"Batch '{path.name}': {issue.format()}",
+                        "error" if issue.blocking else "warning",
+                    )
                 if blocking:
                     skipped += 1
-                continue
-            if blocking:
-                skipped += 1
-                continue
+                    continue
+                if self.check_only:
+                    continue
 
-            relative = path.relative_to(source)
-            if self.keep_subfolders:
-                target = output / relative.parent / (path.stem + ".dae")
+                if output is None:
+                    skipped += 1
+                    failed += 1
+                    continue
+                relative = path.relative_to(source)
+                if self.keep_subfolders:
+                    target = output / relative.parent / (path.stem + ".dae")
+                else:
+                    target = output / (path.stem + ".dae")
+
+                target_key = str(target.resolve()).casefold()
+                if target_key in claimed_targets:
+                    previous = claimed_targets[target_key]
+                    bcPrint(
+                        f"Batch '{path}': output collision with '{previous}' -> '{target}'",
+                        "error",
+                    )
+                    skipped += 1
+                    failed += 1
+                    continue
+                claimed_targets[target_key] = str(path)
+
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    export.save(_export_config(target, output, self.run_rc))
+                except (
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                    AttributeError,
+                    IndexError,
+                    OverflowError,
+                ) as exception:
+                    bcPrint(f"Batch: export failed '{path}': {exception}", "warning")
+                    failed += 1
+                    skipped += 1
+                    continue
+                exported += 1
+
+            if self.check_only:
+                passed = checked - skipped
+                self.report(
+                    {"INFO"},
+                    f"Batch checked: {passed} passed, {skipped} skipped of {total}.",
+                )
             else:
-                target = output / (path.stem + ".dae")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                export.save(_export_config(target, output, self.run_rc))
-            except (OSError, RuntimeError, ValueError) as exception:
-                bcPrint(f"Batch: export failed '{path}': {exception}", "warning")
-                skipped += 1
-                continue
-            exported += 1
-
-        if self.restore_original and original is not None and original.is_file():
-            try:
-                bpy.ops.wm.open_mainfile(filepath=str(original))
-            except (OSError, RuntimeError, ValueError) as exception:
-                bcPrint(f"Batch: cannot restore '{original}': {exception}", "warning")
-
-        self.report(
-            {"INFO"},
-            f"Batch finished: {exported} exported, {skipped} skipped of {len(files)}.",
-        )
-        return {"FINISHED"}
+                self.report(
+                    {"INFO"},
+                    f"Batch finished: {exported} exported, {skipped} skipped "
+                    f"of {total}; {failed} failed.",
+                )
+            return {"FINISHED"}
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            bcPrint(f"Batch aborted: {exception}", "error")
+            self.report({"ERROR"}, f"Batch aborted: {exception}")
+            return {"CANCELLED"}
+        finally:
+            if restore_original and original is not None and original.is_file():
+                try:
+                    restored = bpy.ops.wm.open_mainfile(filepath=str(original))
+                    if "CANCELLED" in restored:
+                        raise RuntimeError("Blender refused to reopen original scene")
+                except (OSError, RuntimeError, ValueError, TypeError) as exception:
+                    bcPrint(
+                        f"Batch: cannot restore '{original}': {exception}", "warning"
+                    )
+                    self.report(
+                        {"ERROR"}, f"Cannot restore original scene: {exception}"
+                    )
 
 
 classes = (BCRY_OT_batch_export,)

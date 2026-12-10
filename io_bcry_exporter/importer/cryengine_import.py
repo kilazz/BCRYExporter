@@ -127,7 +127,6 @@ def import_cga(cga_file, asset_root=None):
 
 def import_cgf(cgf_file, asset_root=None):
     cgf_path = Path(cgf_file).expanduser().resolve()
-    _configure_file_logging(cgf_path)
     LOGGER.info("=" * 72)
     asset_type = cgf_path.suffix[1:].upper()
     if asset_type not in ("CGA", "CGF"):
@@ -137,6 +136,7 @@ def import_cgf(cgf_file, asset_root=None):
     if not cgf_path.is_file():
         LOGGER.error("%s file does not exist: %s", asset_type, cgf_path)
         raise FileNotFoundError(f"{asset_type} file does not exist: {cgf_path}")
+    _configure_file_logging(cgf_path)
 
     imported_meshes, material_reference = _read_cgf(cgf_path, include_normals=True)
     search_roots = [cgf_path.parent]
@@ -204,7 +204,11 @@ def import_cgf(cgf_file, asset_root=None):
     bpy.ops.object.select_all(action="DESELECT")
     for mesh_object in mesh_objects:
         mesh_object.select_set(True)
-    bpy.context.view_layer.objects.active = mesh_objects[0]
+    bpy.context.view_layer.objects.active = mesh_objects[0] if mesh_objects else None
+    if not mesh_objects:
+        bpy.data.collections.remove(collection)
+        LOGGER.info("%s contains no renderable mesh chunks: %s", asset_type, cgf_path)
+        return []
     print(
         f"Imported {asset_type} '{cgf_path}' with {len(mesh_objects)} mesh object(s)."
     )
@@ -674,6 +678,25 @@ def _set_node_input(node, socket_names, value):
     return None
 
 
+def _parse_mtl_float(value, default, name, *, minimum=None, maximum=None):
+    """Parse finite numeric MTL fields without breaking the whole asset."""
+    if value is None or value == "":
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        LOGGER.warning("Invalid MTL %s value %r; using %s", name, value, default)
+        return default
+    if not math.isfinite(number):
+        LOGGER.warning("Non-finite MTL %s value %r; using %s", name, value, default)
+        return default
+    if minimum is not None:
+        number = max(minimum, number)
+    if maximum is not None:
+        number = min(maximum, number)
+    return number
+
+
 def _read_mtl(mtl_path):
     if not mtl_path or not mtl_path.is_file():
         LOGGER.warning("Material file not found: %s", mtl_path)
@@ -735,8 +758,19 @@ def _read_mtl(mtl_path):
                 "diffuse": _parse_mtl_color(element.get("Diffuse"), (0.8, 0.8, 0.8)),
                 "specular": _parse_mtl_color(element.get("Specular"), (0.5, 0.5, 0.5)),
                 "emissive": _parse_mtl_color(element.get("Emissive"), (0.0, 0.0, 0.0)),
-                "opacity": float(element.get("Opacity", "1")),
-                "shininess": float(element.get("Shininess", "32")),
+                "opacity": _parse_mtl_float(
+                    element.get("Opacity", "1"),
+                    1.0,
+                    "Opacity",
+                    minimum=0.0,
+                    maximum=1.0,
+                ),
+                "shininess": _parse_mtl_float(
+                    element.get("Shininess", "32"),
+                    32.0,
+                    "Shininess",
+                    minimum=0.0,
+                ),
                 "shader": element.get("Shader", ""),
                 "textures": textures,
             }
@@ -1719,13 +1753,24 @@ def _legacy_chunk_contains_header(chunk_type, chunk_version):
 
 
 def _configure_file_logging(cdf_path):
-    log_path = cdf_path.with_name(cdf_path.name + ".import.log")
+    try:
+        log_root = Path(
+            bpy.utils.user_resource("DATAFILES", path="bcry_logs", create=True)
+        )
+    except OSError:
+        log_root = Path(tempfile.gettempdir()) / "bcry_logs"
+    try:
+        log_root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        LOGGER.exception("Could not create import log directory '%s'", log_root)
+        return
+    log_path = log_root / (cdf_path.name + ".import.log")
     for handler in list(LOGGER.handlers):
         if isinstance(handler, logging.FileHandler):
             LOGGER.removeHandler(handler)
             handler.close()
     try:
-        file_handler = logging.FileHandler(str(log_path), mode="w", encoding="utf-8")
+        file_handler = logging.FileHandler(str(log_path), mode="a", encoding="utf-8")
     except OSError:
         LOGGER.exception("Could not create import log file '%s'", log_path)
         return
@@ -1739,7 +1784,6 @@ def _configure_file_logging(cdf_path):
 
 def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
     cdf_path = Path(cdf_file).expanduser().resolve()
-    _configure_file_logging(cdf_path)
     LOGGER.info("=" * 72)
     LOGGER.info("Starting CryEngine CDF import")
     LOGGER.info("CDF path: %s", cdf_path)
@@ -1747,6 +1791,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
     if not cdf_path.is_file():
         LOGGER.error("CDF file does not exist: %s", cdf_path)
         raise FileNotFoundError(f"CDF file does not exist: {cdf_path}")
+    _configure_file_logging(cdf_path)
 
     asset_root_path = Path(asset_root).expanduser().resolve() if asset_root else None
     model_reference, attachments = _read_cdf_attachment_records(cdf_path)
@@ -2651,9 +2696,10 @@ def _read_cdf_attachment_records(cdf_path):
         raise RuntimeError(f"Could not read CDF '{cdf_path}': {exc}") from exc
 
     model = root.find("./Model")
-    if model is None or not model.get("File"):
+    model_file = model.get("File") if model is not None else None
+    if not model_file or not model_file.strip():
         raise RuntimeError(f"CDF has no Model File reference: {cdf_path}")
-    model_reference = model.get("File").strip()
+    model_reference = model_file.strip()
 
     records = []
     attachment_list = root.find("./AttachmentList")

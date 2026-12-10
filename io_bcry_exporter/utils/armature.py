@@ -7,7 +7,7 @@ import bpy
 
 from ..core.logger import bcPrint
 from .math import transform_animation_matrix, transform_bone_matrix
-from .mesh import remove_unused_actions, remove_unused_meshes
+from .mesh import remove_unused_actions
 
 
 def set_active(object_):
@@ -52,7 +52,6 @@ def add_fakebones(group=None):
     # Ensure the active layer collection is visible to prevent instantiation failures
     x = bpy.context.view_layer.layer_collection
     bpy.context.view_layer.active_layer_collection = x
-    remove_unused_meshes()
 
     armature = None
     if group:
@@ -186,7 +185,6 @@ def apply_animation_scale(armature):
     scene = bpy.context.scene
     x = bpy.context.view_layer.layer_collection
     bpy.context.view_layer.active_layer_collection = x
-    remove_unused_meshes()
 
     if armature is None or armature.type != "ARMATURE":
         return

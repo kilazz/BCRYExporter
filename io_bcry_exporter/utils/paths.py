@@ -22,7 +22,7 @@ def get_absolute_path(file_path):
         blend_file_path = os.path.dirname(bpy.data.filepath)
         file_path = f"{blend_file_path}/{file_path}"
 
-    return os.path.abspath(file_path)
+    return os.path.abspath(os.path.expanduser(file_path))
 
 
 def get_absolute_path_for_rc(file_path):
@@ -120,7 +120,6 @@ def normalize_path(path):
 def build_path(*components):
     """Aggregates system path components, normalizing standard separator delimiters."""
     path = "/".join(components)
-    path = path.replace("/.", ".")  # Accounts for floating extension dots
     return normalize_path(path)
 
 

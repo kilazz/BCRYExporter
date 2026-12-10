@@ -108,8 +108,8 @@ def replace_invalid_rc_characters(string):
             string = string.replace(char, good)
             string = string.replace(char.upper(), good.upper())
 
-    # Eliminate non-alphanumeric values (except periods, underscores, and dollar signs)
-    string = re.sub("[^.^_^$0-9A-Za-z]", "", string)
+    # Eliminate invalid characters; retain periods, underscores, and dollar signs.
+    string = re.sub("[^.A-Za-z0-9_$]", "", string)
     return string
 
 
@@ -192,13 +192,18 @@ def get_chr_names(just_selected=False):
 def get_animation_export_nodes(just_selected=False):
     """Extracts animation-specific export node targets (.anm, .i_caf)."""
     export_nodes = []
+    ALLOWED_NODE_TYPES = ("anm", "i_caf")
 
     if just_selected:
-        return __get_selected_nodes()
+        return [
+            collection
+            for collection in __get_selected_nodes()
+            if len(collection.objects) > 0
+            and get_node_type(collection) in ALLOWED_NODE_TYPES
+        ]
 
     export_nodes_collection = bpy.data.collections.get("cry_export_nodes")
     if export_nodes_collection is not None:
-        ALLOWED_NODE_TYPES = ("anm", "i_caf")
         for collection in bpy.data.collections:
             if (
                 is_export_node(collection)
@@ -295,10 +300,14 @@ def __get_bone_geometry():
 
 def is_export_node(node):
     """Identifies if a collection is a valid BCRY CryExportNode."""
+    if node is None:
+        return False
     extensions = (".cgf", ".cga", ".chr", ".skin", ".anm", ".i_caf")
-    return (
+    export_node_collection = bpy.data.collections.get("cry_export_nodes")
+    return bool(
         node.name.endswith(extensions)
-        and node.name in bpy.data.collections["cry_export_nodes"].children
+        and export_node_collection is not None
+        and any(child == node for child in export_node_collection.children)
     )
 
 
@@ -719,7 +728,11 @@ def write_source(id_, type_, array, params):
         stride = 1
     else:
         stride = len(params)
-    count = int(length / stride)
+    if length % stride:
+        raise ValueError(
+            f"Source array {id_!r} has {length} values, not divisible by stride {stride}."
+        )
+    count = length // stride
 
     source = doc.createElement("source")
     source.setAttribute("id", id_)

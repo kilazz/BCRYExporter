@@ -42,11 +42,12 @@ class CrytekDaeExporterBase:
         contributor.appendChild(author_tool)
 
         created = self._doc.createElement("created")
-        created_value = self._doc.createTextNode(datetime.now().isoformat(" "))
+        created_value = self._doc.createTextNode(datetime.now().isoformat())
         created.appendChild(created_value)
         asset.appendChild(created)
 
         modified = self._doc.createElement("modified")
+        modified.appendChild(self._doc.createTextNode(datetime.now().isoformat()))
         asset.appendChild(modified)
 
         unit = self._doc.createElement("unit")

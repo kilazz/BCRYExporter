@@ -8,7 +8,8 @@ class BCryException(RuntimeError):
     """Base exception class for all custom errors in the BCRY Exporter."""
 
     def __init__(self, message):
-        self._message = message
+        self._message = str(message)
+        super().__init__(self._message)
 
     def __str__(self):
         return self.what()

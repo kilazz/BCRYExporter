@@ -3,8 +3,6 @@
 # Purpose:     Pipeline for console logging and stdout messages
 # ------------------------------------------------------------------------------
 
-from . import exceptions
-
 
 class OutPipe:
     """Formats and prints messages to the console based on level classification."""
@@ -14,19 +12,20 @@ class OutPipe:
             print()
 
         if message_type == "info":
-            print(f"[Info] BCry: {message!r}")
+            print(f"[Info] BCry: {message}")
 
         elif message_type == "debug":
-            print(f"[Debug] BCry: {message!r}")
+            print(f"[Debug] BCry: {message}")
 
         elif message_type == "warning":
-            print(f"[Warning] BCry: {message!r}")
+            print(f"[Warning] BCry: {message}")
 
         elif message_type == "error":
-            print(f"[Error] BCry: {message!r}")
+            print(f"[Error] BCry: {message}")
 
         else:
-            raise exceptions.BCryException(f"No such message type {message_type!r}")
+            # Logging must not replace an in-flight operation error.
+            print(f"[Warning] BCry: No such message type {message_type!r}; {message}")
 
 
 # Instantiate the logger locally for direct internal module use

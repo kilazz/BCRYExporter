@@ -13,8 +13,6 @@ def get_bmesh(object_, apply_modifiers=False):
     """Retrieves a BMesh representation of a mesh object."""
     bpy.context.view_layer.objects.active = object_
 
-    bcry_split_modifier(object_)
-
     mesh_owner = None
     bmesh_ = None
     try:
@@ -35,21 +33,17 @@ def get_bmesh(object_, apply_modifiers=False):
         if mesh_owner is not None:
             mesh_owner.to_mesh_clear()
         _export_meshes.pop(object_, None)
-        remove_bcry_split_modifier(object_)
         raise
 
 
 def clear_bmesh(object_, bmesh_):
-    """Disposes of the allocated BMesh and restores the original modifier layout."""
+    """Disposes of allocated BMesh + temporary mesh; source modifiers stay intact."""
     try:
         bmesh_.free()
     finally:
         state = _export_meshes.pop(object_, None)
-        try:
-            if state is not None:
-                state[0].to_mesh_clear()
-        finally:
-            remove_bcry_split_modifier(object_)
+        if state is not None:
+            state[0].to_mesh_clear()
 
 
 def get_export_mesh(object_):
@@ -128,26 +122,28 @@ def get_tessfaces(bmesh_):
     return tessfaces
 
 
+def _loop_normal(loop):
+    normal = loop.calc_normal()
+    if normal.length < 1e-8:
+        normal = loop.vert.normal.copy()
+    if normal.length > 1e-8:
+        normal.normalize()
+    return normal
+
+
 def get_custom_normals(bmesh_, use_edge_angle, split_angle):
-    """Extracts custom vertex normal vectors using Blender 5.2."""
-    float_normals = []
-
-    for face in bmesh_.faces:
-        for vertex in face.verts:
-            float_normals.extend(vertex.normal.normalized())
-
-    return float_normals
+    """Return per-corner custom/smooth normals for every face loop."""
+    return [
+        component
+        for face in bmesh_.faces
+        for loop in face.loops
+        for component in _loop_normal(loop)
+    ]
 
 
 def get_normal_array(bmesh_, use_edge_angle, use_edge_sharp, split_angle):
-    """Retrieves raw normalized vertex vector layouts."""
-    float_normals = []
-
-    for face in bmesh_.faces:
-        for vertex in face.verts:
-            float_normals.extend(vertex.normal.normalized())
-
-    return float_normals
+    """Return per-corner normals; Blender already contains evaluated splitting."""
+    return get_custom_normals(bmesh_, use_edge_angle, split_angle)
 
 
 def check_sharp_edges(vertex, current_face, previous_face, target_face):
