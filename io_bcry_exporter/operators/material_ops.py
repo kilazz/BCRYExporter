@@ -229,6 +229,11 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
         description="Generate material files just for selected nodes.",
         default=False,
     )
+    include_material_textures: BoolProperty(
+        name="Include Material Textures",
+        description="Include texture references in generated .mtl files.",
+        default=False,
+    )
     convert_textures: BoolProperty(
         name="Convert Textures",
         description="Converts source textures to DDS while generating materials.",
@@ -240,7 +245,12 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
 
     class Config:
         def __init__(self, config):
-            attributes = ("filepath", "export_selected_nodes", "convert_textures")
+            attributes = (
+                "filepath",
+                "export_selected_nodes",
+                "include_material_textures",
+                "convert_textures",
+            )
             for attribute in attributes:
                 setattr(self, attribute, getattr(config, attribute))
 
@@ -276,6 +286,7 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="Generate Materials", icon="MATERIAL")
         box.prop(self, "export_selected_nodes")
+        box.prop(self, "include_material_textures")
         box.prop(self, "convert_textures")
 
 

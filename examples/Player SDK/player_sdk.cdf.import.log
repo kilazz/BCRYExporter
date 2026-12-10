@@ -1,0 +1,180 @@
+2026-12-10 15:26:14 INFO Detailed import log: F:\Dev\Edit\BCRYExporter\examples\Player SDK\player_sdk.cdf.import.log
+2026-12-10 15:26:14 INFO ========================================================================
+2026-12-10 15:26:14 INFO Starting CryEngine CDF import
+2026-12-10 15:26:14 INFO CDF path: F:\Dev\Edit\BCRYExporter\examples\Player SDK\player_sdk.cdf
+2026-12-10 15:26:14 INFO Asset root: F:\Dev\Edit\BCRYExporter\examples\Player SDK
+2026-12-10 15:26:14 INFO Parsing CDF: F:\Dev\Edit\BCRYExporter\examples\Player SDK\player_sdk.cdf
+2026-12-10 15:26:14 INFO CDF model reference: Objects/Characters/Player_SDK/Player_SDK.chr
+2026-12-10 15:26:14 INFO CDF skin attachments: 0
+2026-12-10 15:26:14 DEBUG Resolving CDF asset 'Objects/Characters/Player_SDK/Player_SDK.chr'
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: C:\Users\Zed\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: C:\Users\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: C:\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: C:\Users\Zed\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: C:\Users\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: C:\objects\Objects\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Characters\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Player_SDK\Player_SDK.chr
+2026-12-10 15:26:14 DEBUG   Checking: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Player_SDK.chr
+2026-12-10 15:26:14 INFO Resolved 'Objects/Characters/Player_SDK/Player_SDK.chr' to 'F:\Dev\Edit\BCRYExporter\examples\Player SDK\Player_SDK.chr'
+2026-12-10 15:26:14 INFO Reading compiled bones: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Player_SDK.chr
+2026-12-10 15:26:14 INFO Reading CryEngine chunk file: F:\Dev\Edit\BCRYExporter\examples\Player SDK\Player_SDK.chr
+2026-12-10 15:26:14 INFO Chunk format 0x746, 18 chunks, file size 95188 bytes
+2026-12-10 15:26:14 DEBUG Chunk id=2 type=0x1014 version=0x0802 size=246 offset=304 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=63 type=0x2000 version=0x0800 size=71280 offset=552 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=64 type=0x2001 version=0x0800 size=18576 offset=71832 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=65 type=0x2003 version=0x0800 size=3466 offset=90408 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=66 type=0x2005 version=0x0800 size=224 offset=93876 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=67 type=0x2004 version=0x0800 size=6 offset=94100 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=68 type=0x2006 version=0x0800 size=6 offset=94108 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=69 type=0x3004 version=0x0801 size=56 offset=94116 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=70 type=0x1015 version=0x0001 size=164 offset=94172 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=71 type=0x1017 version=0x0800 size=52 offset=94336 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=72 type=0x1016 version=0x0800 size=60 offset=94388 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=73 type=0x1016 version=0x0800 size=60 offset=94448 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=74 type=0x1016 version=0x0800 size=48 offset=94508 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=75 type=0x1016 version=0x0800 size=30 offset=94556 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=76 type=0x1016 version=0x0800 size=72 offset=94588 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=77 type=0x1016 version=0x0800 size=60 offset=94660 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=78 type=0x1000 version=0x0801 size=264 offset=94720 endian=little
+2026-12-10 15:26:14 DEBUG Chunk id=79 type=0x100b version=0x0824 size=204 offset=94984 endian=little
+2026-12-10 15:26:14 INFO Parsed 13 distinct chunk types from Player_SDK.chr
+2026-12-10 15:26:14 DEBUG Bone 0: name='Bip01' parent=-1 bind_translation=(0, 0, 0)
+2026-12-10 15:26:14 DEBUG Bone 1: name='Bip01 Pelvis' parent=0 bind_translation=(-0.00118238, 0.00227948, 0.997772)
+2026-12-10 15:26:14 DEBUG Bone 2: name='Bip01 AimTarget' parent=0 bind_translation=(-0.001477, 0.160319, 1.45127)
+2026-12-10 15:26:14 DEBUG Bone 3: name='Bip01 LookTarget' parent=0 bind_translation=(6.01424e-07, 0.15191, 1.60142)
+2026-12-10 15:26:14 DEBUG Bone 4: name='Bip01 RHand2Pocket_IKTarget' parent=1 bind_translation=(0.2442, 0.00245928, 0.997733)
+2026-12-10 15:26:14 DEBUG Bone 5: name='Bip01 LHand2Pocket_IKTarget' parent=1 bind_translation=(-0.246678, 0.0023824, 0.997793)
+2026-12-10 15:26:14 DEBUG Bone 6: name='Bip01 Spine' parent=1 bind_translation=(-0.00118178, 0.0018015, 1.10098)
+2026-12-10 15:26:14 DEBUG Bone 7: name='Bip01 L Thigh' parent=1 bind_translation=(-0.10927, 0.00218067, 0.997538)
+2026-12-10 15:26:14 DEBUG Bone 8: name='Bip01 R Thigh' parent=1 bind_translation=(0.106881, 0.000684043, 0.997053)
+2026-12-10 15:26:14 DEBUG Bone 9: name='Bip01 RHand2Pocket_IKBlend' parent=1 bind_translation=(-0.00118137, 0.00227969, 0.997771)
+2026-12-10 15:26:14 DEBUG Bone 10: name='Bip01 LHand2Pocket_IKBlend' parent=1 bind_translation=(-0.00118238, 0.00228002, 0.997771)
+2026-12-10 15:26:14 DEBUG Bone 11: name='Bip01 Spine1' parent=6 bind_translation=(-0.001723, 0.00264274, 1.21708)
+2026-12-10 15:26:14 DEBUG Bone 12: name='Bip01 Spine2' parent=11 bind_translation=(-0.001723, 4.33601e-05, 1.33339)
+2026-12-10 15:26:14 DEBUG Bone 13: name='R_Lat_3' parent=11 bind_translation=(0.067164, -0.0671982, 1.27644)
+2026-12-10 15:26:14 DEBUG Bone 14: name='Bip01 CustomAim' parent=11 bind_translation=(-0.001228, 0.294898, 1.53153)
+2026-12-10 15:26:14 DEBUG Bone 15: name='Bip01 LHand2Aim_IKBlend' parent=11 bind_translation=(-0.001723, 0.00262841, 1.217)
+2026-12-10 15:26:14 DEBUG Bone 16: name='Bip01 RHand2Aim_IKBlend' parent=11 bind_translation=(-0.001723, 0.00262841, 1.217)
+2026-12-10 15:26:14 DEBUG Bone 17: name='L_Lat_3' parent=11 bind_translation=(-0.0732727, -0.0667467, 1.27633)
+2026-12-10 15:26:14 DEBUG Bone 18: name='Bip01 Spine3' parent=12 bind_translation=(-0.0017231, -0.000626012, 1.44911)
+2026-12-10 15:26:14 DEBUG Bone 19: name='Bip01 LHand2RiflePos_IKTarget' parent=12 bind_translation=(-0.100117, -0.225873, 1.37905)
+2026-12-10 15:26:14 DEBUG Bone 20: name='Bip01 RHand2RiflePos_IKTarget' parent=12 bind_translation=(0.0976388, -0.22587, 1.37902)
+2026-12-10 15:26:14 DEBUG Bone 21: name='Bip01 CustomAimStart' parent=12 bind_translation=(-0.001119, 0.134656, 1.53138)
+2026-12-10 15:26:14 DEBUG Bone 22: name='Bip01 RHand2RiflePos_IKBlend' parent=12 bind_translation=(-0.001723, 4.33601e-05, 1.33339)
+2026-12-10 15:26:14 DEBUG Bone 23: name='Bip01 LHand2RiflePos_IKBlend' parent=12 bind_translation=(-0.001723, 4.33601e-05, 1.33339)
+2026-12-10 15:26:14 DEBUG Bone 24: name='Bip01 Neck' parent=18 bind_translation=(-0.00172285, -0.0257738, 1.62945)
+2026-12-10 15:26:14 DEBUG Bone 25: name='Bip01 R Clavicle' parent=18 bind_translation=(0.0300872, -0.0474321, 1.51433)
+2026-12-10 15:26:14 DEBUG Bone 26: name='Bip01 L Clavicle' parent=18 bind_translation=(-0.031981, -0.0469081, 1.51422)
+2026-12-10 15:26:14 DEBUG Bone 27: name='L_Pectoralis' parent=18 bind_translation=(0.0177393, 0.0469425, 1.30295)
+2026-12-10 15:26:14 DEBUG Bone 28: name='R_Pectoralis' parent=18 bind_translation=(-0.0156564, 0.0467567, 1.30064)
+2026-12-10 15:26:14 DEBUG Bone 29: name='R_Lat_4' parent=18 bind_translation=(0.0470153, -0.10333, 1.38566)
+2026-12-10 15:26:14 DEBUG Bone 30: name='L_Lat_4' parent=18 bind_translation=(-0.0492694, -0.103271, 1.38565)
+2026-12-10 15:26:14 DEBUG Bone 31: name='Bip01 Head' parent=24 bind_translation=(-0.00172351, -0.0420523, 1.69095)
+2026-12-10 15:26:14 DEBUG Bone 32: name='eye_right_bone' parent=31 bind_translation=(0.0284957, 0.0707087, 1.75133)
+2026-12-10 15:26:14 DEBUG Bone 33: name='Bip01 Look' parent=31 bind_translation=(-2.16924e-05, 0.0657244, 1.72357)
+2026-12-10 15:26:14 DEBUG Bone 34: name='eye_left_bone' parent=31 bind_translation=(-0.0314395, 0.0707154, 1.75139)
+2026-12-10 15:26:14 DEBUG Bone 35: name='FCL_C_BASE' parent=31 bind_translation=(-0.000687, -0.0250694, 1.61126)
+2026-12-10 15:26:14 DEBUG Bone 36: name='Bip01 Camera' parent=31 bind_translation=(-0.00120689, 0.0933497, 1.7394)
+2026-12-10 15:26:14 DEBUG Bone 37: name='Bip01 HUD' parent=36 bind_translation=(-0.00120698, 0.0933497, 1.7394)
+2026-12-10 15:26:14 DEBUG Bone 38: name='Bip01 R UpperArm' parent=25 bind_translation=(0.198628, -0.0475888, 1.51461)
+2026-12-10 15:26:14 DEBUG Bone 39: name='R_ClavFront' parent=25 bind_translation=(0.14135, 0.076473, 1.47029)
+2026-12-10 15:26:14 DEBUG Bone 40: name='Bip01 R Forearm' parent=38 bind_translation=(0.332785, -0.0308722, 1.26188)
+2026-12-10 15:26:14 DEBUG Bone 41: name='Bip01 R UpperTwist' parent=38 bind_translation=(0.198639, -0.0474361, 1.51458)
+2026-12-10 15:26:14 DEBUG Bone 42: name='Bip01 R Hand' parent=40 bind_translation=(0.448506, 0.125622, 1.06727)
+2026-12-10 15:26:14 DEBUG Bone 43: name='Bip01 R ForeTwist' parent=40 bind_translation=(0.332785, -0.0308726, 1.26188)
+2026-12-10 15:26:14 DEBUG Bone 44: name='Bip01 R Finger0' parent=42 bind_translation=(0.436415, 0.155821, 1.05346)
+2026-12-10 15:26:14 DEBUG Bone 45: name='Bip01 R Finger40' parent=42 bind_translation=(0.474994, 0.108305, 1.03534)
+2026-12-10 15:26:14 DEBUG Bone 46: name='weapon_bone' parent=42 bind_translation=(0.439685, 0.316654, 1.00313)
+2026-12-10 15:26:14 DEBUG Bone 47: name='Bip01 R Finger30' parent=42 bind_translation=(0.475515, 0.129726, 1.04082)
+2026-12-10 15:26:14 DEBUG Bone 48: name='Bip01 R Finger20' parent=42 bind_translation=(0.472394, 0.145299, 1.04938)
+2026-12-10 15:26:14 DEBUG Bone 49: name='Bip01 R Finger10' parent=42 bind_translation=(0.463422, 0.157863, 1.05549)
+2026-12-10 15:26:14 DEBUG Bone 50: name='Bip01 LHand2Weapon_IKTarget' parent=42 bind_translation=(0.53308, 0.3611, 0.859881)
+2026-12-10 15:26:14 DEBUG Bone 51: name='Bip01 LHand2Weapon_IKBlend' parent=42 bind_translation=(0.448507, 0.125622, 1.06727)
+2026-12-10 15:26:14 DEBUG Bone 52: name='Bip01 R Finger01' parent=44 bind_translation=(0.425419, 0.200347, 1.04237)
+2026-12-10 15:26:14 DEBUG Bone 53: name='Bip01 R Finger02' parent=52 bind_translation=(0.408536, 0.222467, 1.00926)
+2026-12-10 15:26:14 DEBUG Bone 54: name='Bip01 R Finger4' parent=45 bind_translation=(0.481321, 0.120792, 0.970749)
+2026-12-10 15:26:14 DEBUG Bone 55: name='Bip01 R Finger41' parent=54 bind_translation=(0.474899, 0.131092, 0.929091)
+2026-12-10 15:26:14 DEBUG Bone 56: name='Bip01 R Finger42' parent=55 bind_translation=(0.449036, 0.140688, 0.912015)
+2026-12-10 15:26:14 DEBUG Bone 57: name='Bip01 R Finger3' parent=47 bind_translation=(0.491245, 0.151074, 0.970137)
+2026-12-10 15:26:14 DEBUG Bone 58: name='Bip01 R Finger31' parent=57 bind_translation=(0.482525, 0.165574, 0.921381)
+2026-12-10 15:26:14 DEBUG Bone 59: name='Bip01 R Finger32' parent=58 bind_translation=(0.45375, 0.170289, 0.901765)
+2026-12-10 15:26:14 DEBUG Bone 60: name='Bip01 R Finger2' parent=48 bind_translation=(0.490262, 0.178716, 0.978817)
+2026-12-10 15:26:14 DEBUG Bone 61: name='Bip01 R Finger21' parent=60 bind_translation=(0.476944, 0.198275, 0.928805)
+2026-12-10 15:26:14 DEBUG Bone 62: name='Bip01 R Finger22' parent=61 bind_translation=(0.448892, 0.200706, 0.907251)
+2026-12-10 15:26:14 DEBUG Bone 63: name='Bip01 R Finger1' parent=49 bind_translation=(0.47396, 0.20725, 0.998602)
+2026-12-10 15:26:14 DEBUG Bone 64: name='Bip01 R Finger11' parent=63 bind_translation=(0.461845, 0.232036, 0.95245)
+2026-12-10 15:26:14 DEBUG Bone 65: name='Bip01 R Finger12' parent=64 bind_translation=(0.43719, 0.228146, 0.929076)
+2026-12-10 15:26:14 DEBUG Bone 66: name='Bip01 R ForeTwist1' parent=43 bind_translation=(0.373577, 0.0174764, 1.19788)
+2026-12-10 15:26:14 DEBUG Bone 67: name='Bip01 R ForeTwist2' parent=66 bind_translation=(0.413058, 0.068642, 1.13364)
+2026-12-10 15:26:14 DEBUG Bone 68: name='Bip01 R Uppertwist1' parent=41 bind_translation=(0.26636, -0.0391268, 1.38807)
+2026-12-10 15:26:14 DEBUG Bone 69: name='Bip01 L UpperArm' parent=26 bind_translation=(-0.201328, -0.0471429, 1.51426)
+2026-12-10 15:26:14 DEBUG Bone 70: name='L_ClavFront' parent=26 bind_translation=(-0.141039, 0.076473, 1.47029)
+2026-12-10 15:26:14 DEBUG Bone 71: name='Bip01 L Forearm' parent=69 bind_translation=(-0.337892, -0.0308683, 1.2615)
+2026-12-10 15:26:14 DEBUG Bone 72: name='Bip01 L UpperTwist' parent=69 bind_translation=(-0.201318, -0.0474003, 1.51429)
+2026-12-10 15:26:14 DEBUG Bone 73: name='Bip01 L Hand' parent=71 bind_translation=(-0.451312, 0.125849, 1.06764)
+2026-12-10 15:26:14 DEBUG Bone 74: name='Bip01 L ForeTwist' parent=71 bind_translation=(-0.337897, -0.0309064, 1.26147)
+2026-12-10 15:26:14 DEBUG Bone 75: name='Bip01 L Finger0' parent=73 bind_translation=(-0.441792, 0.156598, 1.05285)
+2026-12-10 15:26:14 DEBUG Bone 76: name='Bip01 RHand2Weapon_IKTarget' parent=73 bind_translation=(-0.543211, 0.366095, 0.818245)
+2026-12-10 15:26:14 DEBUG Bone 77: name='Bip01 L Finger40' parent=73 bind_translation=(-0.478442, 0.108305, 1.03534)
+2026-12-10 15:26:14 DEBUG Bone 78: name='Bip01 L Finger30' parent=73 bind_translation=(-0.47896, 0.130029, 1.04181)
+2026-12-10 15:26:14 DEBUG Bone 79: name='Bip01 L Finger20' parent=73 bind_translation=(-0.475841, 0.145299, 1.04938)
+2026-12-10 15:26:14 DEBUG Bone 80: name='Bip01 L Finger10' parent=73 bind_translation=(-0.46687, 0.157862, 1.05549)
+2026-12-10 15:26:14 DEBUG Bone 81: name='Lweapon_bone' parent=73 bind_translation=(-0.442177, 0.316929, 1.00326)
+2026-12-10 15:26:14 DEBUG Bone 82: name='Bip01 RHand2Weapon_IKBlend' parent=73 bind_translation=(-0.451008, 0.125746, 1.06753)
+2026-12-10 15:26:14 DEBUG Bone 83: name='Bip01 L Finger01' parent=75 bind_translation=(-0.427606, 0.200288, 1.0433)
+2026-12-10 15:26:14 DEBUG Bone 84: name='Bip01 L Finger02' parent=83 bind_translation=(-0.412795, 0.221992, 1.00975)
+2026-12-10 15:26:14 DEBUG Bone 85: name='Bip01 L Finger4' parent=77 bind_translation=(-0.484767, 0.120793, 0.970749)
+2026-12-10 15:26:14 DEBUG Bone 86: name='Bip01 L Finger41' parent=85 bind_translation=(-0.477794, 0.132109, 0.929091)
+2026-12-10 15:26:14 DEBUG Bone 87: name='Bip01 L Finger42' parent=86 bind_translation=(-0.452483, 0.140688, 0.912015)
+2026-12-10 15:26:14 DEBUG Bone 88: name='Bip01 L Finger3' parent=78 bind_translation=(-0.494692, 0.151073, 0.97153)
+2026-12-10 15:26:14 DEBUG Bone 89: name='Bip01 L Finger31' parent=88 bind_translation=(-0.485972, 0.165574, 0.92138)
+2026-12-10 15:26:14 DEBUG Bone 90: name='Bip01 L Finger32' parent=89 bind_translation=(-0.457196, 0.170289, 0.901763)
+2026-12-10 15:26:14 DEBUG Bone 91: name='Bip01 L Finger2' parent=79 bind_translation=(-0.493709, 0.178716, 0.978816)
+2026-12-10 15:26:14 DEBUG Bone 92: name='Bip01 L Finger21' parent=91 bind_translation=(-0.480391, 0.198276, 0.928806)
+2026-12-10 15:26:14 DEBUG Bone 93: name='Bip01 L Finger22' parent=92 bind_translation=(-0.452338, 0.200707, 0.907251)
+2026-12-10 15:26:14 DEBUG Bone 94: name='Bip01 L Finger1' parent=80 bind_translation=(-0.477407, 0.20725, 0.998602)
+2026-12-10 15:26:14 DEBUG Bone 95: name='Bip01 L Finger11' parent=94 bind_translation=(-0.465292, 0.232038, 0.95245)
+2026-12-10 15:26:14 DEBUG Bone 96: name='Bip01 L Finger12' parent=95 bind_translation=(-0.440637, 0.228146, 0.929077)
+2026-12-10 15:26:14 DEBUG Bone 97: name='Bip01 L ForeTwist1' parent=74 bind_translation=(-0.374437, 0.0196024, 1.19648)
+2026-12-10 15:26:14 DEBUG Bone 98: name='Bip01 L ForeTwist2' parent=97 bind_translation=(-0.413154, 0.0715364, 1.13208)
+2026-12-10 15:26:14 DEBUG Bone 99: name='Bip01 L UpperTwist1' parent=72 bind_translation=(-0.269248, -0.0398326, 1.38798)
+2026-12-10 15:26:14 DEBUG Bone 100: name='Bip01 LHand2Aim_IKTarget' parent=14 bind_translation=(-0.0268512, 0.232028, 1.42536)
+2026-12-10 15:26:14 DEBUG Bone 101: name='Bip01 RHand2Aim_IKTarget' parent=14 bind_translation=(0.0243528, 0.231975, 1.42534)
+2026-12-10 15:26:14 DEBUG Bone 102: name='L_Gluceus' parent=7 bind_translation=(-0.0883035, -0.190653, 1.09222)
+2026-12-10 15:26:14 DEBUG Bone 103: name='Bip01 L Calf' parent=7 bind_translation=(-0.157656, 6.80066e-05, 0.574903)
+2026-12-10 15:26:14 DEBUG Bone 104: name='Bip01 LHand2PistolPos_IKTarget' parent=7 bind_translation=(-0.270151, -0.00694119, 0.815487)
+2026-12-10 15:26:14 DEBUG Bone 105: name='Bip01 LHand2PistolPos_IKBlend' parent=7 bind_translation=(-0.10927, 0.00218033, 0.997537)
+2026-12-10 15:26:14 DEBUG Bone 106: name='Bip01 L Foot' parent=103 bind_translation=(-0.207425, -0.0414614, 0.0917462)
+2026-12-10 15:26:14 DEBUG Bone 107: name='L_Knee' parent=103 bind_translation=(-0.157656, 6.76146e-05, 0.574656)
+2026-12-10 15:26:14 DEBUG Bone 108: name='Bip01 L Heel' parent=106 bind_translation=(-0.207845, -0.041205, -0.000161805)
+2026-12-10 15:26:14 DEBUG Bone 109: name='Bip01 L Toe0' parent=106 bind_translation=(-0.229177, 0.10268, 0.034046)
+2026-12-10 15:26:14 DEBUG Bone 110: name='Bip01 planeTargetLeft' parent=106 bind_translation=(-0.215231, 0.00162869, -3.82201e-05)
+2026-12-10 15:26:14 DEBUG Bone 111: name='Bip01 planeWeightLeft' parent=106 bind_translation=(-0.207617, -0.041514, 1.09145)
+2026-12-10 15:26:14 DEBUG Bone 112: name='R_Gluceus' parent=8 bind_translation=(0.0857005, -0.19066, 1.09227)
+2026-12-10 15:26:14 DEBUG Bone 113: name='Bip01 R Calf' parent=8 bind_translation=(0.155245, -0.000334484, 0.57474)
+2026-12-10 15:26:14 DEBUG Bone 114: name='Bip01 RHand2PistolPos_IKTarget' parent=8 bind_translation=(0.267648, -0.00692146, 0.815428)
+2026-12-10 15:26:14 DEBUG Bone 115: name='Bip01 RHand2PistolPos_IKBlend' parent=8 bind_translation=(0.106881, 0.000684043, 0.997053)
+2026-12-10 15:26:14 DEBUG Bone 116: name='Bip01 R Foot' parent=113 bind_translation=(0.204478, -0.0407525, 0.0916302)
+2026-12-10 15:26:14 DEBUG Bone 117: name='R_Knee' parent=113 bind_translation=(0.155245, -0.000334791, 0.57474)
+2026-12-10 15:26:14 DEBUG Bone 118: name='Bip01 R Toe0' parent=116 bind_translation=(0.225019, 0.102533, 0.0340933)
+2026-12-10 15:26:14 DEBUG Bone 119: name='Bip01 R Heel' parent=116 bind_translation=(0.204331, -0.0412502, -0.000157436)
+2026-12-10 15:26:14 DEBUG Bone 120: name='Bip01 planeTargetRight' parent=116 bind_translation=(0.212734, 0.00173257, -6.434e-07)
+2026-12-10 15:26:14 DEBUG Bone 121: name='Bip01 planeWeightRight' parent=116 bind_translation=(0.205009, -0.0414743, 1.09144)
+2026-12-10 15:26:14 INFO Read 122 bones from Player_SDK.chr
+2026-12-10 15:26:14 INFO Creating Blender armature 'Player_SDK_Armature' (122 bones)
+2026-12-10 15:26:14 INFO Import completed successfully: 122 bones, 0 skin attachments

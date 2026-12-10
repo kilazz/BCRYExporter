@@ -476,6 +476,11 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         description="Generate material files for CryEngine.",
         default=False,
     )
+    include_material_textures: BoolProperty(
+        name="Include Material Textures",
+        description="Include texture references in generated .mtl files.",
+        default=False,
+    )
     convert_textures: BoolProperty(
         name="Convert Textures",
         description="Converts source textures to DDS while exporting materials.",
@@ -546,6 +551,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
                 "eight_weights_per_vertex",
                 "vcloth_pre_process",
                 "generate_materials",
+                "include_material_textures",
                 "convert_textures",
                 "make_chrparams",
                 "make_cdf",
@@ -578,6 +584,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         Configuration.eight_weights_per_vertex = self.eight_weights_per_vertex
         Configuration.vcloth_pre_process = self.vcloth_pre_process
         Configuration.generate_materials = self.generate_materials
+        Configuration.include_material_textures = self.include_material_textures
         Configuration.convert_textures = self.convert_textures
         Configuration.make_chrparams = self.make_chrparams
         Configuration.make_cdf = self.make_cdf
@@ -623,6 +630,9 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         self.eight_weights_per_vertex = Configuration.eight_weights_per_vertex
         self.vcloth_pre_process = Configuration.vcloth_pre_process
         self.generate_materials = Configuration.generate_materials
+        self.include_material_textures = getattr(
+            Configuration, "include_material_textures", False
+        )
         self.convert_textures = Configuration.convert_textures
         self.make_chrparams = Configuration.make_chrparams
         self.make_cdf = Configuration.make_cdf
@@ -654,6 +664,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="Material & Texture", icon="TEXTURE")
         box.prop(self, "generate_materials")
+        box.prop(self, "include_material_textures")
         box.prop(self, "convert_textures")
 
         box = col.box()
@@ -835,6 +846,11 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         description="Generate material files for CryEngine.",
         default=False,
     )
+    include_material_textures: BoolProperty(
+        name="Include Material Textures",
+        description="Include texture references in generated .mtl files.",
+        default=False,
+    )
     convert_textures: BoolProperty(
         name="Convert Textures",
         description="Converts source textures to DDS while exporting materials.",
@@ -905,6 +921,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
                 "eight_weights_per_vertex",
                 "vcloth_pre_process",
                 "generate_materials",
+                "include_material_textures",
                 "convert_textures",
                 "make_chrparams",
                 "make_cdf",
@@ -938,6 +955,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         Configuration.eight_weights_per_vertex = self.eight_weights_per_vertex
         Configuration.vcloth_pre_process = self.vcloth_pre_process
         Configuration.generate_materials = self.generate_materials
+        Configuration.include_material_textures = self.include_material_textures
         Configuration.convert_textures = self.convert_textures
         Configuration.make_chrparams = self.make_chrparams
         Configuration.make_cdf = self.make_cdf
@@ -983,6 +1001,9 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         self.eight_weights_per_vertex = Configuration.eight_weights_per_vertex
         self.vcloth_pre_process = Configuration.vcloth_pre_process
         self.generate_materials = Configuration.generate_materials
+        self.include_material_textures = getattr(
+            Configuration, "include_material_textures", False
+        )
         self.convert_textures = Configuration.convert_textures
         self.make_chrparams = Configuration.make_chrparams
         self.make_cdf = Configuration.make_cdf
@@ -1014,6 +1035,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="Material & Texture", icon="TEXTURE")
         box.prop(self, "generate_materials")
+        box.prop(self, "include_material_textures")
         box.prop(self, "convert_textures")
 
         box = col.box()

@@ -9,7 +9,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import threading
 from xml.dom.minidom import Document
 
 import bpy
@@ -27,7 +26,7 @@ class RCInstance:
         self.__config = config
 
     def convert_tif(self, source_images):
-        """Prepares images in the main thread, then spawns an RC background thread."""
+        """Prepares images and runs the Resource Compiler synchronously."""
 
         # 1. MAIN THREAD: Prepare images (save, invert) BEFORE starting the background thread
         # This completely avoids context/thread violations with the Blender API.
@@ -87,11 +86,10 @@ class RCInstance:
             except Exception as e:
                 bcPrint(f"Failed to prepare image {image.name} for RC: {e}", "warning")
 
-        # 2. BACKGROUND THREAD: Pass only disk paths (Blender API is no longer used here)
+        # 2. Run the Resource Compiler synchronously so failures reach the caller.
         if prepared_files:
             converter = _TIFConverter(self.__config, prepared_files, tmp_dir)
-            conversion_thread = threading.Thread(target=converter)
-            conversion_thread.start()
+            converter()
 
     def _invert_green_channel_safe(self, image):
         """Fast G-channel inversion without using bpy.ops (Safe for all contexts)."""
@@ -112,13 +110,12 @@ class RCInstance:
         image.update()
 
     def convert_dae(self, source):
-        """Evaluates file paths in the main thread before dispatching the DAE background worker."""
+        """Compiles the DAE synchronously so RC failures can be reported."""
         filepath = bpy.path.ensure_ext(self.__config.filepath, ".dae")
         dae_path = utils.get_absolute_path_for_rc(filepath)
 
         converter = _DAEConverter(self.__config, source, filepath, dae_path)
-        conversion_thread = threading.Thread(target=converter)
-        conversion_thread.start()
+        converter()
 
 
 class _DAEConverter:
@@ -146,7 +143,7 @@ class _DAEConverter:
             rc_process = run_rc(self.__config.rc_path, self.__dae_path, rc_params)
 
             if rc_process is not None:
-                rc_process.wait()
+                _wait_for_rc(rc_process, self.__dae_path)
 
                 if not self.__config.is_animation_process:
                     self.__recompile(self.__dae_path)
@@ -377,7 +374,7 @@ class _TIFConverter:
                 self.__config.texture_rc_path, tiff_image_for_rc, rc_params
             )
 
-            rc_process.wait()
+            _wait_for_rc(rc_process, tiff_image_for_rc)
 
         if self.__config.texture_rc_path:
             self.__save_tiffs()
@@ -424,6 +421,15 @@ class _TIFConverter:
         except OSError:
             pass
         self.__prepared_files.clear()
+
+
+def _wait_for_rc(process, filepath):
+    """Wait for RC and turn a non-zero exit status into a BCryException."""
+
+    if process is None or process.wait() != 0:
+        raise exceptions.BCryException(
+            "Resource Compiler failed for {!r}.".format(filepath)
+        )
 
 
 def run_rc(rc_path, files_to_process, params=None):

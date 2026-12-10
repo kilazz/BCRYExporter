@@ -24,7 +24,10 @@ class CrytekMaterialExporter:
     def __init__(self, config):
         self._config = config
         self._doc = Document()
-        self._materials = get_materials(config.export_selected_nodes)
+        self._materials = get_materials(
+            config.export_selected_nodes,
+            include_textures=getattr(config, "include_material_textures", True),
+        )
 
     def generate_materials(self):
         """Triggers the automated write process for external CryEngine .mtl files."""
@@ -226,8 +229,12 @@ class CrytekMaterialExporter:
 
 def generate_mtl_files(config, materials=None):
     """Generates the actual custom XML files representing CryEngine material templates (.mtl)."""
+    include_textures = getattr(config, "include_material_textures", True)
     if materials is None:
-        materials = get_materials(config.export_selected_nodes)
+        materials = get_materials(
+            config.export_selected_nodes,
+            include_textures=include_textures,
+        )
 
     for node in get_material_groups(materials):
         doc = Document()
@@ -251,7 +258,10 @@ def generate_mtl_files(config, materials=None):
 
             material_node = doc.createElement("Material")
             set_material_attributes(material, material_name, material_node)
-            add_textures(doc, material, material_node, config)
+            if include_textures:
+                add_textures(doc, material, material_node, config)
+            elif config.convert_textures:
+                convert_image_to_dds(get_textures(material), config)
             set_public_params(doc, material, material_node)
 
             sub_material.appendChild(material_node)
@@ -295,7 +305,7 @@ def sort_materials_by_names(unordered_materials):
     return materials
 
 
-def get_materials(just_selected=False):
+def get_materials(just_selected=False, include_textures=True):
     """Extracts all active materials matched across geometries inside export collection bounds."""
     materials = OrderedDict()
     material_counter = {}
@@ -316,11 +326,12 @@ def get_materials(just_selected=False):
                     node_name = utils.get_node_name(group)
 
                     material.name = utils.replace_invalid_rc_characters(material.name)
-                    for image in get_textures(material):
-                        try:
-                            image.name = utils.replace_invalid_rc_characters(image.name)
-                        except AttributeError:
-                            pass
+                    if include_textures:
+                        for image in get_textures(material):
+                            try:
+                                image.name = utils.replace_invalid_rc_characters(image.name)
+                            except AttributeError:
+                                pass
 
                     node, index, name, physics = get_material_parts(
                         node_name, slot.material.name
