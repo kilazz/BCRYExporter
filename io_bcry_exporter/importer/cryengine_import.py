@@ -72,7 +72,9 @@ COMPILED_BONE_SIZE = 584
 
 COMPILED_SKIN_VERTEX_SIZE = 64
 
-MESH_CHUNK_SIZE = 264
+# We only need the first 23 ints. Legacy C3 / MESH_CHUNK_DESC_0800
+# chunks are shorter than current MESH_CHUNK_DESC_0801 reserved tails.
+MESH_CHUNK_SIZE = 92
 
 NODE_CHUNK_HEADER_SIZE = 204
 
@@ -704,6 +706,60 @@ def _resolve_mtl_path(material_reference, preferred_paths, search_roots):
     return None
 
 
+def _read_cgf_0745_mesh(entry, path):
+    """Read uncompiled MESH_CHUNK_DESC_0745 into Blender mesh streams."""
+    data, endian, _chunk_id, _version = entry
+    path_display = str(path)
+    if len(data) < 20:
+        raise RuntimeError(f"Truncated uncompiled mesh header in '{path_display}'")
+    _flags1, _flags2, n_verts, n_tverts, n_faces, _vert_anim_id = struct.unpack_from(
+        endian + "2B2x4i", data, 0
+    )
+    if n_verts <= 0 or n_faces <= 0:
+        raise RuntimeError(f"Uncompiled mesh has no vertices/faces in '{path_display}'")
+    if n_tverts not in (0, n_verts):
+        raise RuntimeError(
+            f"Uncompiled mesh UV count does not match vertex count in '{path_display}'"
+        )
+
+    pos = 20
+    scale = 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
+    vertices = []
+    for _ in range(n_verts):
+        if pos + 24 > len(data):
+            raise RuntimeError(f"Truncated uncompiled mesh vertices in '{path_display}'")
+        px, py, pz, _nx, _ny, _nz = struct.unpack_from(endian + "6f", data, pos)
+        pos += 24
+        vertices.append((px * scale, py * scale, pz * scale))
+
+    faces = []
+    face_material_ids = []
+    for _ in range(n_faces):
+        if pos + 16 > len(data):
+            raise RuntimeError(f"Truncated uncompiled mesh faces in '{path_display}'")
+        v0, v1, v2, material_id = struct.unpack_from(endian + "4i", data, pos)
+        pos += 16
+        if any(index < 0 or index >= n_verts for index in (v0, v1, v2)):
+            raise RuntimeError(f"Uncompiled mesh face index out of bounds in '{path_display}'")
+        faces.append((v0, v1, v2))
+        face_material_ids.append(material_id)
+
+    # Topology IDs are irrelevant to Blender but occupy space before UVs.
+    topology_len = n_verts * 4
+    if pos + topology_len > len(data):
+        raise RuntimeError(f"Truncated uncompiled mesh topology ids in '{path_display}'")
+    pos += topology_len
+    uvs = None
+    if n_tverts:
+        uvs = []
+        for _ in range(n_tverts):
+            if pos + 8 > len(data):
+                raise RuntimeError(f"Truncated uncompiled mesh UVs in '{path_display}'")
+            uvs.append(struct.unpack_from(endian + "2f", data, pos))
+            pos += 8
+    return vertices, faces, uvs, face_material_ids
+
+
 def _read_cgf(path):
     asset_type = path.suffix[1:].upper()
     if asset_type not in ("CGA", "CGF"):
@@ -718,6 +774,9 @@ def _read_cgf(path):
     meshes = {}
     for entry in mesh_entries:
         payload, endian, chunk_id, version = entry
+        if version in (0x744, 0x745):
+            meshes[chunk_id] = _read_cgf_0745_mesh(entry, path)
+            continue
         if version not in (0x0800, 0x0801):
             raise RuntimeError(
                 f"Unsupported mesh chunk version 0x{version:x} in '{path}'"
@@ -813,7 +872,7 @@ def _read_cgf(path):
                 if not all(math.isfinite(value) for value in position):
                     raise RuntimeError(f"Invalid vertex in '{path}'")
                 vertices.append(tuple(
-                    value * 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
+                    value * BLENDER_UNITS_PER_CRYENGINE_METER
                     for value in position
                 ))
         else:
@@ -843,7 +902,7 @@ def _read_cgf(path):
                         f"Invalid interleaved vertex data in '{path}'"
                     )
                 vertices.append(tuple(
-                    value * 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
+                    value * BLENDER_UNITS_PER_CRYENGINE_METER
                     for value in position
                 ))
                 uvs.append(uv)
@@ -948,8 +1007,7 @@ def _read_cgf(path):
              matrix_values[13] * unit_scale),
             (matrix_values[2], matrix_values[6], matrix_values[10],
              matrix_values[14] * unit_scale),
-            (matrix_values[3], matrix_values[7], matrix_values[11],
-             matrix_values[15]),
+            (0.0, 0.0, 0.0, 1.0),
         )
         nodes.append({
             "id": chunk_id,
@@ -1346,12 +1404,37 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
     imported_meshes = []
     for attachment_name, binding in attachments:
         skin_path = _resolve_asset(binding, cdf_path.parent, asset_root_path)
-        skin_data = _read_skin(skin_path)
-        material_name = skin_data[-1]
-        search_roots = [cdf_path.parent]
+        search_roots = [cdf_path.parent, skin_path.parent]
         if asset_root_path:
             search_roots.append(asset_root_path)
         search_roots.extend(cdf_path.parent.parents)
+        search_roots.extend(skin_path.parent.parents)
+
+        if skin_path.suffix.casefold() in (".cgf", ".cga"):
+            material_name = _compiled_material_name(_parse_chunks(skin_path))
+            material_path = _resolve_mtl_path(
+                material_name,
+                (
+                    skin_path.with_suffix(".mtl"),
+                    chr_path.with_suffix(".mtl"),
+                    cdf_path.with_suffix(".mtl"),
+                ),
+                search_roots,
+            )
+            attachment_materials = (
+                _create_blender_materials(material_path, search_roots)
+                if material_path else []
+            )
+            imported_meshes.extend(
+                _create_cgf_attachment(
+                    skin_path, attachment_name, armature, collection,
+                    attachment_materials
+                )
+            )
+            continue
+
+        skin_data = _read_skin(skin_path)
+        material_name = skin_data[-1]
         material_path = _resolve_mtl_path(
             material_name,
             (
@@ -1385,6 +1468,36 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
         len(bones), len(imported_meshes)
     )
     return armature, imported_meshes
+
+
+def _create_cgf_attachment(path, attachment_name, armature, collection, materials=()):
+    """Create ordinary CGF attachments inside a CDF without requiring compiled bones."""
+    mesh_entries, _material_reference = _read_cgf(path)
+    outputs = []
+    for node_name, mesh_content, world_matrix in mesh_entries:
+        vertices, faces, uvs, face_material_ids = mesh_content
+        skin_data = (
+            vertices,
+            faces,
+            [[] for _ in vertices],
+            [],
+            uvs,
+            face_material_ids,
+            "",
+        )
+        output_name = attachment_name if len(mesh_entries) == 1 else f"{attachment_name}_{node_name}"
+        mesh_object = _create_skin_mesh(
+            path,
+            output_name,
+            armature,
+            [],
+            collection,
+            skin_data,
+            materials,
+        )
+        mesh_object.matrix_world = world_matrix
+        outputs.append(mesh_object)
+    return outputs
 
 
 def _create_skin_mesh(
