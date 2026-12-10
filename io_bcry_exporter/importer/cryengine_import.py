@@ -8,6 +8,7 @@
 # distributing this add-on.
 # ------------------------------------------------------------------------------
 
+import json
 import logging
 import math
 import re
@@ -2357,6 +2358,7 @@ def _create_armature(chr_path, bones, collection):
     bpy.ops.object.mode_set(mode="EDIT")
 
     edit_bones, matrices = [], []
+    orientation_data = {}
     for bone in bones:
         values = bone["matrix"]
         matrix = [values[row * 4 : (row + 1) * 4] for row in range(3)]
@@ -2412,28 +2414,37 @@ def _create_armature(chr_path, bones, collection):
 
         if best_child is not None:
             edit_bone.tail = best_child
+            bone_length = (best_child - edit_bone.head).length
         else:
             parent_index = bones[index]["parent"]
-            fallback_length = 0.05
+            bone_length = 0.05
             if parent_index >= 0:
                 parent_matrix = bones[parent_index]["matrix"]
                 parent_position = Vector(
                     (parent_matrix[3], parent_matrix[7], parent_matrix[11])
                 )
                 parent_position *= BLENDER_UNITS_PER_CRYENGINE_METER
-                fallback_length = max((edit_bone.head - parent_position).length, 0.01)
-            edit_bone.tail = edit_bone.head + cry_bone_axis * fallback_length
+                bone_length = max((edit_bone.head - parent_position).length, 0.01)
+            edit_bone.tail = edit_bone.head + cry_bone_axis * bone_length
 
         local_z = Vector((matrix[0][2], matrix[1][2], matrix[2][2]))
         direction = (edit_bone.tail - edit_bone.head).normalized()
         local_z -= direction * local_z.dot(direction)
         if local_z.length > 1e-5:
-            edit_bone.align_roll(local_z.normalized())
+            local_z.normalize()
+            edit_bone.align_roll(local_z)
         if bones[index]["parent"] >= 0:
             edit_bone.parent = edit_bones[bones[index]["parent"]]
+        tail_axis = (edit_bone.tail - edit_bone.head).normalized()
+        orientation_data[edit_bone.name] = {
+            "axis": tuple(tail_axis),
+            "z": tuple(local_z),
+            "length": bone_length,
+        }
 
     bpy.ops.object.mode_set(mode="OBJECT")
     armature.select_set(False)
+    armature["bcry_bone_orientations"] = json.dumps(orientation_data)
     return armature, [bone["name"] for bone in bones]
 
 

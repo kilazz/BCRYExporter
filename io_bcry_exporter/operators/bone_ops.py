@@ -2,6 +2,7 @@
 # Name:        operators/bone_ops.py
 # Purpose:     All operator classes related to bone and armature operations
 # ------------------------------------------------------------------------------
+import json
 import math
 from typing import ClassVar
 
@@ -17,6 +18,7 @@ from bpy.props import (
     IntVectorProperty,
     StringProperty,
 )
+from mathutils import Vector
 
 from .. import utils
 
@@ -1112,8 +1114,53 @@ class BCRY_OT_clear_skeleton_physics(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _load_bone_orientations(armature):
+    raw = armature.get("bcry_bone_orientations")
+    if not isinstance(raw, str):
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _best_chain_child(edit_bone):
+    """Pick the anatomical child, never IK/look/helper targets."""
+    helper_tokens = (
+        "aim",
+        "target",
+        "ik",
+        "blend",
+        "camera",
+        "look",
+        "hud",
+        "plane",
+        "weight",
+        "fix",
+    )
+    axis = edit_bone.tail - edit_bone.head
+    if axis.length < 1e-5:
+        return None
+    axis.normalize()
+
+    best_child = None
+    best_score = 0.25
+    for child in edit_bone.children:
+        if any(token in child.name.casefold() for token in helper_tokens):
+            continue
+        direction = child.head - edit_bone.head
+        if direction.length < 1e-5:
+            continue
+        score = axis.dot(direction.normalized())
+        if score > best_score:
+            best_score = score
+            best_child = child
+    return best_child
+
+
 class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
-    """Aligns bone tails to child heads to visually fix imported skeletons"""
+    """Restore CryEngine bone axes, or align only to anatomical child bones."""
 
     bl_label = "Fix Bone Orientations"
     bl_idname = "bcry.fix_bone_orientations"
@@ -1121,34 +1168,60 @@ class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
 
     def execute(self, context):
         armatures = [obj for obj in context.selected_objects if obj.type == "ARMATURE"]
-
         if not armatures:
-            active_obj = context.active_object
-            if active_obj and active_obj.type == "ARMATURE":
-                armatures = [active_obj]
-
+            active_object = context.active_object
+            if active_object and active_object.type == "ARMATURE":
+                armatures = [active_object]
         if not armatures:
             self.report({"ERROR"}, "Please select your skeleton (armature) first!")
             return {"CANCELLED"}
 
+        restored = 0
         for obj in armatures:
+            orientations = _load_bone_orientations(obj)
             context.view_layer.objects.active = obj
             bpy.ops.object.mode_set(mode="EDIT")
 
             for bone in obj.data.edit_bones:
-                if bone.children:
-                    child = bone.children[0]
-                    dist = (child.head - bone.head).length
-                    if dist > 0.001:
-                        bone.tail = child.head
-                    else:
-                        bone.length = 0.05
-                else:
-                    bone.length = 0.05
+                if orientations is not None:
+                    data = orientations.get(bone.name)
+                    if not isinstance(data, dict):
+                        continue
+                    try:
+                        axis = Vector(data.get("axis", ()))
+                        length = float(data.get("length", 0.0))
+                        z_axis = Vector(data.get("z", ()))
+                    except (ValueError, TypeError):
+                        continue
+                    if axis.length < 1e-5 or length <= 0.0:
+                        continue
+                    axis.normalize()
+                    bone.tail = bone.head + axis * length
+                    if z_axis.length > 1e-5:
+                        try:
+                            bone.align_roll(z_axis.normalized())
+                        except (ValueError, TypeError):
+                            pass
+                    restored += 1
+                    continue
+
+                child = _best_chain_child(bone)
+                if child is None:
+                    continue
+                z_axis = bone.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
+                bone.tail = child.head
+                if z_axis.length > 1e-5:
+                    try:
+                        bone.align_roll(z_axis.normalized())
+                    except (ValueError, TypeError):
+                        pass
 
             bpy.ops.object.mode_set(mode="OBJECT")
 
-        self.report({"INFO"}, "Skeleton visually fixed successfully!")
+        if restored:
+            self.report({"INFO"}, f"Restored {restored} CryEngine bone axes.")
+        else:
+            self.report({"INFO"}, "Skeleton visually fixed successfully!")
         return {"FINISHED"}
 
 

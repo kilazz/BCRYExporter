@@ -12,11 +12,12 @@ import sys
 import unittest
 from pathlib import Path
 
-import bpy
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
+import bpy
+
+import io_bcry_exporter
 from io_bcry_exporter.importer import cryengine_import as ci
 
 
@@ -164,6 +165,38 @@ class CryEngineShippedAssetTests(unittest.TestCase):
         self.assertEqual(len(armature.data.bones), 80)
         self.assertEqual(len(meshes[0].data.vertices), 15683)
         self.assertEqual(len(meshes[0].data.polygons), 19442)
+
+
+class FixBoneOrientationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        io_bcry_exporter.register()
+
+    @classmethod
+    def tearDownClass(cls):
+        io_bcry_exporter.unregister()
+
+    def test_rest_pose_is_preserved(self):
+        root = REPO_ROOT / "examples" / "Player SDK"
+        cdf = root / "player_sdk.cdf"
+        if not cdf.is_file():
+            self.skipTest("player_sdk.cdf not available")
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        armature, _objects = ci.import_cdf(str(cdf), str(root))
+        names = ("Bip01 Pelvis", "Bip01 Head", "Bip01 L Thigh", "Bip01 R Thigh")
+        before = {name: tuple(armature.data.bones[name].tail_local) for name in names}
+        self.assertIn("bcry_bone_orientations", armature)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        result = bpy.ops.bcry.fix_bone_orientations()
+        self.assertEqual(result, {"FINISHED"})
+        for name in names:
+            after = tuple(armature.data.bones[name].tail_local)
+            for expected, actual in zip(before[name], after):
+                self.assertAlmostEqual(expected, actual, places=5)
 
 
 def main():
