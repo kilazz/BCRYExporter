@@ -10,6 +10,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
+from ..utils.mesh_attributes import set_active_color
 
 FLOW_LAYER = "Col"
 _FLOW_DRAW_HANDLE = None
@@ -32,12 +33,14 @@ def _falloff_value(distance_ratio, falloff):
 def _get_flow_layer(mesh):
     attr = mesh.color_attributes.get(FLOW_LAYER)
     if attr is None:
-        attr = mesh.color_attributes.new(name=FLOW_LAYER, type="BYTE_COLOR", domain="CORNER")
+        attr = mesh.color_attributes.new(
+            name=FLOW_LAYER, type="BYTE_COLOR", domain="CORNER"
+        )
     elif attr.domain != "CORNER":
-        attr = mesh.color_attributes.new(name=FLOW_LAYER + "_CORNER", type="BYTE_COLOR", domain="CORNER")
-    mesh.color_attributes.active = attr
-    mesh.color_attributes.active_color = attr
-    return attr
+        attr = mesh.color_attributes.new(
+            name=FLOW_LAYER + "_CORNER", type="BYTE_COLOR", domain="CORNER"
+        )
+    return set_active_color(mesh, attr)
 
 
 def _snapshot_color_layer(attr):
@@ -141,8 +144,12 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         ),
         default="SMOOTH",
     )
-    display_length: FloatProperty(name="Display Length", default=1.0, min=0.0, max=999999.0)
-    overlay_opacity: FloatProperty(name="Overlay Opacity", default=1.0, min=0.0, max=1.0)
+    display_length: FloatProperty(
+        name="Display Length", default=1.0, min=0.0, max=999999.0
+    )
+    overlay_opacity: FloatProperty(
+        name="Overlay Opacity", default=1.0, min=0.0, max=1.0
+    )
     mirror_x: BoolProperty(name="Mirror X", default=False)
     mirror_y: BoolProperty(name="Mirror Y", default=False)
     mirror_z: BoolProperty(name="Mirror Z", default=False)
@@ -167,7 +174,9 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         _FLOW_DRAW_CONFIG["opacity"] = self.overlay_opacity
         _FLOW_DRAW_CONFIG["layer_name"] = color_layer.name
         if _FLOW_DRAW_HANDLE is None:
-            _FLOW_DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(_flow_draw, (), "WINDOW", "POST_VIEW")
+            _FLOW_DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
+                _flow_draw, (), "WINDOW", "POST_VIEW"
+            )
         context.window_manager.modal_handler_add(self)
         if context.area:
             context.area.header_text_set(
@@ -221,7 +230,9 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         if color_layer.domain != "CORNER":
             return
 
-        brush_radius = self.brush_size / max(0.000001, self.obj.matrix_world.to_scale().x)
+        brush_radius = self.brush_size / max(
+            0.000001, self.obj.matrix_world.to_scale().x
+        )
         matrix_3x3 = self.obj.matrix_world.to_3x3()
         local_hit = self.obj.matrix_world.inverted() @ hit_pos_world
 
@@ -247,16 +258,21 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
                     continue
                 dx /= len_2d
                 dy /= len_2d
-                dx = -dx  # FLIP_FLOW_X, matching MaxPluginTools; FLIP_FLOW_Y is disabled there
+                dx = (
+                    -dx
+                )  # FLIP_FLOW_X, matching MaxPluginTools; FLIP_FLOW_Y is disabled there
 
                 target_r = (dx + 1.0) / 2.0
                 target_g = (dy + 1.0) / 2.0
                 current_color = color_layer.data[loop_index].color
                 target_color = (target_r, target_g, current_color[2], current_color[3])
-                falloff = _falloff_value(distance / max(brush_radius, 0.000001), self.falloff)
+                falloff = _falloff_value(
+                    distance / max(brush_radius, 0.000001), self.falloff
+                )
                 strength = max(0.0, min(1.0, self.brush_strength * falloff))
                 color_layer.data[loop_index].color = tuple(
-                    current_color[channel] * (1.0 - strength) + target_color[channel] * strength
+                    current_color[channel] * (1.0 - strength)
+                    + target_color[channel] * strength
                     for channel in range(4)
                 )
         mesh.update()
@@ -271,7 +287,9 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         ray_origin_local = matrix_inv @ ray_origin
         ray_target_local = matrix_inv @ (ray_origin + view_vector)
         ray_direction_local = (ray_target_local - ray_origin_local).normalized()
-        success, hit_pos, _hit_normal, _face_index = self.obj.ray_cast(ray_origin_local, ray_direction_local)
+        success, hit_pos, _hit_normal, _face_index = self.obj.ray_cast(
+            ray_origin_local, ray_direction_local
+        )
         if not success:
             return
 
@@ -294,8 +312,20 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         for enabled, reflection in mirrors:
             if not enabled:
                 continue
-            mirrored_hit = Vector((hit_pos_world.x * reflection.x, hit_pos_world.y * reflection.y, hit_pos_world.z * reflection.z))
-            mirrored_dir = Vector((brush_dir.x * reflection.x, brush_dir.y * reflection.y, brush_dir.z * reflection.z))
+            mirrored_hit = Vector(
+                (
+                    hit_pos_world.x * reflection.x,
+                    hit_pos_world.y * reflection.y,
+                    hit_pos_world.z * reflection.z,
+                )
+            )
+            mirrored_dir = Vector(
+                (
+                    brush_dir.x * reflection.x,
+                    brush_dir.y * reflection.y,
+                    brush_dir.z * reflection.z,
+                )
+            )
             if mirrored_dir.length > 0.000001:
                 mirrored_dir.normalize()
             self._paint_direction(context, mirrored_hit, mirrored_dir)
@@ -312,7 +342,11 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
                 self.painting = True
                 self.last_hit = None
                 color_layer = self.obj.data.color_attributes.get(self.color_layer_name)
-                self.stroke_backup = _snapshot_color_layer(color_layer) if color_layer is not None else None
+                self.stroke_backup = (
+                    _snapshot_color_layer(color_layer)
+                    if color_layer is not None
+                    else None
+                )
                 self.paint_stroke(context, event.mouse_region_x, event.mouse_region_y)
             else:
                 self.painting = False
@@ -353,8 +387,12 @@ class BCRY_OT_flow_paint_options(bpy.types.Operator):
         ),
         default="SMOOTH",
     )
-    display_length: FloatProperty(name="Display Length", default=1.0, min=0.0, max=999999.0)
-    overlay_opacity: FloatProperty(name="Overlay Opacity", default=1.0, min=0.0, max=1.0)
+    display_length: FloatProperty(
+        name="Display Length", default=1.0, min=0.0, max=999999.0
+    )
+    overlay_opacity: FloatProperty(
+        name="Overlay Opacity", default=1.0, min=0.0, max=1.0
+    )
     mirror_x: BoolProperty(name="Mirror X", default=False)
     mirror_y: BoolProperty(name="Mirror Y", default=False)
     mirror_z: BoolProperty(name="Mirror Z", default=False)

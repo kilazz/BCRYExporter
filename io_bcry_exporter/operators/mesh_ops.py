@@ -4,15 +4,18 @@
 # ------------------------------------------------------------------------------
 
 import math
-import bpy
+
 import bmesh
+import bpy
 import mathutils
-from bpy.props import BoolProperty, FloatProperty, IntProperty, EnumProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy_extras import view3d_utils
+
+from .. import utils
 
 # Modular package imports
 from ..core.logger import bcPrint
-from .. import utils
+from ..utils.mesh_attributes import set_active_color
 
 
 class BCRY_OT_apply_transforms(bpy.types.Operator):
@@ -639,8 +642,7 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
             mesh.color_attributes.new(
                 name=layer_name, type="BYTE_COLOR", domain="CORNER"
             )
-        mesh.color_attributes.active = mesh.color_attributes[layer_name]
-        mesh.color_attributes.active_color = mesh.color_attributes[layer_name]
+        set_active_color(mesh, mesh.color_attributes[layer_name])
 
         self.color_layer_name = layer_name
         self.painting = False

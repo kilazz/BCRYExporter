@@ -7,7 +7,13 @@ import math
 
 import bmesh
 import bpy
-from bpy.props import BoolProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    IntProperty,
+    StringProperty,
+)
 from mathutils import Matrix, Vector
 
 
@@ -43,16 +49,20 @@ def _create_temp_projector(projector, projection_size):
 
 def _projector_bounds(projector):
     if projector.data.vertices:
-        minimum = Vector((
-            min(vertex.co.x for vertex in projector.data.vertices),
-            min(vertex.co.y for vertex in projector.data.vertices),
-            min(vertex.co.z for vertex in projector.data.vertices),
-        ))
-        maximum = Vector((
-            max(vertex.co.x for vertex in projector.data.vertices),
-            max(vertex.co.y for vertex in projector.data.vertices),
-            max(vertex.co.z for vertex in projector.data.vertices),
-        ))
+        minimum = Vector(
+            (
+                min(vertex.co.x for vertex in projector.data.vertices),
+                min(vertex.co.y for vertex in projector.data.vertices),
+                min(vertex.co.z for vertex in projector.data.vertices),
+            )
+        )
+        maximum = Vector(
+            (
+                max(vertex.co.x for vertex in projector.data.vertices),
+                max(vertex.co.y for vertex in projector.data.vertices),
+                max(vertex.co.z for vertex in projector.data.vertices),
+            )
+        )
     else:
         minimum = Vector((-0.5, -0.5, -0.5))
         maximum = Vector((0.5, 0.5, 0.5))
@@ -108,8 +118,8 @@ def _reproject_uvs(obj, target, projector, tiling, offset):
             output_local = mesh.vertices[vertex_index].co
             output_world = target_world @ output_local
             projector_local = projector_inv @ output_world
-            u = ((projector_local.x - proj_min.x) / size_x * tiling_u + offset_u)
-            v = ((projector_local.y - proj_min.y) / size_y * tiling_v + offset_v)
+            u = (projector_local.x - proj_min.x) / size_x * tiling_u + offset_u
+            v = (projector_local.y - proj_min.y) / size_y * tiling_v + offset_v
             uv_layer.data[loop_index].uv = (u, v)
     mesh.update()
 
@@ -121,7 +131,9 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
     bl_idname = "bcry.geom_decal"
     bl_options = {"REGISTER", "UNDO"}
 
-    projection_anglecutoff: FloatProperty(name="Angle Cutoff", default=90.0, min=0.0, max=90.0)
+    projection_anglecutoff: FloatProperty(
+        name="Angle Cutoff", default=90.0, min=0.0, max=90.0
+    )
     projection_size: FloatVectorProperty(
         name="Projection Size",
         size=3,
@@ -135,17 +147,29 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
         default=False,
         description="Create a temporary projector using Projection Size instead of active projector scale",
     )
-    node_pool_from_selection: BoolProperty(name="Project On All Selected Targets", default=False)
-    uv_reproject: BoolProperty(name="UV Reproject", default=True, description="Make planar UVs in projection space")
-    uv_tiling: FloatVectorProperty(name="UV Tiling", size=2, default=(1.0, 1.0), min=0.0, max=1000.0)
-    uv_offset: FloatVectorProperty(name="UV Offset", size=2, default=(0.0, 0.0), min=-9999.0, max=9999.0)
+    node_pool_from_selection: BoolProperty(
+        name="Project On All Selected Targets", default=False
+    )
+    uv_reproject: BoolProperty(
+        name="UV Reproject",
+        default=True,
+        description="Make planar UVs in projection space",
+    )
+    uv_tiling: FloatVectorProperty(
+        name="UV Tiling", size=2, default=(1.0, 1.0), min=0.0, max=1000.0
+    )
+    uv_offset: FloatVectorProperty(
+        name="UV Offset", size=2, default=(0.0, 0.0), min=-9999.0, max=9999.0
+    )
     mesh_push: FloatProperty(name="Push", default=0.002, min=0.0, max=1000.0)
     mesh_matid: IntProperty(name="Material ID", default=1, min=1, max=65535)
     output_name: StringProperty(name="Output Name", default="GeomDecal")
 
     def execute(self, context):
         if context.mode != "OBJECT":
-            self.report({"ERROR"}, "Select target mesh first, then projector, in OBJECT mode.")
+            self.report(
+                {"ERROR"}, "Select target mesh first, then projector, in OBJECT mode."
+            )
             return {"CANCELLED"}
 
         projector = context.active_object
@@ -153,9 +177,15 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
             self.report({"ERROR"}, "Active object must be a mesh projector box/cube.")
             return {"CANCELLED"}
 
-        targets = [obj for obj in context.selected_objects if obj.type == "MESH" and obj != projector]
+        targets = [
+            obj
+            for obj in context.selected_objects
+            if obj.type == "MESH" and obj != projector
+        ]
         if not targets:
-            self.report({"ERROR"}, "Select target surface mesh object first, then projector.")
+            self.report(
+                {"ERROR"}, "Select target surface mesh object first, then projector."
+            )
             return {"CANCELLED"}
         if not self.node_pool_from_selection:
             targets = targets[:1]
@@ -173,26 +203,38 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
             for target in targets:
                 output_mesh = target.data.copy()
                 output_obj = bpy.data.objects.new(
-                    self.output_name + "_" + target.name if len(targets) > 1 else self.output_name,
+                    self.output_name + "_" + target.name
+                    if len(targets) > 1
+                    else self.output_name,
                     output_mesh,
                 )
                 output_obj.matrix_world = target.matrix_world.copy()
                 output_obj.parent = target
                 output_obj.matrix_parent_inverse = target.matrix_world.inverted()
-                target_collection = target.users_collection[0] if target.users_collection else context.collection
+                target_collection = (
+                    target.users_collection[0]
+                    if target.users_collection
+                    else context.collection
+                )
                 target_collection.objects.link(output_obj)
                 outputs.append(output_obj)
 
-                bool_mod = output_obj.modifiers.new(name="GeomDecal_Boolean", type="BOOLEAN")
+                bool_mod = output_obj.modifiers.new(
+                    name="GeomDecal_Boolean", type="BOOLEAN"
+                )
                 bool_mod.operation = "INTERSECT"
                 bool_mod.object = projection_obj
                 bool_mod.solver = "EXACT"
                 _apply_modifier(output_obj, bool_mod.name)
 
-                _filter_by_angle(output_obj, projection_obj, self.projection_anglecutoff)
+                _filter_by_angle(
+                    output_obj, projection_obj, self.projection_anglecutoff
+                )
 
                 if self.mesh_push > 0.0:
-                    displace_mod = output_obj.modifiers.new(name="GeomDecal_Push", type="DISPLACE")
+                    displace_mod = output_obj.modifiers.new(
+                        name="GeomDecal_Push", type="DISPLACE"
+                    )
                     displace_mod.strength = float(self.mesh_push)
                     displace_mod.direction = "NORMAL"
                     _apply_modifier(output_obj, displace_mod.name)
@@ -201,12 +243,20 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
                 for material in target.data.materials:
                     output_mesh.materials.append(material)
                 if output_mesh.materials:
-                    material_index = max(0, min(self.mesh_matid - 1, len(output_mesh.materials) - 1))
+                    material_index = max(
+                        0, min(self.mesh_matid - 1, len(output_mesh.materials) - 1)
+                    )
                     for face in output_mesh.polygons:
                         face.material_index = material_index
 
                 if self.uv_reproject:
-                    _reproject_uvs(output_obj, target, projection_obj, self.uv_tiling, self.uv_offset)
+                    _reproject_uvs(
+                        output_obj,
+                        target,
+                        projection_obj,
+                        self.uv_tiling,
+                        self.uv_offset,
+                    )
                 output_mesh.update()
         finally:
             if temp_projector is not None:

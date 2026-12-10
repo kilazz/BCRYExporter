@@ -9,7 +9,7 @@ if "bpy" in locals():
     import importlib
 
     # Explicitly import submodules into current namespace before reloading to prevent NameError on script reloads
-    from . import math, paths, mesh, armature, export_node, scene_state
+    from . import armature, export_node, math, mesh, mesh_attributes, paths, scene_state
 
     importlib.reload(math)
     importlib.reload(paths)
@@ -17,17 +17,18 @@ if "bpy" in locals():
     importlib.reload(armature)
     importlib.reload(export_node)
     importlib.reload(scene_state)
+    importlib.reload(mesh_attributes)
 else:
     # Initial import of our split utility modules
-    from . import math, paths, mesh, armature, export_node, scene_state
+    from . import armature, export_node, math, mesh, mesh_attributes, paths, scene_state
 
 # Expose all utility functions at the 'utils' package namespace level.
 # This prevents breaking imports in existing exporter and operator code.
-from .math import *
-from .paths import *
-from .mesh import *
 from .armature import *
 from .export_node import *
+from .math import *
+from .mesh import *
+from .paths import *
 from .scene_state import *
 
 

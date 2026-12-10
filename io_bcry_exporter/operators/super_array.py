@@ -18,6 +18,7 @@ from bpy.props import (
 )
 from mathutils import Euler, Matrix, Vector
 
+from ..utils.mesh_attributes import set_active_color
 
 SAFETY_MAX_COPIES = 100
 
@@ -27,10 +28,7 @@ def _random_axis_value(rng, minimum, maximum, positive, negative, distribution, 
     invert = rng.getrandbits(1) == 0
     if not positive[axis] and not negative[axis]:
         return 0.0
-    value = (
-        (rand_float ** distribution) * (maximum[axis] - minimum[axis])
-        + minimum[axis]
-    )
+    value = (rand_float**distribution) * (maximum[axis] - minimum[axis]) + minimum[axis]
     if (negative[axis] and not positive[axis]) or (
         positive[axis] and negative[axis] and invert
     ):
@@ -76,11 +74,9 @@ def _random_scale(scale_rng, flip_rng, props):
     output = []
     for axis in range(3):
         rand_float = scale_rng.random()
-        value = (
-            (rand_float ** props["scale_distribution"])
-            * (props["scale_max"][axis] - props["scale_min"][axis])
-            + props["scale_min"][axis]
-        )
+        value = (rand_float ** props["scale_distribution"]) * (
+            props["scale_max"][axis] - props["scale_min"][axis]
+        ) + props["scale_min"][axis]
         output.append(value)
 
     # Max calls flip random for all axes before checking user checkboxes.
@@ -92,11 +88,6 @@ def _random_scale(scale_rng, flip_rng, props):
     if flip_random[2] and props["flip_z"]:
         output[2] *= -1.0
     return Vector(output)
-
-
-def _set_active_color(mesh, attr):
-    mesh.color_attributes.active = attr
-    mesh.color_attributes.active_color = attr
 
 
 def _source_color_value(mesh, poly, attr, loop_slot, vert_index):
@@ -141,32 +132,70 @@ class BCRY_OT_super_array(bpy.types.Operator):
         items=(("BOUNDS", "By Bound", ""), ("PIVOT", "By Pivot", "")),
         default="BOUNDS",
     )
-    spacing_pivot: FloatProperty(name="Pivot Spacing", default=10.0, min=0.0001, max=999999.0)
-    spacing_bounds: FloatProperty(name="Bounds Spacing", default=0.0, min=-999.0, max=999999.0)
-    node_pool_from_selection: BoolProperty(name="Mesh Pool From Selection", default=True)
+    spacing_pivot: FloatProperty(
+        name="Pivot Spacing", default=10.0, min=0.0001, max=999999.0
+    )
+    spacing_bounds: FloatProperty(
+        name="Bounds Spacing", default=0.0, min=-999.0, max=999999.0
+    )
+    node_pool_from_selection: BoolProperty(
+        name="Mesh Pool From Selection", default=True
+    )
     pool_seed: IntProperty(name="Pool Seed", default=1, min=0)
     master_seed: IntProperty(name="Master Seed", default=1, min=0)
 
     base_rotation: FloatVectorProperty(
-        name="Base Rotation", size=3, default=(0.0, 0.0, 0.0), min=-360.0, max=360.0, subtype="EULER"
+        name="Base Rotation",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        min=-360.0,
+        max=360.0,
+        subtype="EULER",
     )
     incremental_rotation: FloatVectorProperty(
-        name="Incremental Rotation", size=3, default=(0.0, 0.0, 0.0), min=-360.0, max=360.0, subtype="EULER"
+        name="Incremental Rotation",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        min=-360.0,
+        max=360.0,
+        subtype="EULER",
     )
     random_rotation_min: FloatVectorProperty(
-        name="Random Rotation Min", size=3, default=(0.0, 0.0, 0.0), min=0.0, max=360.0, subtype="EULER"
+        name="Random Rotation Min",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        min=0.0,
+        max=360.0,
+        subtype="EULER",
     )
     random_rotation_max: FloatVectorProperty(
-        name="Random Rotation Max", size=3, default=(0.0, 0.0, 0.0), min=0.0, max=360.0, subtype="EULER"
+        name="Random Rotation Max",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        min=0.0,
+        max=360.0,
+        subtype="EULER",
     )
-    random_rotation_positive: BoolVectorProperty(name="Positive", size=3, default=(True, True, True))
-    random_rotation_negative: BoolVectorProperty(name="Negative", size=3, default=(True, True, True))
-    random_rotation_distribution: FloatProperty(name="Random Rotation Distribution", default=1.0, min=0.01, max=100.0)
+    random_rotation_positive: BoolVectorProperty(
+        name="Positive", size=3, default=(True, True, True)
+    )
+    random_rotation_negative: BoolVectorProperty(
+        name="Negative", size=3, default=(True, True, True)
+    )
+    random_rotation_distribution: FloatProperty(
+        name="Random Rotation Distribution", default=1.0, min=0.01, max=100.0
+    )
     random_rotation_seed: IntProperty(name="Random Rotation Seed", default=1, min=0)
 
-    random_scale_min: FloatVectorProperty(name="Random Scale Min", size=3, default=(1.0, 1.0, 1.0), min=0.0, max=100.0)
-    random_scale_max: FloatVectorProperty(name="Random Scale Max", size=3, default=(1.0, 1.0, 1.0), min=0.0, max=100.0)
-    random_scale_distribution: FloatProperty(name="Random Scale Distribution", default=1.0, min=0.01, max=100.0)
+    random_scale_min: FloatVectorProperty(
+        name="Random Scale Min", size=3, default=(1.0, 1.0, 1.0), min=0.0, max=100.0
+    )
+    random_scale_max: FloatVectorProperty(
+        name="Random Scale Max", size=3, default=(1.0, 1.0, 1.0), min=0.0, max=100.0
+    )
+    random_scale_distribution: FloatProperty(
+        name="Random Scale Distribution", default=1.0, min=0.01, max=100.0
+    )
     random_scale_seed: IntProperty(name="Random Scale Seed", default=1, min=0)
     random_flip_x: BoolProperty(name="Flip X", default=False)
     random_flip_y: BoolProperty(name="Flip Y", default=False)
@@ -174,14 +203,30 @@ class BCRY_OT_super_array(bpy.types.Operator):
     random_flip_seed: IntProperty(name="Random Flip Seed", default=1, min=0)
 
     random_offset_min: FloatVectorProperty(
-        name="Random Offset Min", size=3, default=(0.0, 0.0, 0.0), min=0.0, max=9999.0, subtype="TRANSLATION"
+        name="Random Offset Min",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        min=0.0,
+        max=9999.0,
+        subtype="TRANSLATION",
     )
     random_offset_max: FloatVectorProperty(
-        name="Random Offset Max", size=3, default=(0.0, 0.0, 0.0), min=0.0, max=9999.0, subtype="TRANSLATION"
+        name="Random Offset Max",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+        min=0.0,
+        max=9999.0,
+        subtype="TRANSLATION",
     )
-    random_offset_positive: BoolVectorProperty(name="Positive", size=3, default=(True, True, True))
-    random_offset_negative: BoolVectorProperty(name="Negative", size=3, default=(True, True, True))
-    random_offset_distribution: FloatProperty(name="Random Offset Distribution", default=1.0, min=0.01, max=100.0)
+    random_offset_positive: BoolVectorProperty(
+        name="Positive", size=3, default=(True, True, True)
+    )
+    random_offset_negative: BoolVectorProperty(
+        name="Negative", size=3, default=(True, True, True)
+    )
+    random_offset_distribution: FloatProperty(
+        name="Random Offset Distribution", default=1.0, min=0.01, max=100.0
+    )
     random_offset_seed: IntProperty(name="Random Offset Seed", default=1, min=0)
 
     output_name: StringProperty(name="Output Name", default="SuperArray")
@@ -213,10 +258,18 @@ class BCRY_OT_super_array(bpy.types.Operator):
 
         master_random = random.Random(int(self.master_seed))
         pool_random = random.Random(int(self.pool_seed) + master_random.getrandbits(32))
-        rotation_random = random.Random(int(self.random_rotation_seed) + master_random.getrandbits(32))
-        scale_random = random.Random(int(self.random_scale_seed) + master_random.getrandbits(32))
-        flip_random = random.Random(int(self.random_flip_seed) + master_random.getrandbits(32))
-        offset_random = random.Random(int(self.random_offset_seed) + master_random.getrandbits(32))
+        rotation_random = random.Random(
+            int(self.random_rotation_seed) + master_random.getrandbits(32)
+        )
+        scale_random = random.Random(
+            int(self.random_scale_seed) + master_random.getrandbits(32)
+        )
+        flip_random = random.Random(
+            int(self.random_flip_seed) + master_random.getrandbits(32)
+        )
+        offset_random = random.Random(
+            int(self.random_offset_seed) + master_random.getrandbits(32)
+        )
 
         props = {
             "offset_min": tuple(self.random_offset_min),
@@ -237,7 +290,9 @@ class BCRY_OT_super_array(bpy.types.Operator):
             "flip_z": bool(self.random_flip_z),
         }
         base_rotation = Vector(math.radians(v) for v in self.base_rotation)
-        incremental_rotation = Vector(math.radians(v) for v in self.incremental_rotation)
+        incremental_rotation = Vector(
+            math.radians(v) for v in self.incremental_rotation
+        )
         direction = {"X": 0, "Y": 1, "Z": 2}[self.copy_direction]
 
         out_vertices = []
@@ -263,7 +318,9 @@ class BCRY_OT_super_array(bpy.types.Operator):
         i = 0
 
         while i < SAFETY_MAX_COPIES:
-            output_max_previous = max((point[direction] for point in out_vertices), default=0.0)
+            output_max_previous = max(
+                (point[direction] for point in out_vertices), default=0.0
+            )
             source_index = pool_random.getrandbits(31) % len(pool_meshes)
             source_mesh = pool_meshes[source_index]
             source_uv = source_mesh.uv_layers.active
@@ -274,29 +331,33 @@ class BCRY_OT_super_array(bpy.types.Operator):
             random_rotation = _random_rotation(rotation_random, props)
             rotation = incremental_rotation * i + base_rotation + random_rotation
             rotation_matrix = Euler(rotation, "XYZ").to_matrix().to_4x4()
-            scale_matrix = Matrix.Diagonal((random_scale.x, random_scale.y, random_scale.z, 1.0))
+            scale_matrix = Matrix.Diagonal(
+                (random_scale.x, random_scale.y, random_scale.z, 1.0)
+            )
             rotation_scale = rotation_matrix @ scale_matrix
 
             if source_mesh.vertices:
-                transformed_source_vertices = [rotation_scale @ vertex.co for vertex in source_mesh.vertices]
-                current_min = Vector((
-                    min(v.x for v in transformed_source_vertices),
-                    min(v.y for v in transformed_source_vertices),
-                    min(v.z for v in transformed_source_vertices),
-                ))
-                current_max = Vector((
-                    max(v.x for v in transformed_source_vertices),
-                    max(v.y for v in transformed_source_vertices),
-                    max(v.z for v in transformed_source_vertices),
-                ))
+                transformed_source_vertices = [
+                    rotation_scale @ vertex.co for vertex in source_mesh.vertices
+                ]
+                current_min = Vector(
+                    (
+                        min(v.x for v in transformed_source_vertices),
+                        min(v.y for v in transformed_source_vertices),
+                        min(v.z for v in transformed_source_vertices),
+                    )
+                )
             else:
                 current_min = Vector((0.0, 0.0, 0.0))
-                current_max = Vector((0.0, 0.0, 0.0))
 
             offset = Vector((0.0, 0.0, 0.0))
             if i > 0:
                 if self.spacing_type == "BOUNDS":
-                    offset[direction] = output_max_previous + self.spacing_bounds - current_min[direction]
+                    offset[direction] = (
+                        output_max_previous
+                        + self.spacing_bounds
+                        - current_min[direction]
+                    )
                 else:
                     offset[direction] = previous_base_pos + self.spacing_pivot
             previous_base_pos = offset[direction]
@@ -305,7 +366,9 @@ class BCRY_OT_super_array(bpy.types.Operator):
             flip = random_scale.x * random_scale.y * random_scale.z < 0.0
 
             vertex_start = len(out_vertices)
-            out_vertices.extend(local_transform @ vertex.co for vertex in source_mesh.vertices)
+            out_vertices.extend(
+                local_transform @ vertex.co for vertex in source_mesh.vertices
+            )
 
             for poly in source_mesh.polygons:
                 source_vert_indices = list(poly.vertices)
@@ -321,7 +384,13 @@ class BCRY_OT_super_array(bpy.types.Operator):
                         face_uvs.append((0.0, 0.0))
                     if slot < len(source_vert_indices):
                         face_colors.append(
-                            _source_color_value(source_mesh, poly, source_color, slot, source_vert_indices[slot])
+                            _source_color_value(
+                                source_mesh,
+                                poly,
+                                source_color,
+                                slot,
+                                source_vert_indices[slot],
+                            )
                         )
                 if flip:
                     face.reverse()
@@ -336,7 +405,9 @@ class BCRY_OT_super_array(bpy.types.Operator):
             if self.copy_type == "COUNT" and i >= int(self.copy_count):
                 break
             if self.copy_type == "DISTANCE":
-                output_max = max((point[direction] for point in out_vertices), default=0.0)
+                output_max = max(
+                    (point[direction] for point in out_vertices), default=0.0
+                )
                 if output_max >= self.copy_distance:
                     break
 
@@ -353,7 +424,9 @@ class BCRY_OT_super_array(bpy.types.Operator):
                 origin_min = min(values)
                 out_vertices = [
                     Vector(
-                        point[k] if k != axis else origin_min + (point[axis] - origin_min) * desired_scale
+                        point[k]
+                        if k != axis
+                        else origin_min + (point[axis] - origin_min) * desired_scale
                         for k in range(3)
                     )
                     for point in out_vertices
@@ -368,26 +441,37 @@ class BCRY_OT_super_array(bpy.types.Operator):
                 if loop_index < len(uv_layer.data):
                     uv_layer.data[loop_index].uv = uv
         if out_colors:
-            color_attr = out_mesh.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
+            color_attr = out_mesh.color_attributes.new(
+                name="Color", type="BYTE_COLOR", domain="CORNER"
+            )
             for loop_index, color in enumerate(out_colors):
                 if loop_index < len(color_attr.data):
                     color_attr.data[loop_index].color = color
-            _set_active_color(out_mesh, color_attr)
+            set_active_color(out_mesh, color_attr)
         for material in out_materials:
             out_mesh.materials.append(material)
         for poly, material_index in zip(out_mesh.polygons, out_material_indices):
             if out_materials:
-                poly.material_index = max(0, min(material_index, len(out_materials) - 1))
+                poly.material_index = max(
+                    0, min(material_index, len(out_materials) - 1)
+                )
             poly.use_smooth = True
         out_mesh.update()
 
-        collection = source0.users_collection[0] if source0.users_collection else context.collection
+        collection = (
+            source0.users_collection[0]
+            if source0.users_collection
+            else context.collection
+        )
         out_obj = bpy.data.objects.new(self.output_name, out_mesh)
         out_obj.matrix_world = source0.matrix_world.copy()
         collection.objects.link(out_obj)
         out_obj.select_set(True)
         context.view_layer.objects.active = out_obj
-        self.report({"INFO"}, f"Created SuperArray output with {len(out_vertices)} vertices and {len(out_faces)} faces.")
+        self.report(
+            {"INFO"},
+            f"Created SuperArray output with {len(out_vertices)} vertices and {len(out_faces)} faces.",
+        )
         return {"FINISHED"}
 
 
