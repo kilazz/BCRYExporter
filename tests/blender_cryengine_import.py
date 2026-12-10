@@ -198,6 +198,26 @@ class FixBoneOrientationTests(unittest.TestCase):
             for expected, actual in zip(before[name], after):
                 self.assertAlmostEqual(expected, actual, places=5)
 
+    def test_legacy_armature_without_metadata_is_unchanged(self):
+        root = REPO_ROOT / "examples" / "Player SDK"
+        cdf = root / "player_sdk.cdf"
+        if not cdf.is_file():
+            self.skipTest("player_sdk.cdf not available")
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        armature, _objects = ci.import_cdf(str(cdf), str(root))
+        del armature["bcry_bone_orientations"]
+        names = ("Bip01 Pelvis", "Bip01 Head", "Bip01 L Thigh")
+        before = {name: tuple(armature.data.bones[name].tail_local) for name in names}
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.bcry.fix_bone_orientations()
+        for name in names:
+            after = tuple(armature.data.bones[name].tail_local)
+            for expected, actual in zip(before[name], after):
+                self.assertAlmostEqual(expected, actual, places=5)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])

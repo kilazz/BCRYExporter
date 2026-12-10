@@ -1125,42 +1125,8 @@ def _load_bone_orientations(armature):
     return data if isinstance(data, dict) else None
 
 
-def _best_chain_child(edit_bone):
-    """Pick the anatomical child, never IK/look/helper targets."""
-    helper_tokens = (
-        "aim",
-        "target",
-        "ik",
-        "blend",
-        "camera",
-        "look",
-        "hud",
-        "plane",
-        "weight",
-        "fix",
-    )
-    axis = edit_bone.tail - edit_bone.head
-    if axis.length < 1e-5:
-        return None
-    axis.normalize()
-
-    best_child = None
-    best_score = 0.25
-    for child in edit_bone.children:
-        if any(token in child.name.casefold() for token in helper_tokens):
-            continue
-        direction = child.head - edit_bone.head
-        if direction.length < 1e-5:
-            continue
-        score = axis.dot(direction.normalized())
-        if score > best_score:
-            best_score = score
-            best_child = child
-    return best_child
-
-
 class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
-    """Restore CryEngine bone axes, or align only to anatomical child bones."""
+    """Restore CryEngine bone axes stored when the skeleton was imported."""
 
     bl_label = "Fix Bone Orientations"
     bl_idname = "bcry.fix_bone_orientations"
@@ -1177,51 +1143,49 @@ class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
             return {"CANCELLED"}
 
         restored = 0
+        no_metadata = []
         for obj in armatures:
             orientations = _load_bone_orientations(obj)
+            if orientations is None:
+                no_metadata.append(obj.name)
+                continue
+
             context.view_layer.objects.active = obj
             bpy.ops.object.mode_set(mode="EDIT")
-
             for bone in obj.data.edit_bones:
-                if orientations is not None:
-                    data = orientations.get(bone.name)
-                    if not isinstance(data, dict):
-                        continue
-                    try:
-                        axis = Vector(data.get("axis", ()))
-                        length = float(data.get("length", 0.0))
-                        z_axis = Vector(data.get("z", ()))
-                    except (ValueError, TypeError):
-                        continue
-                    if axis.length < 1e-5 or length <= 0.0:
-                        continue
-                    axis.normalize()
-                    bone.tail = bone.head + axis * length
-                    if z_axis.length > 1e-5:
-                        try:
-                            bone.align_roll(z_axis.normalized())
-                        except (ValueError, TypeError):
-                            pass
-                    restored += 1
+                data = orientations.get(bone.name)
+                if not isinstance(data, dict):
                     continue
-
-                child = _best_chain_child(bone)
-                if child is None:
+                try:
+                    axis = Vector(data.get("axis", ()))
+                    length = float(data.get("length", 0.0))
+                    z_axis = Vector(data.get("z", ()))
+                except (ValueError, TypeError):
                     continue
-                z_axis = bone.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
-                bone.tail = child.head
+                if axis.length < 1e-5 or length <= 0.0:
+                    continue
+                axis.normalize()
+                bone.tail = bone.head + axis * length
                 if z_axis.length > 1e-5:
                     try:
                         bone.align_roll(z_axis.normalized())
                     except (ValueError, TypeError):
                         pass
-
+                restored += 1
             bpy.ops.object.mode_set(mode="OBJECT")
 
+        if no_metadata:
+            self.report(
+                {"WARNING"},
+                "No CryEngine orientation metadata: "
+                + ", ".join(no_metadata)
+                + ". Re-import the skeleton with current BCRYExporter; bones were left unchanged.",
+            )
+            return {"FINISHED"}
         if restored:
             self.report({"INFO"}, f"Restored {restored} CryEngine bone axes.")
         else:
-            self.report({"INFO"}, "Skeleton visually fixed successfully!")
+            self.report({"WARNING"}, "No stored bone axes matched this armature.")
         return {"FINISHED"}
 
 
