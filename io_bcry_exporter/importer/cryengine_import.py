@@ -138,7 +138,7 @@ def import_cgf(cgf_file, asset_root=None):
         LOGGER.error("%s file does not exist: %s", asset_type, cgf_path)
         raise FileNotFoundError(f"{asset_type} file does not exist: {cgf_path}")
 
-    imported_meshes, material_reference = _read_cgf(cgf_path)
+    imported_meshes, material_reference = _read_cgf(cgf_path, include_normals=True)
     search_roots = [cgf_path.parent]
     if asset_root:
         search_roots.append(Path(asset_root).expanduser().resolve())
@@ -154,7 +154,7 @@ def import_cgf(cgf_file, asset_root=None):
     collection = _create_collection(cgf_path.stem)
     mesh_objects = []
     for node_name, mesh_content, world_matrix in imported_meshes:
-        vertices, faces, uvs, face_material_ids = mesh_content
+        vertices, faces, uvs, face_material_ids, source_normals = mesh_content
         transformed_vertices = []
         for vertex in vertices:
             transformed = world_matrix @ Vector((*vertex, 1.0))
@@ -168,8 +168,12 @@ def import_cgf(cgf_file, asset_root=None):
             uv_layer = mesh_data.uv_layers.new(name="UVMap")
             for polygon, face in zip(mesh_data.polygons, faces):
                 for loop_index, vertex_index in zip(polygon.loop_indices, face):
-                    uv_layer.data[loop_index].uv = uvs[vertex_index]
+                    u, v = uvs[vertex_index]
+                    # CryEngine stores texture coordinates with a top-left
+                    # origin; Blender uses a bottom-left origin.
+                    uv_layer.data[loop_index].uv = (u, 1.0 - v)
         for polygon, material_id in zip(mesh_data.polygons, face_material_ids):
+            polygon.use_smooth = True
             if materials and 0 <= material_id < len(materials):
                 polygon.material_index = material_id
             elif materials and material_id != 0:
@@ -181,6 +185,18 @@ def import_cgf(cgf_file, asset_root=None):
                     len(materials),
                 )
                 polygon.material_index = 0
+        if source_normals is not None:
+            normal_matrix = world_matrix.to_3x3().inverted_safe().transposed()
+            transformed_normals = []
+            for normal in source_normals:
+                transformed = normal_matrix @ Vector(normal)
+                if transformed.length < 1e-8:
+                    transformed_normals = []
+                    break
+                transformed.normalize()
+                transformed_normals.append(transformed)
+            if transformed_normals:
+                _apply_vertex_normals(mesh_data, transformed_normals)
         mesh_object = bpy.data.objects.new(node_name, mesh_data)
         collection.objects.link(mesh_object)
         mesh_objects.append(mesh_object)
@@ -227,6 +243,14 @@ def _create_blender_material(definition, mtl_path, search_roots):
     _set_node_input(
         shader, ("Emission Color", "Emission"), (*definition["emissive"], 1.0)
     )
+    has_emissive_texture = any(
+        name.casefold() in ("emissive", "emittance")
+        for name, _ in definition["textures"]
+    )
+    if has_emissive_texture or any(
+        component > 0.0 for component in definition["emissive"]
+    ):
+        _set_node_input(shader, ("Emission Strength",), 1.0)
     if definition["opacity"] < 1.0 or any(
         name.casefold() in ("opacity", "alpha") for name, _ in definition["textures"]
     ):
@@ -246,8 +270,14 @@ def _create_blender_material(definition, mtl_path, search_roots):
             if normalized_map in ("diffuse", "emissive", "emittance")
             else "Non-Color"
         )
+        is_normal_map = normalized_map in ("bumpmap", "normalmap", "normal")
         try:
-            image = _load_material_image(texture_path, color_space)
+            if is_normal_map:
+                # CryEngine `_ddn`/`_ddna` normal maps use DirectX (Y-down)
+                # convention; Blender's Normal Map node expects OpenGL (Y-up).
+                image = _load_normal_map_image(texture_path)
+            else:
+                image = _load_material_image(texture_path, color_space)
         except RuntimeError:
             LOGGER.exception(
                 "Skipping unsupported texture '%s' in material '%s'",
@@ -307,6 +337,18 @@ def _create_blender_material(definition, mtl_path, search_roots):
             )
     if diffuse_texture_nodes:
         base_color = diffuse_texture_nodes[0]
+        # CryEngine multiplies diffuse textures by the material Diffuse tint.
+        if any(abs(component - 1.0) > 1e-6 for component in definition["diffuse"]):
+            tint_multiply = node_tree.nodes.new("ShaderNodeMixRGB")
+            tint_multiply.blend_type = "MULTIPLY"
+            tint_multiply.location = (-50, -60)
+            tint_multiply.inputs["Fac"].default_value = 1.0
+            tint_multiply.inputs["Color2"].default_value = (
+                *definition["diffuse"],
+                1.0,
+            )
+            node_tree.links.new(base_color, tint_multiply.inputs["Color1"])
+            base_color = tint_multiply.outputs["Color"]
         for detail_color in detail_texture_nodes:
             multiply = node_tree.nodes.new("ShaderNodeMixRGB")
             multiply.blend_type = "MULTIPLY"
@@ -319,6 +361,44 @@ def _create_blender_material(definition, mtl_path, search_roots):
     elif detail_texture_nodes:
         node_tree.links.new(detail_texture_nodes[0], shader.inputs["Base Color"])
     return material
+
+
+def _load_normal_map_image(texture_path):
+    """Load a CryEngine tangent-space normal map, converting DirectX->OpenGL.
+
+    CryEngine `_ddn`/`_ddna` maps invert the green (Y) component relative to
+    Blender's OpenGL convention. A separate inverted copy is cached so shared
+    source images are never mutated.
+    """
+    texture_path = Path(texture_path)
+    cache_key = (str(texture_path.resolve()), "Non-Color", "normal-map")
+    cached_image = _MATERIAL_IMAGE_CACHE.get(cache_key)
+    if cached_image is not None:
+        try:
+            if bpy.data.images.get(cached_image.name) is cached_image:
+                return cached_image
+        except ReferenceError:
+            pass
+        _MATERIAL_IMAGE_CACHE.pop(cache_key, None)
+
+    source = _load_material_image(texture_path, "Non-Color")
+    width, height = source.size
+    pixels = [0.0] * len(source.pixels)
+    source.pixels.foreach_get(pixels)
+    pixels[1::4] = [1.0 - value for value in pixels[1::4]]
+
+    inverted = bpy.data.images.new(
+        texture_path.stem + "_blender_normal",
+        width=max(1, width),
+        height=max(1, height),
+        alpha=True,
+        float_buffer=True,
+    )
+    inverted.colorspace_settings.name = "Non-Color"
+    inverted.pixels.foreach_set(pixels)
+    inverted.update()
+    _MATERIAL_IMAGE_CACHE[cache_key] = inverted
+    return inverted
 
 
 def _load_material_image(texture_path, color_space):
@@ -723,7 +803,7 @@ def _resolve_mtl_path(material_reference, preferred_paths, search_roots):
     return None
 
 
-def _read_cgf_0745_mesh(entry, path):
+def _read_cgf_0745_mesh(entry, path, include_normals=False):
     """Read uncompiled MESH_CHUNK_DESC_0745 into Blender mesh streams."""
     data, endian, _chunk_id, _version = entry
     path_display = str(path)
@@ -742,14 +822,16 @@ def _read_cgf_0745_mesh(entry, path):
     pos = 20
     scale = 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
     vertices = []
+    source_normals = []
     for _ in range(n_verts):
         if pos + 24 > len(data):
             raise RuntimeError(
                 f"Truncated uncompiled mesh vertices in '{path_display}'"
             )
-        px, py, pz, _nx, _ny, _nz = struct.unpack_from(endian + "6f", data, pos)
+        px, py, pz, nx, ny, nz = struct.unpack_from(endian + "6f", data, pos)
         pos += 24
         vertices.append((px * scale, py * scale, pz * scale))
+        source_normals.append((nx, ny, nz))
 
     faces = []
     face_material_ids = []
@@ -780,10 +862,12 @@ def _read_cgf_0745_mesh(entry, path):
                 raise RuntimeError(f"Truncated uncompiled mesh UVs in '{path_display}'")
             uvs.append(struct.unpack_from(endian + "2f", data, pos))
             pos += 8
+    if include_normals:
+        return vertices, faces, uvs, face_material_ids, source_normals
     return vertices, faces, uvs, face_material_ids
 
 
-def _read_cgf(path):
+def _read_cgf(path, include_normals=False):
     asset_type = path.suffix[1:].upper()
     if asset_type not in ("CGA", "CGF"):
         asset_type = "CGF"
@@ -798,7 +882,9 @@ def _read_cgf(path):
     for entry in mesh_entries:
         payload, endian, chunk_id, version = entry
         if version in (0x744, 0x745):
-            meshes[chunk_id] = _read_cgf_0745_mesh(entry, path)
+            meshes[chunk_id] = _read_cgf_0745_mesh(
+                entry, path, include_normals=include_normals
+            )
             continue
         if version not in (0x0800, 0x0801):
             raise RuntimeError(
@@ -1021,7 +1107,37 @@ def _read_cgf(path):
                 )[4:6]
                 for index in range(interleaved_count)
             ]
-        meshes[chunk_id] = (vertices, faces, uvs, face_material_ids)
+        source_normals = None
+        normals_stream_id = stream_chunk_ids[CGF_STREAM_NORMALS]
+        if normals_stream_id > 0:
+            (
+                normals_data,
+                normals_endian,
+                normals_count,
+                normals_size,
+            ) = _read_cgf_stream(
+                chunks, normals_stream_id, path, CGF_STREAM_NORMALS, chunk_index
+            )
+            if normals_count == vertex_count and normals_size == 12:
+                source_normals = [
+                    struct.unpack_from(
+                        normals_endian + "3f", normals_data, index * normals_size
+                    )
+                    for index in range(normals_count)
+                ]
+            else:
+                LOGGER.warning(
+                    "Mesh chunk %d in '%s': unsupported or incomplete normals "
+                    "stream (count=%d, size=%d); recalculating normals",
+                    chunk_id,
+                    path,
+                    normals_count,
+                    normals_size,
+                )
+        mesh_content = (vertices, faces, uvs, face_material_ids)
+        if include_normals:
+            mesh_content += (source_normals,)
+        meshes[chunk_id] = mesh_content
 
     nodes = []
     for payload, endian, chunk_id, version in chunks.get(CHUNK_NODE, []):
@@ -1712,7 +1828,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
 
         if extension == ".skin":
             skin_data = _read_skin(skin_path)
-            material_name = skin_data[-1]
+            material_name = skin_data[6]
             material_path = _resolve_mtl_path(
                 material_name,
                 (
@@ -1769,10 +1885,10 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
 
 def _create_cgf_attachment(path, attachment_name, armature, collection, materials=()):
     """Create ordinary CGF attachments inside a CDF without requiring compiled bones."""
-    mesh_entries, _material_reference = _read_cgf(path)
+    mesh_entries, _material_reference = _read_cgf(path, include_normals=True)
     outputs = []
     for node_name, mesh_content, world_matrix in mesh_entries:
-        vertices, faces, uvs, face_material_ids = mesh_content
+        vertices, faces, uvs, face_material_ids, source_normals = mesh_content
         skin_data = (
             vertices,
             faces,
@@ -1781,6 +1897,7 @@ def _create_cgf_attachment(path, attachment_name, armature, collection, material
             uvs,
             face_material_ids,
             "",
+            source_normals,
         )
         output_name = (
             attachment_name
@@ -1801,13 +1918,34 @@ def _create_cgf_attachment(path, attachment_name, armature, collection, material
     return outputs
 
 
+def _apply_vertex_normals(mesh_data, source_normals):
+    """Apply one finite, normalized CryEngine normal per mesh vertex."""
+    if source_normals is None or len(source_normals) != len(mesh_data.vertices):
+        return
+    normals = []
+    for value in source_normals:
+        try:
+            normal = Vector(value)
+        except (TypeError, ValueError):
+            return
+        if not all(math.isfinite(component) for component in normal):
+            return
+        if normal.length < 1e-8:
+            return
+        normal.normalize()
+        normals.append(normal)
+    mesh_data.normals_split_custom_set_from_vertices(normals)
+    mesh_data.update()
+
+
 def _create_skin_mesh(
     path, attachment_name, armature, bone_names, collection, skin_data, materials=()
 ):
     LOGGER.info("Creating skin attachment '%s' from %s", attachment_name, path)
     (vertices, faces, influences, skin_bone_names, skin_uvs, face_material_ids, _) = (
-        skin_data
+        skin_data[:7]
     )
+    source_normals = skin_data[7] if len(skin_data) > 7 else None
     rig_group_by_name = {
         name.casefold(): index for index, name in enumerate(bone_names)
     }
@@ -1847,8 +1985,12 @@ def _create_skin_mesh(
         uv_layer = mesh_data.uv_layers.new(name="UVMap")
         for polygon, face in zip(mesh_data.polygons, faces):
             for loop_index, vertex_index in zip(polygon.loop_indices, face):
-                uv_layer.data[loop_index].uv = skin_uvs[vertex_index]
+                u, v = skin_uvs[vertex_index]
+                # CryEngine stores texture coordinates with a top-left
+                # origin; Blender uses a bottom-left origin.
+                uv_layer.data[loop_index].uv = (u, 1.0 - v)
     for polygon, material_id in zip(mesh_data.polygons, face_material_ids):
+        polygon.use_smooth = True
         if materials and 0 <= material_id < len(materials):
             polygon.material_index = material_id
         elif materials and material_id != 0:
@@ -1860,6 +2002,7 @@ def _create_skin_mesh(
                 len(materials),
             )
             polygon.material_index = 0
+    _apply_vertex_normals(mesh_data, source_normals)
     mesh_object = bpy.data.objects.new(attachment_name, mesh_data)
     collection.objects.link(mesh_object)
 
@@ -1920,13 +2063,15 @@ def _read_cgf_0745_from_chunks(chunks, path):
 
     pos = 20
     vertices = []
+    source_normals = []
     scale = BLENDER_UNITS_PER_CRYENGINE_METER
     for _ in range(n_verts):
         if pos + 24 > len(data):
             raise RuntimeError(f"Truncated render mesh vertices in '{path_display}'")
-        px, py, pz, _nx, _ny, _nz = struct.unpack_from(endian + "6f", data, pos)
+        px, py, pz, nx, ny, nz = struct.unpack_from(endian + "6f", data, pos)
         pos += 24
         vertices.append((px * scale, py * scale, pz * scale))
+        source_normals.append((nx, ny, nz))
 
     faces = []
     face_material_ids = []
@@ -1987,6 +2132,7 @@ def _read_cgf_0745_from_chunks(chunks, path):
         "skin_uvs": skin_uvs,
         "face_material_ids": face_material_ids,
         "material_name": material_name,
+        "source_normals": source_normals,
     }
 
 
@@ -2069,6 +2215,7 @@ def _read_skin(path):
 
     skin_uvs = None
     face_material_ids = [0] * len(faces)
+    source_normals = None
     mesh_entries = chunks.get(CHUNK_MESH, [])
     if mesh_entries:
         mesh_payload, mesh_endian, mesh_chunk_id, mesh_version = mesh_entries[0]
@@ -2140,6 +2287,40 @@ def _read_skin(path):
             )
         external_vertices = [vertices[index] for index in ext_to_int]
         external_influences = [influences[index] for index in ext_to_int]
+
+        normals_stream_id = stream_chunk_ids[CGF_STREAM_NORMALS]
+        if normals_stream_id > 0:
+            (
+                normals_data,
+                normals_endian,
+                normals_count,
+                normals_size,
+            ) = _read_cgf_stream(
+                chunks,
+                normals_stream_id,
+                path,
+                CGF_STREAM_NORMALS,
+                chunk_index,
+            )
+            if normals_size == 12:
+                raw_normals = [
+                    struct.unpack_from(normals_endian + "3f", normals_data, index * 12)
+                    for index in range(normals_count)
+                ]
+                if normals_count == external_vertex_count:
+                    source_normals = raw_normals
+                elif normals_count == len(vertices):
+                    source_normals = [
+                        raw_normals[internal_index] for internal_index in ext_to_int
+                    ]
+            if source_normals is None:
+                LOGGER.warning(
+                    "Skin '%s': unsupported or incomplete normals stream "
+                    "(count=%d, size=%d); recalculating normals",
+                    path.name,
+                    normals_count,
+                    normals_size,
+                )
 
         if stream_chunk_ids[2] > 0:
             uv_data, uv_endian, uv_count, uv_size = _read_cgf_stream(
@@ -2238,6 +2419,7 @@ def _read_skin(path):
         skin_uvs,
         face_material_ids,
         material_name,
+        source_normals,
     )
 
 
@@ -2615,6 +2797,7 @@ def import_skin(skin_file, asset_root=None):
             render_mesh["skin_uvs"],
             render_mesh["face_material_ids"],
             render_mesh["material_name"],
+            render_mesh.get("source_normals"),
         )
     else:
         raise RuntimeError(
@@ -2625,7 +2808,7 @@ def import_skin(skin_file, asset_root=None):
     collection = _create_collection(skin_path.stem)
     armature, bone_names = _create_armature(skin_path, bones, collection)
 
-    material_name = skin_data[-1]
+    material_name = skin_data[6]
     search_roots = [skin_path.parent]
     if asset_root:
         search_roots.append(Path(asset_root).expanduser().resolve())

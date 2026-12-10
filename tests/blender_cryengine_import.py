@@ -49,6 +49,175 @@ class CryEngineImportTests(unittest.TestCase):
         self.assertEqual(material_ids, [7])
         self.assertEqual(uvs, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
 
+    def test_skin_mesh_uv_v_flip_and_smooth_shading(self):
+        armature_data = bpy.data.armatures.new("UVTestRig")
+        armature = bpy.data.objects.new("UVTestRig", armature_data)
+        bpy.context.scene.collection.objects.link(armature)
+        collection = bpy.data.collections.new("UVTestCollection")
+        bpy.context.scene.collection.children.link(collection)
+        skin_data = (
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            [(0, 1, 2)],
+            [[], [], []],
+            [],
+            [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            [0],
+            "",
+        )
+        mesh_obj = ci._create_skin_mesh(
+            Path("synthetic.skin"),
+            "UVFlip",
+            armature,
+            [],
+            collection,
+            skin_data,
+        )
+        self.assertTrue(all(polygon.use_smooth for polygon in mesh_obj.data.polygons))
+        uv_layer = mesh_obj.data.uv_layers["UVMap"]
+        per_vertex_uvs = {}
+        for polygon in mesh_obj.data.polygons:
+            for loop_index in polygon.loop_indices:
+                loop = mesh_obj.data.loops[loop_index]
+                per_vertex_uvs[loop.vertex_index] = tuple(uv_layer.data[loop_index].uv)
+        # CryEngine uses top-left origin; Blender uses bottom-left origin.
+        self.assertEqual(per_vertex_uvs[0], (0.0, 1.0))
+        self.assertEqual(per_vertex_uvs[1], (1.0, 1.0))
+        self.assertEqual(per_vertex_uvs[2], (0.0, 0.0))
+
+    def test_skin_mesh_preserves_custom_vertex_normals(self):
+        armature_data = bpy.data.armatures.new("NormalsTestRig")
+        armature = bpy.data.objects.new("NormalsTestRig", armature_data)
+        bpy.context.scene.collection.objects.link(armature)
+        collection = bpy.data.collections.new("NormalsTestCollection")
+        bpy.context.scene.collection.children.link(collection)
+        source_normals = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+        skin_data = (
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            [(0, 1, 2)],
+            [[], [], []],
+            [],
+            [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            [0],
+            "",
+            source_normals,
+        )
+        mesh_obj = ci._create_skin_mesh(
+            Path("synthetic.skin"),
+            "CustomNormals",
+            armature,
+            [],
+            collection,
+            skin_data,
+        )
+        self.assertTrue(mesh_obj.data.has_custom_normals)
+        per_vertex_loop_normals = [[] for _ in mesh_obj.data.vertices]
+        for polygon in mesh_obj.data.polygons:
+            for loop_index in polygon.loop_indices:
+                loop = mesh_obj.data.loops[loop_index]
+                per_vertex_loop_normals[loop.vertex_index].append(
+                    tuple(mesh_obj.data.loops[loop_index].normal)
+                )
+        for vertex_index, expected in enumerate(source_normals):
+            actual = per_vertex_loop_normals[vertex_index][0]
+            for expected_value, actual_value in zip(expected, actual):
+                self.assertAlmostEqual(expected_value, actual_value, delta=1e-4)
+
+    def test_normal_map_green_inversion_copy(self):
+        source = bpy.data.images.new(
+            "NormalSourceTest", width=2, height=1, alpha=True, float_buffer=True
+        )
+        pixels = [
+            0.1,
+            0.25,
+            0.5,
+            1.0,
+            0.8,
+            0.75,
+            0.5,
+            1.0,
+        ]
+        source.pixels.foreach_set(pixels)
+        source.update()
+        original_pixels = [0.0] * len(pixels)
+        source.pixels.foreach_get(original_pixels)
+        cache_key = (str(Path("X_ddn.tif").resolve()), "Non-Color", "normal-map")
+        ci._MATERIAL_IMAGE_CACHE.pop(cache_key, None)
+        original_loader = ci._load_material_image
+        ci._load_material_image = lambda _path, _space: source
+        try:
+            inverted = ci._load_normal_map_image(Path("X_ddn.tif"))
+        finally:
+            ci._load_material_image = original_loader
+            ci._MATERIAL_IMAGE_CACHE.pop(cache_key, None)
+        output = [0.0] * len(pixels)
+        inverted.pixels.foreach_get(output)
+        for channel in range(4):
+            for pixel in range(2):
+                index = pixel * 4 + channel
+                if channel == 1:
+                    self.assertAlmostEqual(
+                        output[index], 1.0 - original_pixels[index], places=5
+                    )
+                else:
+                    self.assertAlmostEqual(
+                        output[index], original_pixels[index], places=5
+                    )
+        source_output = [0.0] * len(pixels)
+        source.pixels.foreach_get(source_output)
+        for expected, actual in zip(original_pixels, source_output):
+            self.assertAlmostEqual(expected, actual, places=5)
+
+    def test_diffuse_tint_multiply_and_emission_strength(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            image = bpy.data.images.new("DiffuseTintSource", width=1, height=1)
+            image.pixels.foreach_set((1.0, 1.0, 1.0, 1.0))
+            image.update()
+            image.filepath_raw = str(root / "X_diff.png")
+            image.file_format = "PNG"
+            image.save()
+            mtl_path = root / "X.mtl"
+            mtl_path.write_text("", encoding="utf-8")
+            definition = {
+                "name": "Tinted",
+                "diffuse": (0.5, 0.25, 0.75),
+                "specular": (0.5, 0.5, 0.5),
+                "emissive": (0.0, 0.0, 0.0),
+                "opacity": 1.0,
+                "shininess": 32.0,
+                "shader": "Illum",
+                "textures": [("Diffuse", "X_diff.png")],
+            }
+            material = ci._create_blender_material(definition, mtl_path, [root])
+            multiply_nodes = [
+                node
+                for node in material.node_tree.nodes
+                if node.type == "MIX_RGB" and node.blend_type == "MULTIPLY"
+            ]
+            self.assertTrue(multiply_nodes)
+            self.assertTrue(
+                any(
+                    tuple(
+                        round(value, 4)
+                        for value in node.inputs["Color2"].default_value[:3]
+                    )
+                    == (0.5, 0.25, 0.75)
+                    for node in multiply_nodes
+                )
+            )
+
+        emissive = dict(definition)
+        emissive["textures"] = []
+        emissive["emissive"] = (1.0, 1.0, 1.0)
+        material = ci._create_blender_material(emissive, mtl_path, [])
+        emission_strength = material.node_tree.nodes["Principled BSDF"].inputs.get(
+            "Emission Strength"
+        )
+        self.assertIsNotNone(emission_strength)
+        self.assertEqual(emission_strength.default_value, 1.0)
+
     def test_cdf_bone_attachment_relative_transform(self):
         bones = [
             {
