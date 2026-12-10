@@ -35,13 +35,16 @@ class CrytekMaterialExporter:
 
     def get_materials_for_object(self, object_):
         """Collects materials matched specifically to the active object's material slots."""
-        materials = OrderedDict()
-        for material_name, material in self._materials.items():
-            for object_material in object_.data.materials:
-                if object_material and material.name == object_material.name:
-                    materials[material] = material_name
+        return OrderedDict(self.get_material_slots_for_object(object_).values())
 
-        return materials
+    def get_material_slots_for_object(self, object_):
+        """Maps actual material slot indices to (material, exported name) pairs."""
+        names = {material: name for name, material in self._materials.items()}
+        return OrderedDict(
+            (index, (slot.material, names[slot.material]))
+            for index, slot in enumerate(object_.material_slots)
+            if slot.material is not None and slot.material in names
+        )
 
     def export_library_images(self, library_images):
         """Assembles the COLLADA <library_images> element linking external engine textures."""

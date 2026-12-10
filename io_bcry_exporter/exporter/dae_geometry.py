@@ -69,7 +69,25 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         self._write_scripts()
 
     def _prepare_for_export(self):
-        """Sanitizes names and normalizes vertex group weights."""
+        """Sanitizes names, checks material slots and normalizes vertex weights."""
+        for group in utils.get_mesh_export_nodes(
+            self._config.export_selected_nodes
+        ):
+            for object_ in group.objects:
+                if object_.type != "MESH":
+                    continue
+                for polygon in object_.data.polygons:
+                    index = polygon.material_index
+                    if (
+                        index >= len(object_.material_slots)
+                        or object_.material_slots[index].material is None
+                    ):
+                        raise exceptions.BCryException(
+                            "Mesh {!r} has faces using empty material slot {}.".format(
+                                object_.name, index + 1
+                            )
+                        )
+
         utils.clean_file(self._config.export_selected_nodes)
 
         if self._config.fix_weights:
@@ -251,11 +269,15 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
     def _write_triangle_list(self, object_, bmesh_, mesh_node, geometry_name):
         """Generates indices representing triangles."""
         tessfaces = utils.get_tessfaces(bmesh_)
-        current_material_index = 0
+        material_slots = self._m_exporter.get_material_slots_for_object(object_)
+        if any(face.material_index not in material_slots for face in bmesh_.faces):
+            raise exceptions.BCryException(
+                "Mesh {!r} has faces without an exportable material.".format(
+                    object_.name
+                )
+            )
 
-        for material, materialname in self._m_exporter.get_materials_for_object(
-            object_
-        ).items():
+        for current_material_index, (_, materialname) in material_slots.items():
             # Avoid string concatenation inside tight loop to prevent huge export delays
             triangles_list = []
             triangle_count = 0
@@ -281,8 +303,6 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                             triangles_list.append(dae_vertex)
 
                 normal_uv_index += len(face.verts)
-
-            current_material_index += 1
 
             if triangle_count == 0:
                 continue
@@ -844,6 +864,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         return props
 
 
+@utils.restore_scene_state
 def save(config):
     """Execution proxy validating paths and invoking exporter."""
     if not config.disable_rc and not os.path.isfile(config.rc_path):
