@@ -231,7 +231,9 @@ class FixBoneOrientationTests(unittest.TestCase):
         armature, _objects = ci.import_cdf(str(cdf), str(root))
         del armature["bcry_bone_orientations"]
         del armature["bcry_source_chr"]
-        expected = tuple(armature.data.bones["Bip01 Head"].tail_local)
+        original = armature.data.bones["Bip01 Head"]
+        expected_axis = (original.tail_local - original.head_local).normalized()
+        expected_tail = tuple(original.tail_local)
 
         bpy.ops.object.select_all(action="DESELECT")
         armature.select_set(True)
@@ -241,10 +243,23 @@ class FixBoneOrientationTests(unittest.TestCase):
         head.tail = head.head + Vector((0.0, 0.0, 0.2))
         bpy.ops.object.mode_set(mode="OBJECT")
 
-        result = bpy.ops.bcry.fix_bone_orientations(chr_file=str(chr_path))
+        result = bpy.ops.bcry.fix_bone_orientations(
+            chr_file=str(chr_path),
+            preserve_bone_length=True,
+        )
+        self.assertIn("FINISHED", result)
+        restored = armature.data.bones["Bip01 Head"]
+        actual_axis = (restored.tail_local - restored.head_local).normalized()
+        self.assertGreater(actual_axis.dot(expected_axis), 0.999)
+        self.assertAlmostEqual(restored.length, 0.2, places=5)
+
+        result = bpy.ops.bcry.fix_bone_orientations(
+            chr_file=str(chr_path),
+            preserve_bone_length=False,
+        )
         self.assertIn("FINISHED", result)
         actual = tuple(armature.data.bones["Bip01 Head"].tail_local)
-        for expected_value, actual_value in zip(expected, actual):
+        for expected_value, actual_value in zip(expected_tail, actual):
             self.assertAlmostEqual(expected_value, actual_value, places=5)
 
 

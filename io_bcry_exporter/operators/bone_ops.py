@@ -1248,8 +1248,8 @@ def _choose_anatomical_child(edit_bone):
     return best_child
 
 
-def _apply_orientations(armature, orientations):
-    """Apply {name: axis/z/length} data, tolerating BCRY bone renames."""
+def _apply_orientations(armature, orientations, preserve_length=True):
+    """Apply CryEngine axes while preserving current bone lengths by default."""
     normalized = {
         _normalize_bone_name(name): data
         for name, data in orientations.items()
@@ -1274,6 +1274,9 @@ def _apply_orientations(armature, orientations):
             z_axis = Vector(data.get("z", ()))
         except (ValueError, TypeError):
             continue
+        current_length = (bone.tail - bone.head).length
+        if preserve_length and current_length > 1e-5:
+            length = current_length
         if axis.length < 1e-5 or length <= 0.0:
             continue
         axis.normalize()
@@ -1340,6 +1343,11 @@ class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
         description="When no .chr is available, align conservatively using child bones",
         default=True,
     )
+    preserve_bone_length: BoolProperty(
+        name="Preserve Bone Length",
+        description="Restore only bone direction/roll; keep current bone length",
+        default=True,
+    )
 
     def execute(self, context):
         armatures = [obj for obj in context.selected_objects if obj.type == "ARMATURE"]
@@ -1366,7 +1374,11 @@ class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
                     except (OSError, RuntimeError, ValueError, struct.error):
                         orientations = None
             if orientations is not None:
-                exact += _apply_orientations(obj, orientations)
+                exact += _apply_orientations(
+                    obj,
+                    orientations,
+                    preserve_length=self.preserve_bone_length,
+                )
                 continue
 
             fallback.append(obj.name)
