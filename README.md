@@ -42,6 +42,14 @@ The optional **Asset Root** field lets you point at the game's asset directory w
 the file references game-relative paths. `examples/Player SDK/` contains a sample
 CDF/CHR/MTL set for testing.
 
+## Character & SKIN LODs
+
+Character and skin LODs are exported as **independent export nodes**. Follow the
+naming convention `_LODx`, where `x` is a number: base node `X`, extra LODs
+`X_LOD1`, `X_LOD2`, ... (for example `X.skin`, `X_LOD1.skin`, `X_LOD2.skin`).
+No separate checkbox is needed. Static mesh LODs inside a CGF use `_LODx`
+objects added to the same export node.
+
 ## Compatibility
 
 Blender 4.5 LTS is the target version (Blender 5 removed COLLADA support needed by
@@ -53,7 +61,7 @@ support.
 
 * **1.4** — RC exit-code checks, selected-only skin export fix, preserved material slot indices and rejection of faces with missing materials, new `Include Material Textures` option (off by default), synchronous DAE/texture conversion, scene-state restoration, removal of the obsolete `Rebuild Armature` tool.
 * **1.3.1** — primitive mesh utility fixes, locomotion locator fixes, LOD generation fix.
-* **1.3.0** — skin mesh LOD export via `LOD#` suffix, F32 vertex format, 8 weights per vertex, animation frame-rate metadata.
+* **1.3.0** — skin mesh LOD export via separate export nodes with `_LODx` suffix, F32 vertex format, 8 weights per vertex, animation frame-rate metadata.
 * **1.2.0** — Blender 4.5 API fixes and material utility improvements.
 * **1.1.0** — Blender 4.5 LTS support.
 * **0.9.0** — Blender 4.4 support.

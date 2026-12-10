@@ -899,16 +899,42 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         technique = self._doc.createElement("technique")
         technique.setAttribute("profile", "CryEngine")
         properties = self._doc.createElement("properties")
+        property_lines = []
 
         ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
         if utils.is_export_node(node):
             node_type = utils.get_node_type(node)
             if node_type in ALLOWED_NODE_TYPES:
-                prop = self._doc.createTextNode(f"fileType={node_type}")
-                properties.appendChild(prop)
+                property_lines.append(f"fileType={node_type}")
+
+            if not getattr(self._config, "merge_all_nodes", False):
+                property_lines.append("DoNotMerge")
+
+            if getattr(self._config, "custom_normals", False):
+                property_lines.append("UseCustomNormals")
+
+            if getattr(self._config, "use_f32_vertex_format", False):
+                property_lines.append("UseF32VertexFormat")
+
+            if getattr(self._config, "eight_weights_per_vertex", False):
+                property_lines.append("EightWeightsPerVertex")
+
+            if (
+                getattr(self._config, "vcloth_pre_process", False)
+                and node_type == "skin"
+            ):
+                property_lines.append("VClothPreProcess")
+
+            property_lines.append("CustomExportPath=")
+
+        if property_lines:
+            properties.appendChild(
+                self._doc.createTextNode("\n".join(property_lines) + "\n")
+            )
 
         technique.appendChild(properties)
         extra.appendChild(technique)
+        extra.appendChild(self._create_xsi_profile(node))
         return extra
 
     def _create_user_defined_property(self, object_):
