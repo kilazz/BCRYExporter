@@ -269,6 +269,37 @@ class AuditFixTests(unittest.TestCase):
         sentinel_is_selected = sentinel.select_get()
         self.assertTrue(sentinel_is_selected)
 
+    def test_weapon_bone_object_children_unlink_and_recheck(self):
+        armature = self._armature("Rig")
+        bpy.ops.object.mode_set(mode="EDIT")
+        armature.data.edit_bones.new("weapon_bone").tail = (0, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        attached = bpy.data.objects.new("Attached", None)
+        bpy.context.scene.collection.objects.link(attached)
+        attached.parent = armature
+        attached.parent_type = "BONE"
+        attached.parent_bone = "weapon_bone"
+        attached.matrix_world.identity()
+        matrix_before = attached.matrix_world.copy()
+
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(any("weapon bone" in issue.message for issue in issues))
+        issues = []
+        _check_bones(armature, issues, unlink_weapon_children=True)
+        self.assertIsNone(attached.parent)
+        self.assertEqual(attached.parent_bone, "")
+        for row in range(4):
+            for col in range(4):
+                self.assertAlmostEqual(
+                    attached.matrix_world[row][col], matrix_before[row][col], places=4
+                )
+        issues = []
+        _check_bones(armature, issues)
+        self.assertFalse(any("weapon bone" in issue.message for issue in issues))
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
@@ -321,6 +352,67 @@ class AuditFixTests(unittest.TestCase):
         self.assertFalse(
             export_node_utils.is_export_node(bpy.data.collections.new("X.cgf"))
         )
+
+    def test_lod_names_numeric_sort_and_generation_from_base(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        base = self._mesh(collection=node)
+        base.name = "X"
+        base.data.materials.append(bpy.data.materials.new("XMat"))
+        for suffix in (
+            "X_LOD10",
+            "X_LOD1",
+            "X_LOD2",
+            "X_LODA",
+            "X_LOD1_EXTRA",
+            "X_LOD01",
+        ):
+            impostor = self._mesh(suffix, collection=node)
+            impostor.name = suffix
+            impostor.data.name = suffix + "Mesh"
+
+        from io_bcry_exporter.utils import export_node as en
+
+        self.assertTrue(en.is_lod_geometry(bpy.data.objects["X_LOD10"]))
+        self.assertFalse(en.is_lod_geometry(bpy.data.objects["X_LODA"]))
+        self.assertFalse(en.is_lod_geometry(bpy.data.objects["X_LOD1_EXTRA"]))
+        self.assertFalse(en.is_lod_geometry(bpy.data.objects["X_LOD01"]))
+        self.assertEqual(
+            [obj.name for obj in en.get_lod_geometries(base)],
+            ["X_LOD1", "X_LOD2", "X_LOD10"],
+        )
+        self.assertEqual(en.changed_lod_name("X_LOD10"), "_lod10_X")
+
+    def test_generate_lods_each_from_base_with_fresh_decimate(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        base = self._mesh(collection=node)
+        base.name = "X"
+        base.data.materials.append(bpy.data.materials.new("XMat"))
+        base.modifiers.new("Existing", type="EDGE_SPLIT")
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+
+        result = bpy.ops.bcry.generate_lod_meshes(
+            "EXEC_DEFAULT", lod_count=3, decimate_ratio=0.5
+        )
+        self.assertIn("FINISHED", result)
+        ratios = []
+        for index in range(1, 4):
+            lod = bpy.data.objects[f"X_LOD{index}"]
+            bcry_decimates = [
+                m for m in lod.modifiers if m.name.startswith("BCRY_LOD_DECIMATE")
+            ]
+            self.assertEqual(len(bcry_decimates), 1)
+            self.assertEqual(len(lod.modifiers), len(base.modifiers) + 1)
+            self.assertTrue(any(m.name == "Existing" for m in lod.modifiers))
+            ratios.append(bcry_decimates[0].ratio)
+        self.assertEqual(ratios, [0.5, 0.25, 0.125])
+        self.assertNotIn("X_LOD1.001", bpy.data.objects)
 
     def test_quick_export_name_is_explicit_and_collision_safe(self):
         with __import__("tempfile").TemporaryDirectory() as temp_dir:

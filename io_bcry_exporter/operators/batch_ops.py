@@ -34,6 +34,47 @@ def _detect_bone(filename, bone_names):
     return None
 
 
+def _read_file_list(list_path, source_dir=None, pattern="*.blend"):
+    """Read one .blend path per line; `#` and `;` start comments."""
+    list_path = Path(list_path)
+    base_dir = Path(source_dir) if source_dir else list_path.parent
+    selected = []
+    for raw_line in list_path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        for comment_marker in (" #", " ;"):
+            if comment_marker in line:
+                line = line.split(comment_marker, 1)[0].rstrip()
+        if not line:
+            continue
+        candidate = Path(line).expanduser()
+        if not candidate.is_absolute():
+            candidate = base_dir / candidate
+        candidate = candidate.resolve()
+        if candidate.is_file() and candidate.suffix.casefold() == ".blend":
+            selected.append(candidate)
+    return sorted(set(selected))
+
+
+def _run_pre_export_script(script_path, *, path, check_only, phase="First"):
+    """Run an explicitly selected local Python pre-export hook."""
+    script = _resolve_path(script_path)
+    if not script.is_file():
+        raise FileNotFoundError(f"Pre-export script not found: {script}")
+    namespace = {
+        "bpy": bpy,
+        "Path": Path,
+        "path": path,
+        "check_only": check_only,
+        "phase": phase,
+        "ready2export": True,
+    }
+    code = compile(script.read_text(encoding="utf-8"), str(script), "exec")
+    exec(code, namespace, namespace)  # noqa: S102 - explicitly user-selected local script
+    return namespace
+
+
 def _export_config(filepath, output_dir, run_rc):
     return SimpleNamespace(
         filepath=str(filepath),
@@ -74,6 +115,18 @@ class BCRY_OT_batch_export(bpy.types.Operator):
 
     source_dir: StringProperty(name="Source Folder", default="", subtype="DIR_PATH")
     output_dir: StringProperty(name="Output Folder", default="", subtype="DIR_PATH")
+    file_list_path: StringProperty(
+        name="File List",
+        description="Optional text file with one .blend path per line",
+        default="",
+        subtype="FILE_PATH",
+    )
+    pre_export_script: StringProperty(
+        name="Pre-Export Script",
+        description="Optional local Python script run before checking/exporting each file",
+        default="",
+        subtype="FILE_PATH",
+    )
     file_pattern: StringProperty(name="Pattern", default="*.blend")
     keep_subfolders: BoolProperty(name="Keep Subfolders", default=True)
     check_only: BoolProperty(name="Check Only", default=False)
@@ -84,35 +137,49 @@ class BCRY_OT_batch_export(bpy.types.Operator):
         description="Comma-separated bone tokens detected in filenames",
         default="",
     )
+    detect_only: BoolProperty(name="Only Detected Files", default=False)
+    detect_inverse: BoolProperty(name="Only Non-Detected Files", default=False)
     restore_original: BoolProperty(name="Restore Original File", default=True)
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        if not self.source_dir.strip():
-            self.report({"ERROR"}, "Source folder is required.")
+        has_file_list = bool(self.file_list_path.strip())
+        if not self.source_dir.strip() and not has_file_list:
+            self.report({"ERROR"}, "Source folder or file list is required.")
             return {"CANCELLED"}
         if not self.check_only and not self.output_dir.strip():
             self.report({"ERROR"}, "Output folder is required.")
             return {"CANCELLED"}
 
-        source = _resolve_path(self.source_dir)
+        list_path = _resolve_path(self.file_list_path) if has_file_list else None
+        if list_path is not None and not list_path.is_file():
+            self.report({"ERROR"}, "File list does not exist.")
+            return {"CANCELLED"}
+
+        if self.source_dir.strip():
+            source = _resolve_path(self.source_dir)
+        elif list_path is not None:
+            source = list_path.parent
+        else:
+            source = Path.cwd()
         output = _resolve_path(self.output_dir) if self.output_dir.strip() else None
-        if not source.is_dir():
+        if not has_file_list and not source.is_dir():
             self.report({"ERROR"}, "Source folder does not exist.")
             return {"CANCELLED"}
 
         pattern = self.file_pattern.strip()
-        if not pattern:
+        if not pattern and not has_file_list:
             self.report({"ERROR"}, "File pattern cannot be empty.")
             return {"CANCELLED"}
-        if Path(pattern).is_absolute() or pattern.startswith(("/", "\\", "..")):
-            self.report({"ERROR"}, "File pattern must be relative and contained.")
-            return {"CANCELLED"}
-        if ".." in Path(pattern).parts:
-            self.report({"ERROR"}, "File pattern cannot contain '..'.")
-            return {"CANCELLED"}
+        if not has_file_list:
+            if Path(pattern).is_absolute() or pattern.startswith(("/", "\\", "..")):
+                self.report({"ERROR"}, "File pattern must be relative and contained.")
+                return {"CANCELLED"}
+            if ".." in Path(pattern).parts:
+                self.report({"ERROR"}, "File pattern cannot contain '..'.")
+                return {"CANCELLED"}
 
         original_path = bpy.data.filepath
         original = _resolve_path(original_path) if original_path else None
@@ -143,7 +210,13 @@ class BCRY_OT_batch_export(bpy.types.Operator):
             if not self.check_only and output is not None:
                 output.mkdir(parents=True, exist_ok=True)
 
-            files = sorted(path for path in source.rglob(pattern) if path.is_file())
+            if list_path is not None:
+                files = _read_file_list(
+                    list_path,
+                    source_dir=source if self.source_dir.strip() else None,
+                )
+            else:
+                files = sorted(path for path in source.rglob(pattern) if path.is_file())
             total = len(files)
             if not files:
                 self.report({"WARNING"}, "No files matched the pattern.")
@@ -167,6 +240,46 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                         bpy.context.scene["bcry_batch_detected_bone"] = detected
                     elif "bcry_batch_detected_bone" in bpy.context.scene:
                         del bpy.context.scene["bcry_batch_detected_bone"]
+                    if self.detect_only and not detected:
+                        skipped += 1
+                        continue
+                    if self.detect_inverse and detected:
+                        skipped += 1
+                        continue
+                elif "bcry_batch_detected_bone" in bpy.context.scene:
+                    del bpy.context.scene["bcry_batch_detected_bone"]
+
+                if self.pre_export_script.strip():
+                    try:
+                        pre_export = _run_pre_export_script(
+                            self.pre_export_script,
+                            path=path,
+                            check_only=self.check_only,
+                        )
+                        if pre_export.get("ready2export", True) is False:
+                            bcPrint(
+                                f"Batch '{path.name}': pre-export check rejected",
+                                "warning",
+                            )
+                            skipped += 1
+                            continue
+                    except (
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        TypeError,
+                        KeyError,
+                        AttributeError,
+                        IndexError,
+                        OverflowError,
+                    ) as exception:
+                        bcPrint(
+                            f"Batch '{path.name}': pre-export failed: {exception}",
+                            "error",
+                        )
+                        failed += 1
+                        skipped += 1
+                        continue
 
                 if not utils.get_export_nodes():
                     bcPrint(
@@ -211,7 +324,10 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     skipped += 1
                     failed += 1
                     continue
-                relative = path.relative_to(source)
+                try:
+                    relative = path.relative_to(source)
+                except ValueError:
+                    relative = Path(path.stem + ".blend")
                 if self.keep_subfolders:
                     target = output / relative.parent / (path.stem + ".dae")
                 else:

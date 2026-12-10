@@ -216,7 +216,14 @@ def _check_bones(
         if _normalize_bone_name(bone.name) == "weapon bone"
     ]
     for weapon_bone in weapon_bones:
-        children = [child.name for child in weapon_bone.children]
+        object_children = [
+            obj
+            for obj in bpy.data.objects
+            if obj.parent == armature
+            and obj.parent_type == "BONE"
+            and obj.parent_bone == weapon_bone.name
+        ]
+        children = [obj.name for obj in object_children]
         if children:
             issues.append(
                 ValidationIssue(
@@ -227,15 +234,12 @@ def _check_bones(
                 )
             )
             if unlink_weapon_children:
-                for obj in bpy.data.objects:
-                    if (
-                        obj.parent == armature
-                        and obj.parent_type == "BONE"
-                        and obj.parent_bone == weapon_bone.name
-                    ):
-                        matrix = obj.matrix_world.copy()
-                        obj.parent = None
-                        obj.matrix_world = matrix
+                for obj in object_children:
+                    matrix = obj.matrix_world.copy()
+                    obj.parent = None
+                    obj.parent_type = "OBJECT"
+                    obj.parent_bone = ""
+                    obj.matrix_world = matrix
 
 
 def validate_scene(

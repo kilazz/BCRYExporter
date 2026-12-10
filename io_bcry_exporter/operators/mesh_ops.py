@@ -29,21 +29,24 @@ class BCRY_OT_apply_transforms(bpy.types.Operator):
 
     def execute(self, context):
         selected = context.selected_objects
-        if selected:
-            message = "Applying object transforms."
-            bpy.ops.object.transform_apply(
-                location=self.loc, rotation=self.rot, scale=self.scale
-            )
-        else:
-            message = "No Object Selected."
+        if not selected:
+            self.report({"ERROR"}, "No Object Selected.")
+            return {"CANCELLED"}
+        if context.mode != "OBJECT":
+            self.report({"ERROR"}, "Select one or more objects in OBJECT mode.")
+            return {"CANCELLED"}
+
+        message = "Applying object transforms."
+        result = bpy.ops.object.transform_apply(
+            location=self.loc, rotation=self.rot, scale=self.scale
+        )
+        if "CANCELLED" in result:
+            self.report({"ERROR"}, "Blender refused to apply transforms.")
+            return {"CANCELLED"}
         self.report({"INFO"}, message)
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if len(context.selected_objects) == 0:
-            self.report({"ERROR"}, "Select one or more objects in OBJECT mode.")
-            return {"FINISHED"}
-
         return self.execute(context)
 
 
@@ -63,28 +66,29 @@ class BCRY_OT_feet_on_floor(bpy.types.Operator):
     )
 
     def execute(self, context):
-        old_cursor = context.scene.cursor.location.copy()
-        for obj in context.selected_objects:
-            ctx = utils.override(obj, active=True, selected=True)
-            # Blender 5.2 context.temp_override.
-            with context.temp_override(**ctx):
-                bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
-                bpy.ops.view3d.snap_cursor_to_selected()
-                x, y, z = context.scene.cursor.location
-                z = obj.location.z - obj.dimensions.z / 2 - self.z_offset
-                context.scene.cursor.location = mathutils.Vector((x, y, z))
-                bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
-                context.scene.cursor.location = mathutils.Vector((0, 0, 0))
-                bpy.ops.view3d.snap_selected_to_cursor()
+        if not context.selected_objects or context.mode != "OBJECT":
+            self.report({"ERROR"}, "Select one or more objects in OBJECT mode.")
+            return {"CANCELLED"}
 
-        context.scene.cursor.location = old_cursor
+        old_cursor = context.scene.cursor.location.copy()
+        try:
+            for obj in context.selected_objects:
+                ctx = utils.override(obj, active=True, selected=True)
+                # Blender 5.2 context.temp_override.
+                with context.temp_override(**ctx):
+                    bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
+                    bpy.ops.view3d.snap_cursor_to_selected()
+                    x, y, z = context.scene.cursor.location
+                    z = obj.location.z - obj.dimensions.z / 2 - self.z_offset
+                    context.scene.cursor.location = mathutils.Vector((x, y, z))
+                    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+                    context.scene.cursor.location = mathutils.Vector((0, 0, 0))
+                    bpy.ops.view3d.snap_selected_to_cursor()
+        finally:
+            context.scene.cursor.location = old_cursor
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if not context.selected_objects or context.mode != "OBJECT":
-            self.report({"ERROR"}, "Select one or more objects in OBJECT mode.")
-            return {"FINISHED"}
-
         return self.execute(context)
 
 
@@ -132,42 +136,86 @@ class BCRY_OT_generate_lods(bpy.types.Operator):
 
     def execute(self, context):
         object_ = context.active_object
-
-        for obj in context.scene.objects:
-            if object_.name != obj.name:
-                obj.select_set(False)
+        if object_ is None or object_.type != "MESH" or object_.mode != "OBJECT":
+            self.report({"ERROR"}, "Select a mesh in OBJECT mode.")
+            return {"CANCELLED"}
 
         ALLOWED_NODE_TYPES = ("cgf", "cga", "skin")
-        for collection in object_.users_collection:
-            if utils.is_export_node(collection):
-                node_type = utils.get_node_type(collection)
-                if node_type in ALLOWED_NODE_TYPES:
-                    break
+        if not any(
+            utils.is_export_node(collection)
+            and utils.get_node_type(collection) in ALLOWED_NODE_TYPES
+            for collection in object_.users_collection
+        ):
+            self.report({"ERROR"}, "Mesh must be in a CGF/CGA/SKIN CryExportNode.")
+            return {"CANCELLED"}
 
-        bpy.ops.object.duplicate()
-        lod = context.active_object
-        lod.location.x += self.view_offset
+        base_name = object_.name
+        if utils.is_lod_geometry(object_):
+            self.report({"ERROR"}, "Generate LODs from the base mesh, not a LOD.")
+            return {"CANCELLED"}
 
-        bpy.ops.object.modifier_add(type="DECIMATE")
-        decimate = lod.modifiers[len(lod.modifiers) - 1]
-        decimate.ratio = self.decimate_ratio
+        generated_names = [
+            f"{base_name}_LOD{index}" for index in range(1, self.lod_count + 1)
+        ]
+        collisions = [
+            name
+            for name in generated_names
+            if name in bpy.data.objects or name in bpy.data.meshes
+        ]
+        if collisions:
+            self.report({"ERROR"}, f"LOD name collision: {', '.join(collisions)}")
+            return {"CANCELLED"}
 
-        lod_name = f"{object_.name}_LOD1"
-        lod.name = lod_name
-        lod.data.name = lod_name
+        original_selected = list(context.selected_objects)
+        original_active = context.view_layer.objects.active
+        original_location = object_.location.copy()
+        source_collections = list(object_.users_collection) or [
+            context.scene.collection
+        ]
+        created = []
 
-        for index in range(2, self.lod_count + 1):
-            bpy.ops.object.duplicate()
+        try:
+            for index in range(1, self.lod_count + 1):
+                lod_name = generated_names[index - 1]
+                lod = object_.copy()
+                lod.data = object_.data.copy()
+                lod.name = lod_name
+                lod.data.name = lod_name
+                lod.location.x += self.view_offset * index
+                lod.matrix_parent_inverse = object_.matrix_parent_inverse.copy()
+                lod.parent = object_.parent
+                for collection in source_collections:
+                    collection.objects.link(lod)
 
-            lod = context.active_object
-            lod.location.x += self.view_offset
-            decimate = lod.modifiers[len(lod.modifiers) - 1]
-            decimate.ratio = self.decimate_ratio / math.pow(2, index)
+                decimate = lod.modifiers.new(name="BCRY_LOD_DECIMATE", type="DECIMATE")
+                # Every LOD is generated from base; per-LOD ratio is explicit.
+                decimate.ratio = max(0.001, min(1.0, self.decimate_ratio**index))
+                created.append(lod)
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ):
+            for lod in created:
+                data = lod.data
+                bpy.data.objects.remove(lod, do_unlink=True)
+                if data is not None and data.users == 0:
+                    bpy.data.meshes.remove(data)
+            object_.location = original_location
+            for obj in original_selected:
+                if obj.name in bpy.data.objects:
+                    obj.select_set(True)
+            context.view_layer.objects.active = original_active
+            raise
 
-            lod_name = f"{object_.name}_LOD{index}"
-            lod.name = lod_name
-            lod.data.name = lod_name
-
+        for obj in original_selected:
+            if obj.name in bpy.data.objects:
+                obj.select_set(True)
+        context.view_layer.objects.active = original_active
         return {"FINISHED"}
 
     def invoke(self, context, event):

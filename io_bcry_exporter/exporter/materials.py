@@ -329,18 +329,8 @@ def get_materials(just_selected=False, include_textures=True):
                 if material not in list(materials.values()):
                     node_name = utils.get_node_name(group)
 
-                    material.name = utils.replace_invalid_rc_characters(material.name)
-                    if include_textures:
-                        for image in get_textures(material):
-                            try:
-                                image.name = utils.replace_invalid_rc_characters(
-                                    image.name
-                                )
-                            except AttributeError:
-                                pass
-
                     node, index, name, physics = get_material_parts(
-                        node_name, slot.material.name
+                        node_name, material.name
                     )
 
                     if index == 0:

@@ -13,7 +13,11 @@ from ..core import exceptions
 # Modular package imports
 from ..core.logger import bcPrint
 from ..engine.compiler import RCInstance
-from .dae_geometry import CrytekDaeExporter
+from .dae_geometry import (
+    CrytekDaeExporter,
+    _restore_export_names,
+    _snapshot_export_names,
+)
 
 # Mappings of axes indexes used by F-Curves
 AXES = {
@@ -372,5 +376,11 @@ def save(config):
     if not config.disable_rc and not os.path.isfile(config.rc_path):
         raise exceptions.NoRcSelectedException()
 
-    exporter = CrytekDaeAnimationExporter(config)
-    exporter.export()
+    name_snapshot = _snapshot_export_names(
+        getattr(config, "export_selected_nodes", False)
+    )
+    try:
+        exporter = CrytekDaeAnimationExporter(config)
+        exporter.export()
+    finally:
+        _restore_export_names(name_snapshot)

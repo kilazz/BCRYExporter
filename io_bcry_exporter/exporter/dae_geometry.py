@@ -17,6 +17,52 @@ from ..engine.compiler import RCInstance
 from .dae_base import CrytekDaeExporterBase
 
 
+def _snapshot_export_names(just_selected=False):
+    """Snapshot source names that `clean_file()` may rename."""
+    groups = list(utils.get_export_nodes(just_selected))
+    collections = {id(group): (group, group.name) for group in groups}
+    objects = {}
+    data_blocks = {}
+    bones = {}
+
+    for group in groups:
+        for obj in group.objects:
+            objects[id(obj)] = (obj, obj.name)
+            if obj.data is not None:
+                data_blocks[id(obj.data)] = (obj.data, obj.data.name)
+            if obj.type == "ARMATURE" and obj.data is not None:
+                armature_bones = {
+                    id(bone): (bone, bone.name) for bone in obj.data.bones
+                }
+                bones.update(armature_bones)
+
+    return {
+        "collections": list(collections.values()),
+        "objects": list(objects.values()),
+        "data": list(data_blocks.values()),
+        "bones": list(bones.values()),
+    }
+
+
+def _restore_export_names(snapshot):
+    """Restore names, temporarily clearing collisions before restoring originals."""
+    renamed = [
+        (item, name, key) for key, entries in snapshot.items() for item, name in entries
+    ]
+    if not renamed:
+        return
+
+    # Free every current name first, preserving existing `.001` collision states.
+    for item, _name, key in renamed:
+        if key == "data":
+            item.name = f"__bcry_restore_data_{id(item):x}"
+        else:
+            item.name = f"__bcry_restore_{id(item):x}"
+
+    for item, name, _key in renamed:
+        item.name = name
+
+
 class CrytekDaeExporter(CrytekDaeExporterBase):
     """COLLADA Exporter class specializing in static, animated, and skinned geometries."""
 
@@ -57,7 +103,8 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             self._export_library_animation_clips_and_animations(root_element)
             self._export_library_visual_scenes(root_element)
         except RuntimeError as e:
-            bcPrint(f"RuntimeError during scene graph export: {e}", "warning")
+            bcPrint(f"RuntimeError during scene graph export: {e}", "error")
+            raise
         finally:
             utils.remove_fakebones()
 
@@ -689,13 +736,8 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 parent_node.appendChild(node)
 
                 if utils.is_has_lod(object_):
-                    _sub_node = node
-                    _lod_parent = object_
                     for lod in utils.get_lod_geometries(object_):
-                        _sub_node = self._write_lods(
-                            lod, _sub_node, group, origin_objects, _lod_parent
-                        )
-                        _lod_parent = lod
+                        self._write_lods(lod, node, group, origin_objects, object_)
 
                 # Восстановлен умный обход привязки скелета без парентинга через модификатор Armature
                 armature = utils.get_armature_for_object(object_)
@@ -1046,5 +1088,9 @@ def save(config):
     if not config.disable_rc and not os.path.isfile(config.rc_path):
         raise exceptions.NoRcSelectedException()
 
-    exporter = CrytekDaeExporter(config)
-    exporter.export()
+    name_snapshot = _snapshot_export_names(config.export_selected_nodes)
+    try:
+        exporter = CrytekDaeExporter(config)
+        exporter.export()
+    finally:
+        _restore_export_names(name_snapshot)

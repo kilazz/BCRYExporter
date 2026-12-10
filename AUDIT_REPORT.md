@@ -9,8 +9,8 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 ## A. Scene safety
 
 - [x] **A01** Every export `add_fakebones()` removes unrelated orphan meshes via global `remove_unused_meshes()`; not restored. `apply_animation_scale()` repeats it.
-- [ ] **A02** Failed/successful exports aren't transactional; restore selection/mode but not names, mesh data, material/image names, modifiers, collection membership, transforms, visibility, hidden state, pose, or originally absent generated data.
-- [ ] **A03** `CrytekMaterialExporter` construction sanitizes material/image names before validation; material generation can rename materials/images on failure.
+- [~] **A02** Failed/successful exports aren't transactional; restore selection/mode but not names, mesh data, material/image names, modifiers, collection membership, transforms, visibility, hidden state, pose, or originally absent generated data. *(collection/object/mesh/armature names restored; full snapshot pending)*
+- [x] **A03** `CrytekMaterialExporter` construction sanitizes material/image names before validation; material generation can rename materials/images on failure. *(material scan is read-only)*
 - [ ] **A04** `_prepare_for_export()` `clean_file()` renames collection/object/mesh/bone names; `.001`, case, reserved-name, accented-name, `^`, `$`, `.`, `_`, space collisions need safe generated-name mapping/rollback.
 - [x] **A05** `_export_library_geometries()` only calls `clear_bmesh()` on success; exception leaks BMesh, temp mesh, `_export_meshes`, `BCRY_EDGE_SPLIT`, removed modifier. Other `get_bmesh()` callers need audit.
 - [x] **A06** `Smooth by Angle` replacement loses original name/index/order/enabled/sockets/settings; restoration calls `modifier_add_node_group`, doesn't check `CANCELLED`; `apply_modifiers` doesn't prevent mutation. Prefer temporary evaluated mesh.
@@ -20,8 +20,8 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [ ] **A10** `get_bmesh()` active-object changes + nested cache + exception restoration.
 - [ ] **A11** Generated scene data can remain on importer failure; source CHR/CGF/CDF/SKIN partial outputs + mode/selection + material/image cache.
 - [x] **A12** `Clear Skeleton Physics` uses `bpy.ops.object.delete()` on current selection, can remove unrelated selected objects; active check; no restoration.
-- [ ] **A13** Batch opens other `.blend` files with unsaved work; restore only saved disk original, not in-memory; no `is_dirty` protection.
-- [ ] **A14** Batch restoration isn't `try/finally`; `open_mainfile` result not checked; original `None`, removed original, exceptions skip restore; per-file `mkdir`, validation, `relative_to` exceptions.
+- [x] **A13** Batch opens other `.blend` files with unsaved work; restore only saved disk original, not in-memory; no `is_dirty` protection. *(unsaved scene blocked; saved original restored)*
+- [x] **A14** Batch restoration isn't `try/finally`; `open_mainfile` result not checked; original `None`, removed original, exceptions skip restore; per-file `mkdir`, validation, `relative_to` exceptions. *(whole batch `try/finally`; per-file error isolation; original requirement explicit)*
 
 ---
 
@@ -31,23 +31,23 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [~] **B02** `BCRY_OT_export`, `BCRY_OT_export_animations`, `BCRY_OT_quick_export`, `BCRY_OT_generate_materials`: `BCryException` -> `FINISHED`; invalid preconditions `FINISHED`; errors need `CANCELLED` + `report(ERROR)`; success only after outputs verified.
 - [x] **B03** `disable_rc` invoke checks `Configuration.configured()` anyway; `GENERATE_MATERIALS` checks RC when `convert_textures=false`; no-RC UI cannot use Disable RC.
 - [ ] **B04** `BCRY_OT_export_check`, material ops, mesh ops, proxy ops, morph ops, rigging ops: inconsistent `FINISHED` on error, invalid `None`, exception safety, no active checks, no `report`.
-- [ ] **B05** `_prepare_for_export()` only checks referenced polygon materials; no-slots/no-face, empty slots, unreferenced empty slots; invalid `material_index`; `_m_exporter` filters silently.
+- [x] **B05** `_prepare_for_export()` only checks referenced polygon materials; no-slots/no-face, empty slots, unreferenced empty slots; invalid `material_index`; `_m_exporter` filters silently. *(renderable meshes require all valid slots; no-polygon handled separately)*
 - [ ] **B06** Empty/no-polygon mesh handling; empty CGF `mesh_objects[0]`; empty export node; no matching export nodes; validate `save()` contract.
-- [ ] **B07** `CrytekDaeExporter.export()` catches `RuntimeError` in controllers/animations/visual-scene; still runs RC; incomplete output called success; no re-raise + cleanup.
+- [x] **B07** `CrytekDaeExporter.export()` catches `RuntimeError` in controllers/animations/visual-scene; still runs RC; incomplete output called success; no re-raise + cleanup. *(re-raise; RC not reached; `remove_fakebones` restored; names restored)*
 - [ ] **B08** `get_material_slots_for_object()` silently drops empty + unknown material slots; material slots can silently disappear from output.
 - [~] **B09** `replace_invalid_rc_characters` regex incorrectly permits `^`; output names contain `.`, `$`, `_`, `^`, accents, repeated `.`, `.001`, reserved names; leading invalid characters; collision handling.
 - [x] **B10** `add_cry_export_node` moves object out of existing collections; existing collection can be outside `cry_export_nodes`; empty name; no active; non-mesh; no rollback; `obj.name in collection.objects` check.
 - [x] **B11** `selected_to_cry_export_nodes` unlinks object from all collections; `X.cgf.001`; occupied/empty `X.cgf`; `X.cgf` membership; no rollback; output can disappear.
 - [x] **B12** `get_export_nodes()` filters empty nodes; `is_export_node()` accesses missing `cry_export_nodes`, name collision, `.001`, extension matching; `get_animation_export_nodes(just_selected=True)` unfiltered.
-- [ ] **B13** LOD discovery not numeric-strict; `X_LODA`, `X_LOD10`, `X_LOD01`, `X_LOD1_EXTRA`, `X_LOD1.001`, `X_LOD0`; `startswith` false positives; no sort; duplicate output; `_LODx`; chained `_lod1` + `_lod2` hierarchy vs siblings; transforms.
-- [ ] **B14** `generate_lods` doesn't validate export node; existing LODs; source selection restoration; duplicates previous LOD not base; cloned `DECIMATE` reused; ratio formula; `modifiers[-1]`; per-LOD face counts; data preservation; exception rollback.
+- [~] **B13** LOD discovery not numeric-strict; `X_LODA`, `X_LOD10`, `X_LOD01`, `X_LOD1_EXTRA`, `X_LOD1.001`, `X_LOD0`; `startswith` false positives; no sort; duplicate output; `_LODx`; chained `_lod1` + `_lod2` hierarchy vs siblings; transforms. *(strict numeric match + numeric sort + sibling hierarchy; target CryEngine transform verification pending)*
+- [~] **B14** `generate_lods` doesn't validate export node; existing LODs; source selection restoration; duplicates previous LOD not base; cloned `DECIMATE` reused; ratio formula; `modifiers[-1]`; per-LOD face counts; data preservation; exception rollback. *(validate; collision; base source; fresh `DECIMATE`; `ratio ** LODn`; rollback; selection restore; face-count target checks pending)*
 - [ ] **B15** `_check_object_transform` checks `matrix_basis` rotation/scale only; not `matrix_parent_inverse`, world transforms inherited, shear, NaN; armature; rest scale; shape-key state.
 - [ ] **B16** `_check_materials` checks slots not actual material index/name/textures/face use; validation vs exporter mismatch; `Nodraw`.
 - [x] **B17** `_check_shape_keys` **Basis detection by name**; shape-key rest + evaluated + keyed influence + nonzero morph not checked.
 - [ ] **B18** `_check_bones` checks current pose scale only; not rest scale + keyed scale + armature object scale + NaN + negative; rest/pose preservation.
 - [ ] **B19** `_check_bones` misses armature modifier-only rigs; direct `_armatures_for_export` misses modifier + nested meshes.
 - [ ] **B20** `_check_close_vertices` checks original local vertices; not evaluated/modified; not triangulated/degenerate/UV/non-finite; `max_pairs`; validation name.
-- [ ] **B21** `_check_bones unlink_weapon_children` checks `Bone.children`, fixes object-parented attachments; need separate child-bone + object-attachment modes; report/trigger mismatch; `weapon_bone` aliases; rest/pose.
+- [~] **B21** `_check_bones unlink_weapon_children` checks `Bone.children`, fixes object-parented attachments; need separate child-bone + object-attachment modes; report/trigger mismatch; `weapon_bone` aliases; rest/pose. *(object-parented attachments detect/fix/recheck; child-bone mode + aliases + pose checks pending)*
 - [ ] **B22** `_check_bones fix_twist_parents` known-name map incomplete; rename `__`; extra twist variants; child transforms; no revalidate; scene restore.
 - [ ] **B23** `_check_shape_keys` only warning; not match BCRY Morph Tools output requirements; nonzero basis.
 - [ ] **B24** `_check_object_transform` uses `matrix_basis`, not reset Xform; original vs applied mesh; scale + rotation + translation policy unclear.
@@ -119,11 +119,11 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## E. Batch export
 
-- [ ] **E01** `_detect_bone`, `use_bone_detection`, `bone_names`, `detected`, `bcry_batch_detected_bone`, `_detect_bone` output no consumer; implement original `Detect`, `+`, `-`, bone selection / output rigging or remove misleading UI + docs.
-- [ ] **E02** No export node + empty + non-mesh + no mesh accepted + counted `exported`; check-only no issue; explicit empty policy.
-- [ ] **E03** `keep_subfolders=false` output collision + sidecar collision; `X` vs `X.001`; case; duplicate stems; output preexisting; output inside source; symlink; atomic no-overwrite.
-- [ ] **E04** `check_only` no per-file `checked/pass`, `failed`, `exported`, `skipped`, `missing`; no log report file; check-only exception policy; restore output.
-- [ ] **E05** No file-list input; only recursive folder + pattern; no pre-export script; no `Check` + `Batch` separation parity; no `Plus` / `Minus`.
+- [~] **E01** `_detect_bone`, `use_bone_detection`, `bone_names`, `detected`, `bcry_batch_detected_bone`, `_detect_bone` output no consumer; implement original `Detect`, `+`, `-`, bone selection / output rigging or remove misleading UI + docs. *(original `+` / `-` filters; scene key + detection; output bone selection not yet wired)*
+- [~] **E02** No export node + empty + non-mesh + no mesh accepted + counted `exported`; check-only no issue; explicit empty policy. *(no-export-node rejected; no-polygon/no-mesh policy not verified)*
+- [~] **E03** `keep_subfolders=false` output collision + sidecar collision; `X` vs `X.001`; case; duplicate stems; output preexisting; output inside source; symlink; atomic no-overwrite. *(claimed-output + case collision checks; sidecars + preexisting + atomic pending)*
+- [~] **E04** `check_only` no per-file `checked/pass`, `failed`, `exported`, `skipped`, `missing`; no log report file; check-only exception policy; restore output. *(checked/passed/skipped/failed; `missing`, report file pending)*
+- [x] **E05** No file-list input; only recursive folder + pattern; no pre-export script; no `Check` + `Batch` separation parity; no `Plus` / `Minus`. *(file list + pre-export + `check_only` + `+`/`-`; per-file listed `.blend`; not full Max UI parity)*
 - [ ] **E06** Per-file exception type coverage; malformed blend + permissions + corrupt + invalid name + invalid mesh + material + RC + output `mkdir` + restore; don't catch `KeyboardInterrupt`; per-file vs stop policy; preserve traceback; restore per file; `check_only` injection.
 - [ ] **E07** `file_pattern` validation; `**`, absolute, `..`, empty, `.`; recursive scan includes generated + output + `.blend1`; `Path.rglob` errors.
 - [ ] **E08** Blender `//`, `~`, `.`, `..`, empty `source` + `output`; `output=Path.cwd`; `bpy.path.abspath`; source==output; output nested source; `relative_to` case; source root.

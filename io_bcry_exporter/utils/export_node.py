@@ -405,44 +405,52 @@ def find_cga_node_from_anm_node(anm_group):
 # Levels of Detail (LODs)
 # ------------------------------------------------------------------------------
 
+_LOD_NAME_PATTERN = re.compile(r"^(?P<base>.+)_LOD(?P<index>[1-9][0-9]*)$")
+
+
+def _lod_match(object_name):
+    return _LOD_NAME_PATTERN.match(object_name)
+
 
 def is_lod_geometry(object_):
-    """Verifies if the object represents a secondary Level of Detail mesh step."""
-    if object_.name[:-1].endswith("_LOD"):
-        # Rigged characters and skins are processed holistically, ignoring LOD suffixes
-        for group in object_.users_collection:
-            if get_node_type(group) in ("chr", "skin"):
-                return False
-        return True
-    return False
-
-
-def is_has_lod(object_):
-    """Asserts if the target mesh has active LOD structures associated with it."""
+    """Verifies if the object represents a numeric Level of Detail mesh step."""
+    if _lod_match(object_.name) is None:
+        return False
     for group in object_.users_collection:
         if get_node_type(group) in ("chr", "skin"):
             return False
-    lod_base_name = f"{object_.name}_LOD"
+    return True
+
+
+def is_has_lod(object_):
+    """Asserts if the target mesh has active numeric LOD structures associated with it."""
+    for group in object_.users_collection:
+        if get_node_type(group) in ("chr", "skin"):
+            return False
     for obj in bpy.data.objects:
-        if obj.name.startswith(lod_base_name):
+        match = _lod_match(obj.name)
+        if match is not None and match.group("base") == object_.name:
             return True
     return False
 
 
 def changed_lod_name(lod_name):
-    """Transforms standard Blender LOD suffixes to resolve matching COLLADA namespaces."""
-    index = lod_name[-1]
-    return f"_lod{index}_{lod_name[:-5]}"
+    """Transforms strict `X_LODn` names into CryEngine `_lodn_X` names."""
+    match = _lod_match(lod_name)
+    if match is None:
+        raise ValueError(f"Invalid LOD name: {lod_name!r}")
+    return f"_lod{match.group('index')}_{match.group('base')}"
 
 
 def get_lod_geometries(object_):
-    """Retrieves all Blender meshes mapped as Levels of Detail steps for the parent object."""
+    """Retrieves numeric LODs for object_, sorted by numeric LOD index."""
     lods = []
-    lod_base_name = f"{object_.name}_LOD"
     for obj in bpy.data.objects:
-        if obj.name.startswith(lod_base_name):
-            lods.append(obj)
-    return lods
+        match = _lod_match(obj.name)
+        if match is not None and match.group("base") == object_.name:
+            lods.append((int(match.group("index")), obj.name, obj))
+    lods.sort(key=lambda item: (item[0], item[1]))
+    return [obj for _index, _name, obj in lods]
 
 
 # ------------------------------------------------------------------------------
