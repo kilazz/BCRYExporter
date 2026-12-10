@@ -428,9 +428,7 @@ def _wait_for_rc(process, filepath):
     """Wait for RC and turn a non-zero exit status into a BCryException."""
 
     if process is None or process.wait() != 0:
-        raise exceptions.BCryException(
-            f"Resource Compiler failed for {filepath!r}."
-        )
+        raise exceptions.BCryException(f"Resource Compiler failed for {filepath!r}.")
 
 
 def run_rc(rc_path, files_to_process, params=None):

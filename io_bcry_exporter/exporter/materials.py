@@ -333,7 +333,9 @@ def get_materials(just_selected=False, include_textures=True):
                     if include_textures:
                         for image in get_textures(material):
                             try:
-                                image.name = utils.replace_invalid_rc_characters(image.name)
+                                image.name = utils.replace_invalid_rc_characters(
+                                    image.name
+                                )
                             except AttributeError:
                                 pass
 
@@ -486,11 +488,15 @@ def _find_image_texture(material, name_part, default_name=None):
     for node in _image_texture_nodes(material):
         node_name = node.name.casefold()
         image_name = node.image.name.casefold() if node.image is not None else ""
-        if (node_name.find(name_part) != -1 or image_name.find(name_part) != -1) and is_valid_image(
-            node.image
-        ):
+        if (
+            node_name.find(name_part) != -1 or image_name.find(name_part) != -1
+        ) and is_valid_image(node.image):
             return node.image
-        if default_name is not None and node.name == default_name and is_valid_image(node.image):
+        if (
+            default_name is not None
+            and node.name == default_name
+            and is_valid_image(node.image)
+        ):
             return node.image
     return None
 

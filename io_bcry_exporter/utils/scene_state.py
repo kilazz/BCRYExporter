@@ -26,8 +26,10 @@ def restore_scene_state(function):
             (
                 data,
                 data.pose_position,
-                [(collection, collection.is_visible)
-                 for collection in data.collections_all],
+                [
+                    (collection, collection.is_visible)
+                    for collection in data.collections_all
+                ],
             )
             for data in bpy.data.armatures
         ]

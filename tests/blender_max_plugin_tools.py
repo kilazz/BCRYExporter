@@ -120,7 +120,13 @@ class MaxPluginToolsTests(unittest.TestCase):
         BCRY_OT_flow_paint_full._paint_direction(painter, None, hit, direction)
         painted = [tuple(item.color) for item in attr.data]
         self.assertTrue(any(color[0] != 1.0 or color[1] != 1.0 for color in painted))
-        self.assertTrue(all(math_isclose(color[2], 0.5) for color in painted if color[0] != 1.0 or color[1] != 1.0))
+        self.assertTrue(
+            all(
+                math_isclose(color[2], 0.5)
+                for color in painted
+                if color[0] != 1.0 or color[1] != 1.0
+            )
+        )
         self.assertTrue(all(math_isclose(color[3], 1.0) for color in painted))
         mesh.free_tangents()
 

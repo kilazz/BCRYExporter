@@ -49,9 +49,7 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
             elif extension == ".skin":
                 importer.cryengine_import.import_skin(str(path), asset_root)
             else:
-                raise ValueError(
-                    f"Unsupported CryEngine asset type: {extension}"
-                )
+                raise ValueError(f"Unsupported CryEngine asset type: {extension}")
         except (OSError, RuntimeError, ValueError, struct.error) as exception:
             message = f"CryEngine import failed: {exception}"
             bcPrint(message, "error")

@@ -71,9 +71,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
     def _prepare_for_export(self):
         """Sanitizes names, checks material slots and normalizes vertex weights."""
-        for group in utils.get_mesh_export_nodes(
-            self._config.export_selected_nodes
-        ):
+        for group in utils.get_mesh_export_nodes(self._config.export_selected_nodes):
             for object_ in group.objects:
                 if object_.type != "MESH":
                     continue
@@ -236,14 +234,10 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         if attribute is None:
             return None
         layers = (
-            bmesh_.loops.layers
-            if attribute.domain == "CORNER"
-            else bmesh_.verts.layers
+            bmesh_.loops.layers if attribute.domain == "CORNER" else bmesh_.verts.layers
         )
         layers = (
-            layers.color
-            if attribute.data_type == "BYTE_COLOR"
-            else layers.float_color
+            layers.color if attribute.data_type == "BYTE_COLOR" else layers.float_color
         )
         layer = layers.get(attribute.name)
         if layer is None:
@@ -594,9 +588,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         """Captures world matrices before bone helpers modify object frames."""
         bpy.context.view_layer.update()
         self._origin_world_matrices = {}
-        for group in utils.get_mesh_export_nodes(
-            self._config.export_selected_nodes
-        ):
+        for group in utils.get_mesh_export_nodes(self._config.export_selected_nodes):
             if utils.get_node_type(group) != "cgf":
                 continue
             for object_ in group.objects:
@@ -615,9 +607,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
         matrix = self._get_origin_matrix(object_, origin_objects)
         if parent_object is not None:
-            parent_matrix = self._get_origin_matrix(
-                parent_object, origin_objects
-            )
+            parent_matrix = self._get_origin_matrix(parent_object, origin_objects)
             try:
                 matrix = parent_matrix.inverted() @ matrix
             except ValueError as error:
@@ -628,9 +618,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
         location, rotation, scale = matrix.decompose()
         reconstructed = Matrix.LocRotScale(location, rotation, scale)
-        largest_axis = max(
-            abs(value) for row in matrix.to_3x3() for value in row
-        )
+        largest_axis = max(abs(value) for row in matrix.to_3x3() for value in row)
         tolerance = 1e-5 * max(1.0, largest_axis)
         if any(
             abs(matrix[row][column] - reconstructed[row][column]) > tolerance
@@ -713,7 +701,9 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
         return parent_node
 
-    def _write_child_objects(self, parent_object, parent_node, group, origin_objects=None):
+    def _write_child_objects(
+        self, parent_object, parent_node, group, origin_objects=None
+    ):
         """Builds standard parenting links."""
         for child_object in parent_object.children:
             if utils.is_lod_geometry(child_object):
@@ -741,9 +731,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             if udp_extra is not None:
                 node.appendChild(udp_extra)
 
-            self._write_child_objects(
-                child_object, node, group, origin_objects
-            )
+            self._write_child_objects(child_object, node, group, origin_objects)
             parent_node.appendChild(node)
 
         return parent_node
@@ -762,9 +750,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         node.setAttribute("name", prop_name)
         node.setIdAttribute("id")
 
-        self._write_object_transforms(
-            object_, node, origin_objects, parent_object
-        )
+        self._write_object_transforms(object_, node, origin_objects, parent_object)
 
         ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
         if utils.get_node_type(group) in ALLOWED_NODE_TYPES:

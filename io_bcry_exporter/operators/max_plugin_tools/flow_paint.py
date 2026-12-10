@@ -245,9 +245,7 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
                 dx /= len_2d
                 dy /= len_2d
                 if not self.legacy_mode:
-                    dx = (
-                        -dx
-                    )  # FLIP_FLOW_X, matching MaxPluginTools; FLIP_FLOW_Y is disabled there
+                    dx = -dx  # FLIP_FLOW_X, matching MaxPluginTools; FLIP_FLOW_Y is disabled there
 
                 target_r = (dx + 1.0) / 2.0
                 target_g = (dy + 1.0) / 2.0

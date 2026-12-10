@@ -296,9 +296,10 @@ def __get_bone_geometry():
 def is_export_node(node):
     """Identifies if a collection is a valid BCRY CryExportNode."""
     extensions = (".cgf", ".cga", ".chr", ".skin", ".anm", ".i_caf")
-    return node.name.endswith(extensions) and node.name in bpy.data.collections[
-        "cry_export_nodes"
-    ].children
+    return (
+        node.name.endswith(extensions)
+        and node.name in bpy.data.collections["cry_export_nodes"].children
+    )
 
 
 def are_duplicate_nodes():

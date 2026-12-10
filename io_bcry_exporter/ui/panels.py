@@ -274,7 +274,11 @@ class BCRY_PT_mesh_utilities_panel(View3DPanel, bpy.types.Panel):
         col.separator()
         col.label(text="MaxPluginTools:", icon="MODIFIER")
         col.operator("bcry.abnormals", text="Abnormals", icon="MOD_NORMALEDIT")
-        col.operator("bcry.select_abnormal_group", text="Select Abnormal Group", icon="RESTRICT_SELECT_OFF")
+        col.operator(
+            "bcry.select_abnormal_group",
+            text="Select Abnormal Group",
+            icon="RESTRICT_SELECT_OFF",
+        )
         col.operator("bcry.flow_paint_full", text="FlowPaint", icon="BRUSH_DATA")
         col.operator("bcry.flow_paint_options", text="PaintOptions", icon="PREFERENCES")
         col.operator("bcry.geom_decal", text="GeomDecal", icon="MOD_SHRINKWRAP")

@@ -119,9 +119,7 @@ class CrytekDaeExporterBase:
 
         trans = self._create_translation_node(object_, location)
         rotx, roty, rotz = self._create_rotation_node(object_, rotation)
-        scale = self._create_scale_node(
-            object_, scale if matrix is not None else None
-        )
+        scale = self._create_scale_node(object_, scale if matrix is not None else None)
 
         node.appendChild(trans)
         node.appendChild(rotx)
@@ -134,9 +132,7 @@ class CrytekDaeExporterBase:
         trans = self._doc.createElement("translate")
         trans.setAttribute("sid", "translation")
         values = object_.location if location is None else location
-        trans_text = self._doc.createTextNode(
-            "{:f} {:f} {:f}".format(*values)
-        )
+        trans_text = self._doc.createTextNode("{:f} {:f} {:f}".format(*values))
         trans.appendChild(trans_text)
         return trans
 

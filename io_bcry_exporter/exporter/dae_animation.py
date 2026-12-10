@@ -322,9 +322,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 
         node_type = utils.get_node_type(node)
         properties.appendChild(
-            self._doc.createTextNode(
-                f"fileType={node_type}\nCustomExportPath=\n"
-            )
+            self._doc.createTextNode(f"fileType={node_type}\nCustomExportPath=\n")
         )
 
         technique.appendChild(properties)

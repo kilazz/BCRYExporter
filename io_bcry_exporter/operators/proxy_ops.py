@@ -42,7 +42,9 @@ def name_branch(is_new_branch):
                 if branch_number > highest_branch_number:
                     highest_branch_number = branch_number
                     highest_joint_number[branch_number] = joint_number
-                highest_joint_number[branch_number] = max(highest_joint_number[branch_number], joint_number)
+                highest_joint_number[branch_number] = max(
+                    highest_joint_number[branch_number], joint_number
+                )
     if highest_branch_number != 0:
         if is_new_branch:
             return f"branch{highest_branch_number + 1}_1"
