@@ -10,6 +10,7 @@
 
 import logging
 import math
+import re
 import struct
 import sys
 import tempfile
@@ -1532,6 +1533,131 @@ def _create_skin_mesh(
     return mesh_object
 
 
+def _read_cgf_0745_from_chunks(chunks, path):
+    """Reads CryEngine render-mesh `MESH_CHUNK_DESC_0745` into skin data."""
+    mesh_entries = chunks.get(CHUNK_MESH, [])
+    mesh_entry = None
+    for entry in mesh_entries:
+        _payload, _endian, _chunk_id, version = entry
+        if version in (0x744, 0x745):
+            mesh_entry = entry
+            break
+    if mesh_entry is None:
+        raise RuntimeError("No supported render mesh chunk in '{}'".format(path))
+
+    data, endian, _chunk_id, _version = mesh_entry
+    path_display = str(path)
+    if len(data) < 20:
+        raise RuntimeError("Truncated render mesh header in '{}'".format(path_display))
+
+    flags1, flags2, n_verts, n_tverts, n_faces, _vert_anim_id = struct.unpack_from(
+        endian + "2B2x4i", data, 0
+    )
+    if n_verts <= 0 or n_faces <= 0:
+        raise RuntimeError("Render mesh has no vertices/faces in '{}'".format(path_display))
+    if n_tverts not in (0, n_verts):
+        raise RuntimeError(
+            "Render mesh UV count does not match vertex count in '{}'".format(path_display)
+        )
+
+    pos = 20
+    vertices = []
+    scale = BLENDER_UNITS_PER_CRYENGINE_METER
+    for _ in range(n_verts):
+        if pos + 24 > len(data):
+            raise RuntimeError("Truncated render mesh vertices in '{}'".format(path_display))
+        px, py, pz, _nx, _ny, _nz = struct.unpack_from(endian + "6f", data, pos)
+        pos += 24
+        vertices.append((px * scale, py * scale, pz * scale))
+
+    faces = []
+    face_material_ids = []
+    for _ in range(n_faces):
+        if pos + 16 > len(data):
+            raise RuntimeError("Truncated render mesh faces in '{}'".format(path_display))
+        v0, v1, v2, material_id = struct.unpack_from(endian + "4i", data, pos)
+        pos += 16
+        if any(index < 0 or index >= n_verts for index in (v0, v1, v2)):
+            raise RuntimeError("Render mesh face index out of bounds in '{}'".format(path_display))
+        faces.append((v0, v1, v2))
+        face_material_ids.append(material_id)
+
+    topology_len = n_verts * 4
+    if pos + topology_len > len(data):
+        raise RuntimeError("Truncated render mesh topology ids in '{}'".format(path_display))
+    pos += topology_len
+
+    skin_uvs = None
+    if n_tverts:
+        uv_len = n_tverts * 8
+        if pos + uv_len > len(data):
+            raise RuntimeError("Truncated render mesh UVs in '{}'".format(path_display))
+        skin_uvs = [
+            struct.unpack_from(endian + "2f", data, pos + index * 8)
+            for index in range(n_tverts)
+        ]
+        pos += uv_len
+
+    influences = [[] for _ in range(n_verts)]
+    if flags1 & 0x01:
+        for vertex_index in range(n_verts):
+            if pos + 4 > len(data):
+                raise RuntimeError("Truncated render mesh bone links in '{}'".format(path_display))
+            num_links, = struct.unpack_from(endian + "i", data, pos)
+            pos += 4
+            if num_links < 0:
+                raise RuntimeError("Invalid bone link count in '{}'".format(path_display))
+            for _ in range(num_links):
+                if pos + 20 > len(data):
+                    raise RuntimeError("Truncated bone links in '{}'".format(path_display))
+                bone_id, _off_x, _off_y, _off_z, blending = struct.unpack_from(
+                    endian + "i3ff", data, pos
+                )
+                pos += 20
+                if bone_id >= 0 and blending > 0.0:
+                    influences[vertex_index].append((bone_id, blending))
+
+    material_name = _compiled_material_name(chunks)
+    return {
+        "vertices": vertices,
+        "faces": faces,
+        "influences": influences,
+        "skin_uvs": skin_uvs,
+        "face_material_ids": face_material_ids,
+        "material_name": material_name,
+    }
+
+
+def _find_skeleton_for_skin(skin_path, asset_root=None):
+    """Finds a sibling `.chr`; `X_LODn.skin` can reuse `X.chr`."""
+
+    stem = skin_path.stem
+    lod_match = re.match(r"^(.*?)_LOD\d+$", stem, flags=re.IGNORECASE)
+    base_stem = lod_match.group(1) if lod_match else stem
+    candidates = [
+        skin_path.with_suffix(".chr"),
+        skin_path.with_name(stem + ".chr"),
+        skin_path.with_name(base_stem + ".chr"),
+    ]
+    roots = [skin_path.parent]
+    if asset_root:
+        roots.append(Path(asset_root).expanduser().resolve())
+
+    checked = set()
+    for root in roots:
+        rooted_candidates = list(candidates) if root == skin_path.parent else [
+            root / candidate.name for candidate in candidates
+        ]
+        for candidate in rooted_candidates:
+            normalized = candidate.expanduser().resolve()
+            if normalized in checked:
+                continue
+            checked.add(normalized)
+            if normalized.is_file():
+                return normalized
+    return None
+
+
 def _read_skin(path):
     LOGGER.info("Reading compiled skin: %s", path)
     chunks = _parse_chunks(path)
@@ -1963,17 +2089,66 @@ def _read_cdf(cdf_path):
 
 
 def import_skin(skin_file, asset_root=None):
-    """Import a standalone CryEngine .skin with its compiled skeleton."""
+    """Import a standalone CryEngine .skin with skeleton, mesh and skinning."""
 
     skin_path = Path(skin_file).expanduser().resolve()
     if not skin_path.is_file():
         raise FileNotFoundError("SKIN file does not exist: {}".format(skin_path))
 
-    bones = _read_bones(skin_path)
+    chunks = _parse_chunks(skin_path)
+    has_compiled_skin = (
+        CHUNK_COMPILED_BONES in chunks
+        and CHUNK_COMPILED_SKIN_VERTICES in chunks
+        and CHUNK_COMPILED_FACES in chunks
+    )
+
+    if has_compiled_skin:
+        bones = _read_bones(skin_path)
+        skin_data = _read_skin(skin_path)
+    elif any(
+        version in (0x744, 0x745)
+        for entry in chunks.get(CHUNK_MESH, [])
+        for version in [entry[3]]
+    ):
+        render_mesh = _read_cgf_0745_from_chunks(chunks, skin_path)
+
+        skeleton_path = _find_skeleton_for_skin(skin_path, asset_root)
+        if skeleton_path is not None:
+            bones = _read_bones(skeleton_path)
+        else:
+            max_bone_id = max(
+                (bone_id for vertex in render_mesh["influences"] for bone_id, _w in vertex),
+                default=-1,
+            )
+            identity = (
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+            )
+            bones = [
+                {"name": "Bone{}".format(index), "parent": -1, "matrix": identity}
+                for index in range(max_bone_id + 1)
+            ]
+
+        skin_bone_names = [bone["name"] for bone in bones]
+        skin_data = (
+            render_mesh["vertices"],
+            render_mesh["faces"],
+            render_mesh["influences"],
+            skin_bone_names,
+            render_mesh["skin_uvs"],
+            render_mesh["face_material_ids"],
+            render_mesh["material_name"],
+        )
+    else:
+        raise RuntimeError(
+            "'{}' has no supported skin chunks; mesh data may be stripped or "
+            "the format may be unsupported".format(skin_path)
+        )
+
     collection = _create_collection(skin_path.stem)
     armature, bone_names = _create_armature(skin_path, bones, collection)
 
-    skin_data = _read_skin(skin_path)
     material_name = skin_data[-1]
     search_roots = [skin_path.parent]
     if asset_root:
