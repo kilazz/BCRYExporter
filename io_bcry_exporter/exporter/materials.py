@@ -473,87 +473,53 @@ def get_textures(material):
     return images
 
 
+def _image_texture_nodes(material):
+    if material.node_tree is None:
+        return []
+    return [node for node in material.node_tree.nodes if node.type == "TEX_IMAGE"]
+
+
+def _find_image_texture(material, name_part, default_name=None):
+    """Find an image node by CryEngine naming convention, independent of render engine."""
+    name_part = name_part.casefold()
+    for node in _image_texture_nodes(material):
+        node_name = node.name.casefold()
+        image_name = node.image.name.casefold() if node.image is not None else ""
+        if node_name.find(name_part) != -1 or image_name.find(name_part) != -1:
+            if is_valid_image(node.image):
+                return node.image
+        if default_name is not None and node.name == default_name and is_valid_image(node.image):
+            return node.image
+    return None
+
+
 def get_diffuse_texture(material):
-    """Gathers diffuse/albedo texture channels, gracefully logging potential exception context."""
-    image = None
+    """Gathers diffuse/albedo texture channels, logging exception context."""
     try:
-        if bpy.context.scene.render.engine == "CYCLES":
-            if material.node_tree:
-                for node in material.node_tree.nodes:
-                    if node.type == "TEX_IMAGE":
-                        if (
-                            node.name == "Image Texture"
-                            or node.name.lower().find("diffuse") != -1
-                        ):
-                            image = node.image
-                            if is_valid_image(image):
-                                return image
-        else:
-            for slot in material.texture_slots:
-                if slot and slot.texture.type == "IMAGE":
-                    if slot.use_map_color_diffuse:
-                        image = slot.texture.image
-                        if is_valid_image(image):
-                            return image
+        return _find_image_texture(material, "diffuse", default_name="Image Texture")
     except Exception as e:
-        # Extract name cleanly or fallback to string representation safely
         mat_name = getattr(material, "name", str(material))
         bcPrint(f"Failed to fetch diffuse texture for '{mat_name}': {e}", "warning")
-
     return None
 
 
 def get_specular_texture(material):
-    """Gathers specular texture channels, gracefully logging potential exception context."""
-    image = None
+    """Gathers specular texture channels, logging exception context."""
     try:
-        if bpy.context.scene.render.engine == "CYCLES":
-            if material.node_tree:
-                for node in material.node_tree.nodes:
-                    if node.type == "TEX_IMAGE":
-                        if node.name.lower().find("specular") != -1:
-                            image = node.image
-                            if is_valid_image(image):
-                                return image
-        else:
-            for slot in material.texture_slots:
-                if slot and slot.texture.type == "IMAGE":
-                    if slot.use_map_color_spec or slot.use_map_specular:
-                        image = slot.texture.image
-                        if is_valid_image(image):
-                            return image
+        return _find_image_texture(material, "specular")
     except Exception as e:
-        # Extract name cleanly or fallback to string representation safely
         mat_name = getattr(material, "name", str(material))
         bcPrint(f"Failed to fetch specular texture for '{mat_name}': {e}", "warning")
-
     return None
 
 
 def get_normal_texture(material):
-    """Gathers normal/bump texture channels, gracefully logging potential exception context."""
-    image = None
+    """Gathers normal/bump texture channels, logging exception context."""
     try:
-        if bpy.context.scene.render.engine == "CYCLES":
-            if material.node_tree:
-                for node in material.node_tree.nodes:
-                    if node.type == "TEX_IMAGE":
-                        if node.name.lower().find("normal") != -1:
-                            image = node.image
-                            if is_valid_image(image):
-                                return image
-        else:
-            for slot in material.texture_slots:
-                if slot and slot.texture.type == "IMAGE":
-                    if slot.use_map_color_normal:
-                        image = slot.texture.image
-                        if is_valid_image(image):
-                            return image
+        return _find_image_texture(material, "normal")
     except Exception as e:
-        # Extract name cleanly or fallback to string representation safely
         mat_name = getattr(material, "name", str(material))
         bcPrint(f"Failed to fetch normal texture for '{mat_name}': {e}", "warning")
-
     return None
 
 

@@ -129,7 +129,7 @@ def get_tessfaces(bmesh_):
 
 
 def get_custom_normals(bmesh_, use_edge_angle, split_angle):
-    """Extracts custom vertex normal vectors. Supported out-of-the-box by Blender 4.x."""
+    """Extracts custom vertex normal vectors using Blender 5.2."""
     float_normals = []
 
     for face in bmesh_.faces:

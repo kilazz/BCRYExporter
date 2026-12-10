@@ -65,7 +65,7 @@ class BCRY_OT_feet_on_floor(bpy.types.Operator):
         old_cursor = context.scene.cursor.location.copy()
         for obj in context.selected_objects:
             ctx = utils.override(obj, active=True, selected=True)
-            # Uses standard context.temp_override context manager for Blender 4.x/5.x
+            # Blender 5.2 context.temp_override.
             with context.temp_override(**ctx):
                 bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
                 bpy.ops.view3d.snap_cursor_to_selected()
@@ -387,7 +387,7 @@ class BCRY_OT_add_uv_texture(bpy.types.Operator):
                     break
                 if not uv:
                     utils.set_active(object_)
-                    # Uses standard uv_layers.new() as uv_texture_add() is removed in Blender 2.8+
+                    # Blender 5.2 UV API.
                     object_.data.uv_layers.new()
                     message = f"Added UV map to {object_.name}"
                     self.report({"INFO"}, message)
@@ -635,15 +635,12 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
         # Use a strict name to avoid accidental overrides on system properties
         layer_name = "Col"
 
-        if hasattr(mesh, "color_attributes"):
-            if layer_name not in mesh.color_attributes:
-                mesh.color_attributes.new(
-                    name=layer_name, type="BYTE_COLOR", domain="CORNER"
-                )
-            mesh.color_attributes.active = mesh.color_attributes[layer_name]
-        elif hasattr(mesh, "attributes"):
-            if layer_name not in mesh.attributes:
-                mesh.attributes.new(name=layer_name, type="BYTE_COLOR", domain="CORNER")
+        if layer_name not in mesh.color_attributes:
+            mesh.color_attributes.new(
+                name=layer_name, type="BYTE_COLOR", domain="CORNER"
+            )
+        mesh.color_attributes.active = mesh.color_attributes[layer_name]
+        mesh.color_attributes.active_color = mesh.color_attributes[layer_name]
 
         self.color_layer_name = layer_name
         self.painting = False
@@ -694,11 +691,7 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
             mesh = self.obj.data
 
             # Retrieve the target color layer strictly by name
-            color_layer = None
-            if hasattr(mesh, "color_attributes"):
-                color_layer = mesh.color_attributes.get(self.color_layer_name)
-            elif hasattr(mesh, "attributes"):
-                color_layer = mesh.attributes.get(self.color_layer_name)
+            color_layer = mesh.color_attributes.get(self.color_layer_name)
 
             # Protection check: never paint on default geometry attributes
             if not color_layer or color_layer.name in (
@@ -753,56 +746,16 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
 
                             attr_data = color_layer.data[attr_idx]
 
-                            # Safely handle Blender's varying attribute data types (color vs vector)
-                            if hasattr(attr_data, "color"):
-                                current_color = attr_data.color
-                                attr_data.color = (
-                                    current_color[0] * (1.0 - self.brush_strength)
-                                    + r * self.brush_strength,
-                                    current_color[1] * (1.0 - self.brush_strength)
-                                    + g * self.brush_strength,
-                                    current_color[2] * (1.0 - self.brush_strength)
-                                    + b * self.brush_strength,
-                                    1.0,
-                                )
-                            elif hasattr(attr_data, "vector"):
-                                current_color = attr_data.vector
-                                c_len = len(current_color)
-
-                                c_r = current_color[0] if c_len > 0 else 0.0
-                                c_g = current_color[1] if c_len > 1 else 0.0
-                                c_b = current_color[2] if c_len > 2 else 0.0
-                                c_a = current_color[3] if c_len > 3 else 1.0
-
-                                new_r = (
-                                    c_r * (1.0 - self.brush_strength)
-                                    + r * self.brush_strength
-                                )
-                                new_g = (
-                                    c_g * (1.0 - self.brush_strength)
-                                    + g * self.brush_strength
-                                )
-                                new_b = (
-                                    c_b * (1.0 - self.brush_strength)
-                                    + b * self.brush_strength
-                                )
-
-                                # Re-assign vectors of correct length matching original formatting
-                                if c_len >= 4:
-                                    attr_data.vector = (new_r, new_g, new_b, c_a)
-                                elif c_len == 3:
-                                    attr_data.vector = (new_r, new_g, new_b)
-                                elif c_len == 2:
-                                    attr_data.vector = (new_r, new_g)
-                                elif c_len == 1:
-                                    attr_data.vector = (new_r,)
-                            elif hasattr(attr_data, "value"):
-                                # Fallback for 1D float attribute layers
-                                c_v = attr_data.value
-                                attr_data.value = (
-                                    c_v * (1.0 - self.brush_strength)
-                                    + r * self.brush_strength
-                                )
+                            current_color = attr_data.color
+                            attr_data.color = (
+                                current_color[0] * (1.0 - self.brush_strength)
+                                + r * self.brush_strength,
+                                current_color[1] * (1.0 - self.brush_strength)
+                                + g * self.brush_strength,
+                                current_color[2] * (1.0 - self.brush_strength)
+                                + b * self.brush_strength,
+                                1.0,
+                            )
 
             # Sync changes with the GPU for viewport display
             mesh.update()

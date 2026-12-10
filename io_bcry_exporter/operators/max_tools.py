@@ -150,21 +150,8 @@ def _get_color_attribute(mesh, name, create=False):
 def _set_active_color(mesh, attr):
     if attr is None:
         return
-    try:
-        mesh.color_attributes.active = attr
-    except Exception:
-        pass
-    try:
-        mesh.color_attributes.active_color = attr
-    except Exception:
-        pass
-    try:
-        mesh.color_attributes.active_color_index = attr.index
-    except Exception:
-        try:
-            mesh.color_attributes.active_color_index = mesh.color_attributes.find(attr.name)
-        except Exception:
-            pass
+    mesh.color_attributes.active = attr
+    mesh.color_attributes.active_color = attr
 
 
 def _get_uv_layer(mesh, channel, create=False, name="AbnormalsUV"):
@@ -282,7 +269,7 @@ def _convert_legacy_colors(mesh, channel, uv_channel=3):
         for loop_index in poly.loop_indices:
             if loop_index >= len(attr.data):
                 continue
-            color_srgb = getattr(attr.data[loop_index], "color_srgb", attr.data[loop_index].color)
+            color_srgb = attr.data[loop_index].color_srgb
             group_value = _match_legacy_color(tuple(color_srgb[:3]))
             if group_value is not None:
                 attr.data[loop_index].color = (group_value, group_value, group_value, 1.0)
@@ -475,8 +462,7 @@ class BCRY_OT_abnormals(bpy.types.Operator):
                 overlay.show_face_normals = True
                 overlay.show_split_normals = True
                 overlay.normals_length = self.show_normals_size
-                if hasattr(overlay, "vertex_opacity"):
-                    overlay.vertex_opacity = self.overlay_opacity
+                overlay.vertex_opacity = self.overlay_opacity
                 area.tag_redraw()
         else:
             for area in bpy.context.screen.areas if bpy.context.screen else []:

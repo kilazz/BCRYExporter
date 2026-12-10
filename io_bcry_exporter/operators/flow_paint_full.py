@@ -35,14 +35,8 @@ def _get_flow_layer(mesh):
         attr = mesh.color_attributes.new(name=FLOW_LAYER, type="BYTE_COLOR", domain="CORNER")
     elif attr.domain != "CORNER":
         attr = mesh.color_attributes.new(name=FLOW_LAYER + "_CORNER", type="BYTE_COLOR", domain="CORNER")
-    try:
-        mesh.color_attributes.active = attr
-    except Exception:
-        pass
-    try:
-        mesh.color_attributes.active_color = attr
-    except Exception:
-        pass
+    mesh.color_attributes.active = attr
+    mesh.color_attributes.active_color = attr
     return attr
 
 

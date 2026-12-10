@@ -29,7 +29,7 @@
 bl_info = {
     "name": "BCRY Exporter",
     "author": "Özkan Afacan; Angelo J. Miner; Mikołaj Milej; Daniel White; Oscar Martin Garcia; Duo Oratar; David Marcelis; Leonid Bilousov; Zach Wang",
-    "blender": (4, 5, 3),
+    "blender": (5, 2, 0),
     "version": (1, 3, 0),
     "location": "View3D > Sidebar > BCry Exporter",
     "description": "Export assets from Blender to CryEngine V & Lumberyard",

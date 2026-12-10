@@ -95,14 +95,8 @@ def _random_scale(scale_rng, flip_rng, props):
 
 
 def _set_active_color(mesh, attr):
-    try:
-        mesh.color_attributes.active = attr
-    except Exception:
-        pass
-    try:
-        mesh.color_attributes.active_color = attr
-    except Exception:
-        pass
+    mesh.color_attributes.active = attr
+    mesh.color_attributes.active_color = attr
 
 
 def _source_color_value(mesh, poly, attr, loop_slot, vert_index):
@@ -273,7 +267,7 @@ class BCRY_OT_super_array(bpy.types.Operator):
             source_index = pool_random.getrandbits(31) % len(pool_meshes)
             source_mesh = pool_meshes[source_index]
             source_uv = source_mesh.uv_layers.active
-            source_color = source_mesh.color_attributes.active_color if hasattr(source_mesh, "color_attributes") else None
+            source_color = source_mesh.color_attributes.active_color
             material_map = material_maps[source_index]
 
             random_scale = _random_scale(scale_random, flip_random, props)

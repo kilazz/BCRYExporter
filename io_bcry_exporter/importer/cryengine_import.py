@@ -204,10 +204,7 @@ def _create_blender_material(definition, mtl_path, search_roots):
         name.casefold() in ("opacity", "alpha")
         for name, _ in definition["textures"]
     ):
-        if hasattr(material, "surface_render_method"):
-            material.surface_render_method = "DITHERED"
-        elif hasattr(material, "blend_method"):
-            material.blend_method = "BLEND"
+        material.surface_render_method = "DITHERED"
     uv_node = node_tree.nodes.new("ShaderNodeTexCoord")
     uv_node.location = (-900, 0)
     diffuse_texture_nodes = []

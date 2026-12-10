@@ -114,7 +114,7 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
         bound_box.location = object_.location
         bound_box.rotation_euler = object_.rotation_euler
 
-        # Replaced deprecated uv_texture_add with standard uv_layers.new
+        # Blender 5.2 UV API.
         if not bound_box.data.uv_layers:
             bound_box.data.uv_layers.new()
 
