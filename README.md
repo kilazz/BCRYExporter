@@ -11,6 +11,43 @@ with a modular add-on layout and an additional CryEngine asset importer.
 * **Material & Texture Pipeline**: `.mtl` generation, optional texture inclusion, optional TIFF → DDS conversion via RC. Resource Compiler exit codes are checked and failures are reported as cancelled exports.
 * **CryEngine Asset Import** (fork addition): `.cdf`, `.cga`, `.cgf`, `.chr` and `.skin` assets are read directly — compiled chunks, bones, skins, UVs, MTL materials and DDS/BC5 textures. Available under **N-panel → BCry Exporter → Import Utilities** as `Import CryEngine Asset`.
 * **Diagnostics**: Helpers for degenerate faces, multi-face lines, unassigned/weightless vertices, missing UVs, physics proxies and decals.
+* **MaxPluginTools parity**: Blender `Abnormals`, `FlowPaint`, `GeomDecal`, `SuperArray` tools in **Mesh Utilities → MaxPluginTools**.
+
+## MaxPluginTools for Blender
+
+The add-on includes Blender ports of the four user-facing CryEngine `MaxPluginTools`
+modifiers, keeping the original simple operators for compatibility. In **Mesh
+Utilities → MaxPluginTools** choose:
+
+* **Abnormals** (`bcry.abnormals`) — Groups 1–4 (`0.1`, `0.2`, `0.3`, `1.0`
+  clear); vertex color, vertex illumination, vertex alpha and UV channels; load
+  existing groups; save/load automatic channel; legacy colors; clear smoothing;
+  automatic hard-edge or selected-edge chamfer (Standard/Quad, radius, segments);
+  normals, group visualization, opacity, colors; **Select Abnormal Group**;
+  hotkeys **1 / 2 / 3 / 4** in Mesh Edit mode where Blender permits them.
+* **FlowPaint** (`bcry.flow_paint_full`) — tangent-space flow painting into
+  `Col`; brush size/strength; Constant, Linear, Smooth, Sharp, Root falloff
+  (or a Max custom falloff curve replaced by a chosen built-in shape);
+  display-length vector overlay; X/Y/Z mirror; per-stroke cancel; **PaintOptions**
+  (`bcry.flow_paint_options`); Escape exits; right click cancels an active
+  stroke or exits when no stroke is active.
+* **GeomDecal** (`bcry.geom_decal`) — target + projector Boolean intersection;
+  angle cutoff; optional explicit projection size; one or all selected targets;
+  mesh push; material ID; UV reprojection; UV tiling and offset.
+* **SuperArray** (`bcry.super_array`) — count or total-distance copies; X/Y/Z;
+  pivot or bounding spacing; selected mesh pool; random pool; base and
+  incremental XYZ rotation; seeded random offset, rotation, scale, flip X/Y/Z
+  with min/max, distribution, positive/negative; master and per-stream seeds;
+  output preserves available UVs, vertex colors, materials; safety cap 100.
+
+Several Blender/Max scene-model differences remain explicit: Blender has no
+native 3ds Max channel numbers for vertex illumination/alpha, so BCRY uses named
+`VertexIllumination` / `Alpha` layers; SuperArray pool membership is currently
+all selected meshes rather than a persistent pick-list; chamfer mapping uses
+Blender BMesh (`STANDARD` / `QUAD`) rather than bit-exact Max `ChamferEdges` /
+`QuadChamfer`. BCRY DAE export itself emits only active UV + active color unless
+another exporter feature adds multi-channel output; illumination/alpha/Abnormals
+layers require CryEngine-side handling or separate mapping.
 
 ## Installation
 

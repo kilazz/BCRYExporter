@@ -1,0 +1,578 @@
+# ------------------------------------------------------------------------------
+# Name:        operators/max_tools.py
+# Purpose:     Blender ports of CryEngine MaxPluginTools
+# ------------------------------------------------------------------------------
+
+import math
+
+import bmesh
+import bpy
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    IntProperty,
+)
+
+
+ABNORMALS_GROUPS = {
+    "1": 0.1,
+    "2": 0.2,
+    "3": 0.3,
+    "4": 1.0,
+}
+ABNORMALS_GROUP_VALUES = tuple(ABNORMALS_GROUPS.values())
+
+LEGACY_GROUP_COLORS = (
+    (103.0 / 255.0, 158.0 / 255.0, 33.0 / 255.0),
+    (249.0 / 255.0, 183.0 / 255.0, 0.0 / 255.0),
+    (234.0 / 255.0, 80.0 / 255.0, 28.0 / 255.0),
+    (0.0 / 255.0, 133.0 / 255.0, 191.0 / 255.0),
+)
+
+CHANNEL_ITEMS = (
+    ("VERTEX_COLOR", "Vertex Color", "Save or load groups in a color attribute"),
+    ("VERTEX_ILLUMINATION", "Vertex Illumination", "Save or load groups in vertex illumination"),
+    ("VERTEX_ALPHA", "Vertex Alpha", "Save or load groups in vertex alpha"),
+    ("UV", "UV Channel", "Save or load groups in a UV channel"),
+)
+LOAD_CHANNEL_ITEMS = (("NONE", "None", "Do not load existing groups"),) + CHANNEL_ITEMS
+
+ABNORMALS_LAYER = "Abnormals"
+ILLUMINATION_LAYER = "VertexIllumination"
+ALPHA_LAYER = "Alpha"
+
+COLOR_VALUE_TOLERANCE = 0.05
+
+
+_ABNORMALS_OVERLAY = {
+    "show": False,
+    "opacity": 1.0,
+    "colors": [color[:] if isinstance(color, list) else list(color) for color in LEGACY_GROUP_COLORS],
+}
+_ABNORMALS_DRAW_HANDLE = None
+
+
+def _abnormals_draw():
+    if not _ABNORMALS_OVERLAY["show"]:
+        return
+    obj = bpy.context.active_object
+    if obj is None or obj.type != "MESH":
+        return
+    mesh = obj.data
+    attr = _get_color_attribute(mesh, ABNORMALS_LAYER)
+    if attr is None or attr.domain != "CORNER" or not len(attr.data):
+        return
+
+    try:
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+    except Exception:
+        return
+
+    mesh.calc_loop_triangles()
+    mesh.update()
+    matrix = obj.matrix_world
+    batches = [[], [], [], []]
+    for tri in mesh.loop_triangles:
+        if not tri.loops:
+            continue
+        value = _read_color_value(attr, tri.loops[0])
+        group_index = min(range(4), key=lambda index: abs(ABNORMALS_GROUP_VALUES[index] - value))
+        points = [matrix @ mesh.vertices[vert_index].co for vert_index in tri.vertices]
+        batches[group_index].extend(tuple(point) for point in points)
+    if not any(batches):
+        return
+
+    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+    opacity = max(0.0, min(1.0, float(_ABNORMALS_OVERLAY["opacity"])))
+    try:
+        old_depth_test = gpu.state.depth_test_get()
+    except Exception:
+        old_depth_test = None
+    try:
+        old_blend = gpu.state.blend_get()
+    except Exception:
+        old_blend = None
+    try:
+        gpu.state.depth_test_set("LESS_EQUAL")
+        gpu.state.blend_set("ALPHA")
+    except Exception:
+        pass
+    for group_index, positions in enumerate(batches):
+        if not positions:
+            continue
+        color = list(_ABNORMALS_OVERLAY["colors"][group_index])[:3]
+        color.append(opacity)
+        batch = batch_for_shader(shader, "TRIS", {"pos": positions})
+        shader.bind()
+        shader.uniform_float("color", color)
+        batch.draw(shader)
+    try:
+        if old_depth_test is not None:
+            gpu.state.depth_test_set(old_depth_test)
+        if old_blend is not None:
+            gpu.state.blend_set(old_blend)
+    except Exception:
+        pass
+
+
+def _abnormals_set_overlay(operator):
+    global _ABNORMALS_DRAW_HANDLE
+    _ABNORMALS_OVERLAY["show"] = bool(operator.show_normals)
+    _ABNORMALS_OVERLAY["opacity"] = float(operator.overlay_opacity)
+    _ABNORMALS_OVERLAY["colors"] = [
+        list(operator.color_group_1),
+        list(operator.color_group_2),
+        list(operator.color_group_3),
+        list(operator.color_clear),
+    ]
+    if _ABNORMALS_OVERLAY["show"]:
+        if _ABNORMALS_DRAW_HANDLE is None:
+            _ABNORMALS_DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
+                _abnormals_draw, (), "WINDOW", "POST_VIEW"
+            )
+    elif _ABNORMALS_DRAW_HANDLE is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_ABNORMALS_DRAW_HANDLE, "WINDOW")
+        _ABNORMALS_DRAW_HANDLE = None
+
+
+def _get_color_attribute(mesh, name, create=False):
+    attr = mesh.color_attributes.get(name)
+    if attr is None and create:
+        attr = mesh.color_attributes.new(
+            name=name, type="BYTE_COLOR", domain="CORNER"
+        )
+    return attr
+
+
+def _set_active_color(mesh, attr):
+    if attr is None:
+        return
+    try:
+        mesh.color_attributes.active = attr
+    except Exception:
+        pass
+    try:
+        mesh.color_attributes.active_color = attr
+    except Exception:
+        pass
+    try:
+        mesh.color_attributes.active_color_index = attr.index
+    except Exception:
+        try:
+            mesh.color_attributes.active_color_index = mesh.color_attributes.find(attr.name)
+        except Exception:
+            pass
+
+
+def _get_uv_layer(mesh, channel, create=False, name="AbnormalsUV"):
+    channel = max(1, min(int(channel), 99))
+    index = channel - 1
+    if index < len(mesh.uv_layers):
+        return mesh.uv_layers[index]
+    if not create:
+        return None
+    layer = None
+    while len(mesh.uv_layers) < index + 1:
+        created = mesh.uv_layers.new(name=name if len(mesh.uv_layers) == 0 else name + str(len(mesh.uv_layers)))
+        if len(mesh.uv_layers) == index + 1:
+            layer = created
+    return mesh.uv_layers[index] if index < len(mesh.uv_layers) else layer
+
+
+def _read_color_value(attr, index):
+    color = attr.data[index].color
+    return sum(color[:3]) / 3.0
+
+
+def _read_group_value(mesh, poly, channel, uv_channel=3):
+    first_loop = poly.loop_indices[0] if len(poly.loop_indices) else 0
+    if channel == "UV":
+        uv = _get_uv_layer(mesh, uv_channel, create=False)
+        if uv is None or first_loop >= len(uv.data):
+            return 1.0
+        return uv.data[first_loop].uv[0]
+    if channel == "VERTEX_ILLUMINATION":
+        attr = _get_color_attribute(mesh, ILLUMINATION_LAYER)
+    elif channel == "VERTEX_ALPHA":
+        attr = _get_color_attribute(mesh, ALPHA_LAYER)
+    else:
+        attr = _get_color_attribute(mesh, ABNORMALS_LAYER)
+    if attr is None or first_loop >= len(attr.data):
+        return 1.0
+    return _read_color_value(attr, first_loop)
+
+
+def _write_group_value(mesh, poly, channel, value, uv_channel=3):
+    value = max(0.0, min(1.0, float(value)))
+    if channel == "UV":
+        uv = _get_uv_layer(mesh, uv_channel, create=True)
+        if uv is None:
+            return
+        for loop_index in poly.loop_indices:
+            if loop_index < len(uv.data):
+                uv.data[loop_index].uv = (value, value)
+        return
+
+    if channel == "VERTEX_ILLUMINATION":
+        layer_name = ILLUMINATION_LAYER
+    elif channel == "VERTEX_ALPHA":
+        layer_name = ALPHA_LAYER
+    else:
+        layer_name = ABNORMALS_LAYER
+    attr = _get_color_attribute(mesh, layer_name, create=True)
+    if attr is None:
+        return
+    if channel == "VERTEX_ALPHA":
+        # BCRYExporter's `Alpha` convention derives output alpha from RGB.
+        color = (value, value, value, 1.0)
+    else:
+        color = (value, value, value, 1.0)
+    for loop_index in poly.loop_indices:
+        if loop_index < len(attr.data):
+            attr.data[loop_index].color = color
+    _set_active_color(mesh, attr)
+
+
+def _copy_group_map(mesh, source_channel, source_uv, target_channel, target_uv):
+    if source_channel == "NONE":
+        return
+    if source_channel == target_channel and source_uv == target_uv:
+        return
+    values = [_read_group_value(mesh, poly, source_channel, source_uv) for poly in mesh.polygons]
+    for poly, value in zip(mesh.polygons, values):
+        _write_group_value(mesh, poly, target_channel, value, target_uv)
+
+
+def _match_legacy_color(rgb):
+    for group_index, legacy_rgb in enumerate(LEGACY_GROUP_COLORS):
+        if all(math.isclose(a, b, abs_tol=COLOR_VALUE_TOLERANCE) for a, b in zip(rgb, legacy_rgb)):
+            return ABNORMALS_GROUPS[str(group_index + 1)]
+    return None
+
+
+def _convert_legacy_colors(mesh, channel, uv_channel=3):
+    if channel == "UV":
+        uv = _get_uv_layer(mesh, uv_channel, create=False)
+        if uv is None:
+            return
+        for poly in mesh.polygons:
+            for loop_index in poly.loop_indices:
+                if loop_index >= len(uv.data):
+                    continue
+                uv_value = uv.data[loop_index].uv
+                rgb = (uv_value[0], uv_value[1], uv_value[1])
+                group_value = _match_legacy_color(rgb)
+                if group_value is not None:
+                    uv.data[loop_index].uv = (group_value, group_value)
+        return
+
+    if channel == "VERTEX_ILLUMINATION":
+        layer_name = ILLUMINATION_LAYER
+    elif channel == "VERTEX_ALPHA":
+        layer_name = ALPHA_LAYER
+    else:
+        layer_name = ABNORMALS_LAYER
+    attr = _get_color_attribute(mesh, layer_name)
+    if attr is None:
+        return
+    for poly in mesh.polygons:
+        for loop_index in poly.loop_indices:
+            if loop_index >= len(attr.data):
+                continue
+            color_srgb = getattr(attr.data[loop_index], "color_srgb", attr.data[loop_index].color)
+            group_value = _match_legacy_color(tuple(color_srgb[:3]))
+            if group_value is not None:
+                attr.data[loop_index].color = (group_value, group_value, group_value, 1.0)
+
+
+def _apply_auto_chamfer(mesh, source, method, radius, segments):
+    if radius <= 0.0 or segments <= 0:
+        return
+    if source == "HARD_EDGES":
+        source_label = "HARD_EDGES"
+    else:
+        source_label = "SELECTED_EDGES"
+
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
+        if source_label == "HARD_EDGES":
+            edges = [edge for edge in bm.edges if not edge.smooth]
+        else:
+            edges = [edge for edge in bm.edges if edge.select]
+        if not edges:
+            return
+
+        vmesh_method = "CUTOFF" if method == "QUAD" else "ADJ"
+        result = bmesh.ops.bevel(
+            bm,
+            geom=edges,
+            offset=float(radius),
+            offset_type="OFFSET",
+            segments=max(1, int(segments)),
+            profile=0.5,
+            affect="EDGES",
+            clamp_overlap=True,
+            loop_slide=True,
+            mark_sharp=False,
+            harden_normals=False,
+            miter_outer="SHARP",
+            miter_inner="SHARP",
+            spread=0.0,
+            vmesh_method=vmesh_method,
+            material=0,
+        )
+        # Newly created chamfer faces are valid Abnormals geometry; clear them
+        # unless a selected source face still supplies its group.
+        created_faces = result.get("faces", [])
+        if created_faces:
+            color_layer = bm.loops.layers.color.get(ABNORMALS_LAYER)
+            if color_layer is not None:
+                clear_color = (1.0, 1.0, 1.0, 1.0)
+                for face in created_faces:
+                    for loop in face.loops:
+                        loop[color_layer] = clear_color
+        bm.to_mesh(mesh)
+        mesh.update()
+    finally:
+        bm.free()
+
+
+class BCRY_OT_abnormals(bpy.types.Operator):
+    """Assign Crytek Abnormals groups, load/save channels, and optional chamfer."""
+
+    bl_label = "Abnormals"
+    bl_idname = "bcry.abnormals"
+    bl_options = {"REGISTER", "UNDO"}
+
+    group_type: EnumProperty(
+        name="Abnormal Group",
+        items=(
+            ("1", "Group 1 (Value: 0.1)", "First hard-surface smoothing group"),
+            ("2", "Group 2 (Value: 0.2)", "Second hard-surface smoothing group"),
+            ("3", "Group 3 (Value: 0.3)", "Third hard-surface smoothing group"),
+            ("4", "Group 4 (Value: 1.0 - Clear)", "Default / cleared smoothing group"),
+        ),
+        default="4",
+    )
+    save_to: EnumProperty(name="Save Groups To", items=CHANNEL_ITEMS, default="VERTEX_COLOR")
+    load_from: EnumProperty(name="Load Existing Groups From", items=LOAD_CHANNEL_ITEMS, default="NONE")
+    save_uv_channel: IntProperty(name="Save UV Channel", default=3, min=1, max=99)
+    load_uv_channel: IntProperty(name="Load UV Channel", default=3, min=1, max=99)
+    load_auto: BoolProperty(name="Automatic", default=True, description="Reuse channel recorded by a previous Abnormals operation")
+    save_auto: BoolProperty(name="Automatic", default=True, description="Reuse channel recorded by a previous Abnormals operation")
+    load_legacy_colors: BoolProperty(name="Legacy", default=False, description="Convert old colored Abnormals groups to scalar values")
+    clear_smoothing: BoolProperty(name="Clear Smoothing Groups", default=False)
+    auto_chamfer: BoolProperty(name="Chamfer", default=False)
+    chamfer_source: EnumProperty(
+        name="Source",
+        items=(
+            ("HARD_EDGES", "Hard Edges", "Chamfer hard/sharp edges"),
+            ("SELECTED_EDGES", "Selected Edges", "Chamfer currently selected edges"),
+        ),
+        default="HARD_EDGES",
+    )
+    chamfer_method: EnumProperty(
+        name="Method",
+        items=(("STANDARD", "Standard", "Standard chamfer"), ("QUAD", "Quad", "Quad chamfer")),
+        default="STANDARD",
+    )
+    chamfer_radius: FloatProperty(name="Radius", default=1.0, min=0.0, max=999999.0)
+    chamfer_segments: IntProperty(name="Segments", default=1, min=1, max=100)
+    show_normals: BoolProperty(name="Show Normals", default=False)
+    show_normals_size: FloatProperty(name="Show Normals Size", default=1.0, min=0.0, max=999999.0)
+    overlay_opacity: FloatProperty(name="Overlay Opacity", default=1.0, min=0.0, max=1.0)
+    color_group_1: FloatVectorProperty(name="Group 1 Color", subtype="COLOR", size=3, default=LEGACY_GROUP_COLORS[0], min=0.0, max=1.0)
+    color_group_2: FloatVectorProperty(name="Group 2 Color", subtype="COLOR", size=3, default=LEGACY_GROUP_COLORS[1], min=0.0, max=1.0)
+    color_group_3: FloatVectorProperty(name="Group 3 Color", subtype="COLOR", size=3, default=LEGACY_GROUP_COLORS[2], min=0.0, max=1.0)
+    color_clear: FloatVectorProperty(name="Clear Color", subtype="COLOR", size=3, default=LEGACY_GROUP_COLORS[3], min=0.0, max=1.0)
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Please select a mesh object.")
+            return {"CANCELLED"}
+
+        original_mode = obj.mode
+        if original_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        mesh = obj.data
+        mesh.update()
+        recorded_channel = mesh.get("bcry_abnormals_channel", None)
+        recorded_uv = mesh.get("bcry_abnormals_uv_channel", self.save_uv_channel)
+        save_to = recorded_channel if self.save_auto and recorded_channel else self.save_to
+        save_uv = recorded_uv if self.save_auto and recorded_uv else self.save_uv_channel
+        load_from = recorded_channel if self.load_auto and self.load_from == "NONE" and recorded_channel else self.load_from
+        load_uv = recorded_uv if self.load_auto and recorded_uv else self.load_uv_channel
+
+        if load_from != "NONE":
+            if load_from == "VERTEX_COLOR":
+                _get_color_attribute(mesh, ABNORMALS_LAYER, create=True)
+            elif load_from == "VERTEX_ILLUMINATION":
+                _get_color_attribute(mesh, ILLUMINATION_LAYER, create=True)
+            elif load_from == "VERTEX_ALPHA":
+                _get_color_attribute(mesh, ALPHA_LAYER, create=True)
+            elif load_from == "UV":
+                _get_uv_layer(mesh, load_uv, create=True)
+            _copy_group_map(mesh, load_from, load_uv, save_to, save_uv)
+
+        if self.load_legacy_colors and load_from != "NONE":
+            _convert_legacy_colors(mesh, save_to, save_uv)
+
+        if self.clear_smoothing:
+            mesh.shade_smooth()
+            for edge in mesh.edges:
+                edge.use_edge_sharp = False
+            for poly in mesh.polygons:
+                poly.use_smooth = True
+
+        if self.auto_chamfer:
+            _apply_auto_chamfer(
+                mesh,
+                self.chamfer_source,
+                self.chamfer_method,
+                self.chamfer_radius,
+                self.chamfer_segments,
+            )
+
+        if save_to == "UV":
+            _get_uv_layer(mesh, save_uv, create=True)
+        elif save_to == "VERTEX_ILLUMINATION":
+            _set_active_color(mesh, _get_color_attribute(mesh, ILLUMINATION_LAYER, create=True))
+        elif save_to == "VERTEX_ALPHA":
+            _set_active_color(mesh, _get_color_attribute(mesh, ALPHA_LAYER, create=True))
+        else:
+            _set_active_color(mesh, _get_color_attribute(mesh, ABNORMALS_LAYER, create=True))
+
+        value = ABNORMALS_GROUPS[self.group_type]
+        faces_updated = 0
+        for poly in mesh.polygons:
+            if poly.select:
+                _write_group_value(mesh, poly, save_to, value, save_uv)
+                faces_updated += 1
+        mesh.update()
+        mesh["bcry_abnormals_channel"] = save_to
+        mesh["bcry_abnormals_uv_channel"] = int(save_uv)
+        if save_to == "UV":
+            mesh["bcry_abnormals_channel_type"] = "UV"
+        else:
+            mesh["bcry_abnormals_channel_type"] = save_to
+
+        _abnormals_set_overlay(self)
+
+        if self.show_normals:
+            for area in bpy.context.screen.areas if bpy.context.screen else []:
+                if area.type != "VIEW_3D":
+                    continue
+                overlay = area.spaces.active.overlay
+                overlay.show_face_normals = True
+                overlay.show_split_normals = True
+                overlay.normals_length = self.show_normals_size
+                if hasattr(overlay, "vertex_opacity"):
+                    overlay.vertex_opacity = self.overlay_opacity
+                area.tag_redraw()
+        else:
+            for area in bpy.context.screen.areas if bpy.context.screen else []:
+                if area.type == "VIEW_3D":
+                    area.spaces.active.overlay.show_face_normals = False
+                    area.spaces.active.overlay.show_split_normals = False
+                    area.tag_redraw()
+
+        if original_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode=original_mode)
+
+        if faces_updated:
+            self.report({"INFO"}, f"Assigned {faces_updated} faces to Abnormal Group {self.group_type} ({value}).")
+        else:
+            self.report({"WARNING"}, "No selected faces found. Please select faces in Edit Mode first.")
+        return {"FINISHED"}
+
+
+class BCRY_OT_select_abnormal_group(bpy.types.Operator):
+    """Select faces belonging to an Abnormals group."""
+
+    bl_label = "Select Abnormal Group"
+    bl_idname = "bcry.select_abnormal_group"
+    bl_options = {"REGISTER", "UNDO"}
+
+    group_type: EnumProperty(
+        name="Abnormal Group",
+        items=(
+            ("1", "Group 1 (Value: 0.1)", ""),
+            ("2", "Group 2 (Value: 0.2)", ""),
+            ("3", "Group 3 (Value: 0.3)", ""),
+            ("4", "Group 4 (Value: 1.0 - Clear)", ""),
+        ),
+        default="4",
+    )
+    save_to: EnumProperty(name="Channel", items=CHANNEL_ITEMS, default="VERTEX_COLOR")
+    uv_channel: IntProperty(name="UV Channel", default=3, min=1, max=99)
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            return {"CANCELLED"}
+        original_mode = obj.mode
+        if original_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        mesh = obj.data
+        value = ABNORMALS_GROUPS[self.group_type]
+        for poly in mesh.polygons:
+            poly.select = math.isclose(
+                _read_group_value(mesh, poly, self.save_to, self.uv_channel),
+                value,
+                abs_tol=COLOR_VALUE_TOLERANCE,
+            )
+        mesh.update()
+        if original_mode == "EDIT":
+            bpy.ops.object.mode_set(mode="EDIT")
+        elif original_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode=original_mode)
+        return {"FINISHED"}
+
+
+_ADDON_KEYMAPS = []
+
+
+def register_keymaps():
+    """Register Max-style group assignment hotkeys where Blender permits them."""
+    window_manager = bpy.context.window_manager
+    if window_manager is None or window_manager.keyconfigs.addon is None:
+        return
+    keyconfig = window_manager.keyconfigs.addon
+    keymap = keyconfig.keymaps.new(name="Mesh", space_type="EMPTY")
+    for key, group in (("ONE", "1"), ("TWO", "2"), ("THREE", "3"), ("FOUR", "4")):
+        item = keymap.keymap_items.new("bcry.abnormals", type=key, value="PRESS")
+        item.properties.group_type = group
+        _ADDON_KEYMAPS.append((keymap, item))
+
+
+def shutdown():
+    """Remove persistent viewport handlers and keymaps."""
+    global _ABNORMALS_DRAW_HANDLE
+    if _ABNORMALS_DRAW_HANDLE is not None:
+        try:
+            bpy.types.SpaceView3D.draw_handler_remove(_ABNORMALS_DRAW_HANDLE, "WINDOW")
+        except Exception:
+            pass
+        _ABNORMALS_DRAW_HANDLE = None
+    _ABNORMALS_OVERLAY["show"] = False
+    while _ADDON_KEYMAPS:
+        keymap, item = _ADDON_KEYMAPS.pop()
+        try:
+            keymap.keymap_items.remove(item)
+        except Exception:
+            pass
+
+
+classes = (
+    BCRY_OT_abnormals,
+    BCRY_OT_select_abnormal_group,
+)
