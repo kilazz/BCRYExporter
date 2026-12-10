@@ -505,7 +505,7 @@ def get_diffuse_texture(material):
     """Gathers diffuse/albedo texture channels, logging exception context."""
     try:
         return _find_image_texture(material, "diffuse", default_name="Image Texture")
-    except Exception as e:
+    except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as e:
         mat_name = getattr(material, "name", str(material))
         bcPrint(f"Failed to fetch diffuse texture for '{mat_name}': {e}", "warning")
     return None
@@ -515,7 +515,7 @@ def get_specular_texture(material):
     """Gathers specular texture channels, logging exception context."""
     try:
         return _find_image_texture(material, "specular")
-    except Exception as e:
+    except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as e:
         mat_name = getattr(material, "name", str(material))
         bcPrint(f"Failed to fetch specular texture for '{mat_name}': {e}", "warning")
     return None
@@ -525,7 +525,7 @@ def get_normal_texture(material):
     """Gathers normal/bump texture channels, logging exception context."""
     try:
         return _find_image_texture(material, "normal")
-    except Exception as e:
+    except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as e:
         mat_name = getattr(material, "name", str(material))
         bcPrint(f"Failed to fetch normal texture for '{mat_name}': {e}", "warning")
     return None
@@ -716,10 +716,10 @@ def get_material_name(material_name):
     """Grabs raw material subname from standard format."""
     try:
         return material_name.split("__")[2]
-    except Exception:
+    except IndexError as exception:
         raise exceptions.BCryException(
             "Material naming layout does not match standard BCRY parameters!"
-        )
+        ) from exception
 
 
 def get_material_physic(material_name):
@@ -757,7 +757,7 @@ def is_valid_image(image):
     """Checks if a Blender Image object contains loaded pixels and file system paths."""
     try:
         return image and image.has_data and image.filepath
-    except Exception:
+    except (AttributeError, RuntimeError, ValueError, TypeError, OSError):
         return False
 
 

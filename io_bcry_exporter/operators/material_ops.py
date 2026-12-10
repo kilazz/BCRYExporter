@@ -1,8 +1,9 @@
+from typing import ClassVar
+
 # ------------------------------------------------------------------------------
 # Name:        operators/material_ops.py
 # Purpose:     All operator classes related to material setup and physical properties
 # ------------------------------------------------------------------------------
-
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
@@ -24,7 +25,7 @@ class BCRY_OT_add_material(bpy.types.Operator):
 
     bl_label = "Add Material to Node"
     bl_idname = "bcry.add_cry_material"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     material_name: StringProperty(name="Material")
 

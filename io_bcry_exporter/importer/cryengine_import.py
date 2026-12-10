@@ -19,7 +19,7 @@ from array import array
 from pathlib import Path
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 LOGGER = logging.getLogger("bcry.importer")
 if not LOGGER.handlers:
@@ -35,6 +35,28 @@ CDF_FILE = ""
 ASSET_ROOT = ""
 
 BLENDER_UNITS_PER_CRYENGINE_METER = 1.0
+
+# CryEngine AttachmentFlags from CryCommon/CryAnimation/IAttachment.h
+FLAGS_ATTACH_HIDE_ATTACHMENT = 1 << 0
+FLAGS_ATTACH_PHYSICALIZED_RAYS = 1 << 1
+FLAGS_ATTACH_PHYSICALIZED_COLLISIONS = 1 << 2
+FLAGS_ATTACH_SW_SKINNING = 1 << 3
+FLAGS_ATTACH_RENDER_ONLY_EXISTING_LOD = 1 << 4
+FLAGS_ATTACH_LINEAR_SKINNING = 1 << 5
+FLAGS_ATTACH_COMPUTE_SKINNING = 1 << 6
+FLAGS_ATTACH_EXCLUDE_FROM_NEAREST = 1 << 9
+FLAGS_ATTACH_HIDE_MAIN_PASS = 1 << 16
+FLAGS_ATTACH_HIDE_SHADOW_PASS = 1 << 17
+FLAGS_ATTACH_HIDE_RECURSION = 1 << 18
+
+CDF_ATTACHMENT_TYPES = (
+    "CA_BONE",
+    "CA_FACE",
+    "CA_SKIN",
+    "CA_PROX",
+    "CA_PROW",
+    "CA_VCLOTH",
+)
 
 CHUNK_COMPILED_BONES = 0x2000
 
@@ -1204,6 +1226,189 @@ def _cgf_world_matrix(node, nodes_by_id, world_matrices):
     return world_matrices[node["id"]]
 
 
+def _parse_cdf_vector(text, count, default):
+    if not text:
+        return tuple(default), False
+    try:
+        values = tuple(float(part) for part in text.split(","))
+    except ValueError:
+        return tuple(default), False
+    if len(values) < count or not all(math.isfinite(value) for value in values[:count]):
+        return tuple(default), False
+    return values[:count], True
+
+
+def _parse_cdf_int(text, default=0):
+    if not text:
+        return default
+    try:
+        return int(text, 0)
+    except ValueError:
+        return default
+
+
+def _cry_quaternion(values):
+    quaternion = Quaternion(tuple(values))
+    if quaternion.magnitude > 0.0:
+        quaternion.normalize()
+    return quaternion
+
+
+def _cry_transform(position, rotation_values):
+    matrix = _cry_quaternion(rotation_values).to_matrix().to_4x4()
+    matrix.translation = Vector(position) * BLENDER_UNITS_PER_CRYENGINE_METER
+    return matrix
+
+
+def _cry_bone_matrix(bones, bone_name):
+    wanted = bone_name.casefold()
+    for bone in bones:
+        if bone["name"].casefold() != wanted:
+            continue
+        values = bone["matrix"]
+        matrix = Matrix(
+            (
+                (values[0], values[1], values[2], values[3]),
+                (values[4], values[5], values[6], values[7]),
+                (values[8], values[9], values[10], values[11]),
+                (0.0, 0.0, 0.0, 1.0),
+            )
+        )
+        matrix.translation *= BLENDER_UNITS_PER_CRYENGINE_METER
+        return matrix
+    return None
+
+
+def _cdf_attachment_matrix(record, bones):
+    """CryEngine QuatT attachment transform in armature space."""
+    absolute = _cry_transform(record["position"], record["rotation"])
+    if record["type"] != "CA_BONE" or not record["bone_name"]:
+        return absolute
+
+    default_transform = _cry_bone_matrix(bones, record["bone_name"])
+    if default_transform is None:
+        LOGGER.warning(
+            "Attachment '%s' references missing bone '%s'",
+            record["name"],
+            record["bone_name"],
+        )
+        return absolute
+
+    relative = default_transform.inverted() @ absolute
+    translation = relative.translation.copy()
+    rotation = relative.to_quaternion()
+    if record["has_rel_position"]:
+        translation = Vector(record["rel_position"]) * BLENDER_UNITS_PER_CRYENGINE_METER
+    if record["has_rel_rotation"]:
+        rotation = _cry_quaternion(record["rel_rotation"])
+    relative = Matrix.Translation(translation) @ rotation.to_matrix().to_4x4()
+    return default_transform @ relative
+
+
+def _apply_cdf_attachment_metadata(attachment_object, record):
+    attachment_object["cryengine_attachment_name"] = record["name"]
+    attachment_object["cryengine_attachment_type"] = record["type"]
+    attachment_object["cryengine_bone_name"] = record["bone_name"]
+    attachment_object["cryengine_flags"] = record["flags"]
+    attachment_object["cryengine_position"] = tuple(record["position"])
+    attachment_object["cryengine_rotation_wxyz"] = tuple(record["rotation"])
+    if record["has_rel_position"]:
+        attachment_object["cryengine_rel_position"] = tuple(record["rel_position"])
+    if record["has_rel_rotation"]:
+        attachment_object["cryengine_rel_rotation_wxyz"] = tuple(record["rel_rotation"])
+    for key, value in record["raw"].items():
+        if key in (
+            "AName",
+            "Type",
+            "Binding",
+            "BoneName",
+            "Position",
+            "Rotation",
+            "RelPosition",
+            "RelRotation",
+            "Flags",
+        ):
+            continue
+        attachment_object[f"cryengine_cdf_{key}"] = value
+
+    flags = record["flags"]
+    hide = bool(flags & FLAGS_ATTACH_HIDE_ATTACHMENT)
+    attachment_object.hide_viewport = hide
+    attachment_object.hide_render = bool(
+        hide or flags & (FLAGS_ATTACH_HIDE_MAIN_PASS | FLAGS_ATTACH_HIDE_RECURSION)
+    )
+    if hasattr(attachment_object, "visible_shadow"):
+        attachment_object.visible_shadow = not bool(
+            flags & FLAGS_ATTACH_HIDE_SHADOW_PASS
+        )
+
+
+def _parent_cdf_attachment(attachment_object, armature, record):
+    """Parent to bone/face when possible, preserving the computed world matrix."""
+    target_matrix = attachment_object.matrix_world.copy()
+    bone_name = record["bone_name"]
+
+    if record["type"] == "CA_BONE" and bone_name and bone_name in armature.pose.bones:
+        bpy.ops.object.select_all(action="DESELECT")
+        attachment_object.select_set(True)
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        armature.data.bones.active = armature.data.bones[bone_name]
+        bpy.ops.object.parent_set(type="BONE", keep_transform=True, xmirror=False)
+        attachment_object.matrix_world = target_matrix
+        return
+    if record["type"] == "CA_FACE" and bone_name and bone_name in bpy.data.objects:
+        face_target = bpy.data.objects[bone_name]
+        if face_target.type == "MESH" and face_target.data.polygons:
+            bpy.ops.object.select_all(action="DESELECT")
+            attachment_object.select_set(True)
+            face_target.select_set(True)
+            bpy.context.view_layer.objects.active = face_target
+            bpy.ops.object.parent_set(type="FACE", keep_transform=True)
+            attachment_object.matrix_world = target_matrix
+            return
+
+    attachment_object.parent = armature
+    attachment_object.matrix_parent_inverse = armature.matrix_world.inverted()
+    attachment_object.matrix_world = target_matrix
+
+
+def _apply_cdf_attachment(
+    attachment_object, armature, bones, record, local_matrix=None
+):
+    """Apply CryEngine attachment transform, binding, flags and metadata."""
+    attachment_matrix = _cdf_attachment_matrix(record, bones)
+    source_matrix = local_matrix if local_matrix is not None else Matrix.Identity(4)
+    attachment_object.matrix_world = (
+        armature.matrix_world @ attachment_matrix @ source_matrix
+    )
+    _apply_cdf_attachment_metadata(attachment_object, record)
+    _parent_cdf_attachment(attachment_object, armature, record)
+
+
+def _create_cdf_attachment_empty(name, armature, bones, collection, record):
+    empty = bpy.data.objects.new(name, None)
+    empty.empty_display_type = "PLAIN_AXES"
+    empty.empty_display_size = 0.05
+    collection.objects.link(empty)
+    _apply_cdf_attachment(empty, armature, bones, record)
+    return empty
+
+
+def _attachment_materials(record, search_roots, fallback):
+    material_reference = record["material"]
+    if not material_reference:
+        return fallback
+    material_path = _resolve_mtl_path(
+        material_reference,
+        (Path(str(material_reference).replace("\\", "/")).with_suffix(".mtl"),),
+        search_roots,
+    )
+    if material_path is None:
+        return fallback
+    return _create_blender_materials(material_path, search_roots)
+
+
 def _cgf_chunk_index(chunks):
     return {
         entry[2]: (chunk_type, entry)
@@ -1427,7 +1632,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
         raise FileNotFoundError(f"CDF file does not exist: {cdf_path}")
 
     asset_root_path = Path(asset_root).expanduser().resolve() if asset_root else None
-    model_reference, attachments = _read_cdf(cdf_path)
+    model_reference, attachments = _read_cdf_attachment_records(cdf_path)
     if chr_path_override is None:
         chr_path = _resolve_asset(model_reference, cdf_path.parent, asset_root_path)
     else:
@@ -1447,16 +1652,32 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
     collection = _create_collection(cdf_path.stem)
     armature, bone_names = _create_armature(chr_path, bones, collection)
 
-    imported_meshes = []
-    for attachment_name, binding in attachments:
+    imported_objects = []
+    for record in attachments:
+        attachment_name = record["name"]
+        binding = record["binding"]
+        if not binding:
+            LOGGER.info(
+                "Creating attachment socket '%s' (%s) without binding",
+                attachment_name,
+                record["type"],
+            )
+            imported_objects.append(
+                _create_cdf_attachment_empty(
+                    attachment_name, armature, bones, collection, record
+                )
+            )
+            continue
+
         skin_path = _resolve_asset(binding, cdf_path.parent, asset_root_path)
         search_roots = [cdf_path.parent, skin_path.parent]
         if asset_root_path:
             search_roots.append(asset_root_path)
         search_roots.extend(cdf_path.parent.parents)
         search_roots.extend(skin_path.parent.parents)
+        extension = skin_path.suffix.casefold()
 
-        if skin_path.suffix.casefold() in (".cgf", ".cga"):
+        if extension in (".cgf", ".cga"):
             material_name = _compiled_material_name(_parse_chunks(skin_path))
             material_path = _resolve_mtl_path(
                 material_name,
@@ -1467,40 +1688,48 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
                 ),
                 search_roots,
             )
-            attachment_materials = (
+            fallback_materials = (
                 _create_blender_materials(material_path, search_roots)
                 if material_path
                 else []
             )
-            imported_meshes.extend(
-                _create_cgf_attachment(
-                    skin_path,
-                    attachment_name,
-                    armature,
-                    collection,
-                    attachment_materials,
-                )
+            attachment_materials = _attachment_materials(
+                record, search_roots, fallback_materials
             )
+            outputs = _create_cgf_attachment(
+                skin_path,
+                attachment_name,
+                armature,
+                collection,
+                attachment_materials,
+            )
+            for output in outputs:
+                local_matrix = output.matrix_world.copy()
+                _apply_cdf_attachment(output, armature, bones, record, local_matrix)
+            imported_objects.extend(outputs)
             continue
 
-        skin_data = _read_skin(skin_path)
-        material_name = skin_data[-1]
-        material_path = _resolve_mtl_path(
-            material_name,
-            (
-                skin_path.with_suffix(".mtl"),
-                chr_path.with_suffix(".mtl"),
-                cdf_path.with_suffix(".mtl"),
-            ),
-            search_roots,
-        )
-        skin_materials = (
-            _create_blender_materials(material_path, search_roots)
-            if material_path
-            else []
-        )
-        imported_meshes.append(
-            _create_skin_mesh(
+        if extension == ".skin":
+            skin_data = _read_skin(skin_path)
+            material_name = skin_data[-1]
+            material_path = _resolve_mtl_path(
+                material_name,
+                (
+                    skin_path.with_suffix(".mtl"),
+                    chr_path.with_suffix(".mtl"),
+                    cdf_path.with_suffix(".mtl"),
+                ),
+                search_roots,
+            )
+            fallback_materials = (
+                _create_blender_materials(material_path, search_roots)
+                if material_path
+                else []
+            )
+            skin_materials = _attachment_materials(
+                record, search_roots, fallback_materials
+            )
+            output = _create_skin_mesh(
                 skin_path,
                 attachment_name,
                 armature,
@@ -1509,19 +1738,32 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
                 skin_data,
                 skin_materials,
             )
+            _apply_cdf_attachment(output, armature, bones, record)
+            imported_objects.append(output)
+            continue
+
+        LOGGER.warning(
+            "Attachment '%s' binding type '%s' is not imported; keeping socket metadata",
+            attachment_name,
+            extension or "(none)",
+        )
+        imported_objects.append(
+            _create_cdf_attachment_empty(
+                attachment_name, armature, bones, collection, record
+            )
         )
 
     bpy.context.view_layer.objects.active = armature
     armature.select_set(True)
     print(
-        f"Imported CDF '{cdf_path}' with armature '{armature.name}' and {len(imported_meshes)} skin mesh object(s)."
+        f"Imported CDF '{cdf_path}' with armature '{armature.name}' and {len(imported_objects)} attachment object(s)."
     )
     LOGGER.info(
-        "Import completed successfully: %d bones, %d skin attachments",
+        "Import completed successfully: %d bones, %d attachments",
         len(bones),
-        len(imported_meshes),
+        len(imported_objects),
     )
-    return armature, imported_meshes
+    return armature, imported_objects
 
 
 def _create_cgf_attachment(path, attachment_name, armature, collection, materials=()):
@@ -2195,7 +2437,71 @@ def _create_armature(chr_path, bones, collection):
     return armature, [bone["name"] for bone in bones]
 
 
+def _read_cdf_attachment_records(cdf_path):
+    """Read CDF model plus full CryEngine attachment metadata."""
+    LOGGER.info("Parsing CDF: %s", cdf_path)
+    try:
+        root = ET.parse(str(cdf_path)).getroot()
+    except (ET.ParseError, OSError) as exc:
+        LOGGER.exception("Unable to parse CDF XML")
+        raise RuntimeError(f"Could not read CDF '{cdf_path}': {exc}") from exc
+
+    model = root.find("./Model")
+    if model is None or not model.get("File"):
+        raise RuntimeError(f"CDF has no Model File reference: {cdf_path}")
+    model_reference = model.get("File").strip()
+
+    records = []
+    attachment_list = root.find("./AttachmentList")
+    if attachment_list is not None:
+        for attachment in attachment_list.findall("./Attachment"):
+            raw = dict(attachment.attrib)
+            binding = raw.get("Binding", "").strip()
+            attachment_type = raw.get("Type", "CA_BONE").strip()
+            if attachment_type not in CDF_ATTACHMENT_TYPES:
+                attachment_type = "CA_INVALID"
+            position, _ = _parse_cdf_vector(raw.get("Position"), 3, (0.0, 0.0, 0.0))
+            rotation, _ = _parse_cdf_vector(
+                raw.get("Rotation"), 4, (1.0, 0.0, 0.0, 0.0)
+            )
+            rel_position, has_rel_position = _parse_cdf_vector(
+                raw.get("RelPosition"), 3, (0.0, 0.0, 0.0)
+            )
+            rel_rotation, has_rel_rotation = _parse_cdf_vector(
+                raw.get("RelRotation"), 4, (1.0, 0.0, 0.0, 0.0)
+            )
+            material_lods = {
+                f"MaterialLOD{index}": raw.get(f"MaterialLOD{index}", "").strip()
+                for index in range(6)
+            }
+            records.append(
+                {
+                    "name": raw.get("AName", "Attachment").strip() or "Attachment",
+                    "binding": binding,
+                    "type": attachment_type,
+                    "bone_name": raw.get("BoneName", "").strip(),
+                    "position": position,
+                    "rotation": rotation,
+                    "rel_position": rel_position,
+                    "rel_rotation": rel_rotation,
+                    "has_rel_position": has_rel_position,
+                    "has_rel_rotation": has_rel_rotation,
+                    "flags": _parse_cdf_int(raw.get("Flags"), 0),
+                    "material": raw.get("Material", "").strip(),
+                    "material_lods": material_lods,
+                    "sim_binding": raw.get("simBinding", "").strip(),
+                    "proxy_params": raw.get("ProxyParams", "").strip(),
+                    "proxy_purpose": raw.get("ProxyPurpose", "").strip(),
+                    "raw": raw,
+                }
+            )
+    LOGGER.info("CDF model reference: %s", model_reference)
+    LOGGER.info("CDF attachments: %d", len(records))
+    return model_reference, records
+
+
 def _read_cdf(cdf_path):
+    """Compatibility accessor returning model and (name, binding) pairs."""
     LOGGER.info("Parsing CDF: %s", cdf_path)
     try:
         root = ET.parse(str(cdf_path)).getroot()

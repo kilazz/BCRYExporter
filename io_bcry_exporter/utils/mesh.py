@@ -29,7 +29,7 @@ def get_bmesh(object_, apply_modifiers=False):
         bmesh_ = bmesh.new()
         bmesh_.from_mesh(mesh)
         return bmesh_
-    except Exception:
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError):
         if bmesh_ is not None:
             bmesh_.free()
         if mesh_owner is not None:

@@ -45,6 +45,8 @@ Character/SKIN LODs are **independent `_LODx` export nodes**, `x` numeric: `X`, 
 
 Use **Import CryEngine Asset** in N-panel or file browser. Optional **Asset Root** resolves game-relative paths. Sample: `examples/Player SDK/`. `.skin` can find sibling `X.chr`; `X_LODn.skin` can reuse `X.chr`.
 
+CDF imports all attachment types as objects or metadata sockets: `CA_BONE`, `CA_FACE`, `CA_SKIN`, `CA_PROX`, `CA_PROW`, `CA_VCLOTH`. Rest-pose `Position`, `Rotation` (`w,x,y,z`), `RelPosition`, `RelRotation`, `BoneName`, `Flags` and XML attributes are applied/preserved. `CA_BONE` is bone-parented; `CA_SKIN` keeps armature skinning; `Material` overrides are resolved. Physics/cloth simulation and animated `CA_FACE` projection are not simulated.
+
 ## Compatibility
 
 **Blender 5.2 LTS only.** Older Blender APIs were removed. Blender-version compatibility is separate from CryEngine **Legacy RC** support. Blender COLLADA operator availability is not required; BCRY writes DAE itself.
@@ -56,6 +58,7 @@ Tested headless on Blender **5.2.2 LTS**. Full upstream history: `BCry_Exporter_
 ```sh
 blender -b --factory-startup --python tests/blender_max_plugin_tools.py
 blender -b --factory-startup --python tests/blender_cryengine_import.py
+blender -b --factory-startup --python tests/blender_cryengine_rc.py
 python -m ruff check .
 python -m compileall io_bcry_exporter tests
 ```

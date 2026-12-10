@@ -1,8 +1,9 @@
+from typing import ClassVar
+
 # ------------------------------------------------------------------------------
 # Name:        ui/panels.py
 # Purpose:     All N-panel (sidebar) classes for the 3D Viewport
 # ------------------------------------------------------------------------------
-
 import bpy
 
 # Import the core module to access our custom icons dictionary later
@@ -15,7 +16,7 @@ class View3DPanel:
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "BCry Exporter"
-    bl_options = {"DEFAULT_CLOSED"}
+    bl_options: ClassVar[set[str]] = {"DEFAULT_CLOSED"}
 
 
 class BCRY_PT_export_utilities_panel(View3DPanel, bpy.types.Panel):

@@ -2,9 +2,9 @@
 # Name:        operators/export_ops.py
 # Purpose:     All operator classes related to configuration and export actions
 # ------------------------------------------------------------------------------
-
 import os
 import os.path
+from typing import ClassVar
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
@@ -92,7 +92,7 @@ class BCRY_OT_save_bcry_configuration(bpy.types.Operator):
 
     bl_label = "Save Config File"
     bl_idname = "bcry.config_save"
-    bl_options = {"REGISTER"}
+    bl_options: ClassVar[set[str]] = {"REGISTER"}
 
     @classmethod
     def poll(cls, context):
@@ -108,7 +108,7 @@ class BCRY_OT_add_cry_export_node(bpy.types.Operator):
 
     bl_label = "Add Export Node"
     bl_idname = "bcry.add_cry_export_node"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     node_type: EnumProperty(
         name="Type",
@@ -181,7 +181,7 @@ class BCRY_OT_add_cry_animation_node(bpy.types.Operator):
 
     bl_label = "Add Animation Node"
     bl_idname = "bcry.add_cry_animation_node"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     node_type: EnumProperty(
         name="Type",
@@ -394,7 +394,7 @@ class BCRY_OT_selected_to_cry_export_nodes(bpy.types.Operator):
 
     bl_label = "Nodes from Object Names"
     bl_idname = "bcry.selected_to_cry_export_nodes"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         selected = bpy.context.selected_objects
@@ -804,7 +804,7 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
 
     bl_label = "Quick Export to CryEngine"
     bl_idname = "bcry.export_to_game_quick"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
     filename_ext = ".dae"
     filter_glob: StringProperty(default="*.dae", options={"HIDDEN"})
 

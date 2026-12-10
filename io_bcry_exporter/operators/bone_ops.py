@@ -2,8 +2,8 @@
 # Name:        operators/bone_ops.py
 # Purpose:     All operator classes related to bone and armature operations
 # ------------------------------------------------------------------------------
-
 import math
+from typing import ClassVar
 
 import bmesh
 import bpy
@@ -181,7 +181,7 @@ class BCRY_OT_add_root_bone(bpy.types.Operator):
 
     bl_label = "Add Root Bone"
     bl_idname = "bcry.add_root_bone"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     forward_direction: EnumProperty(
         name="Forward Direction",
@@ -301,7 +301,7 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
 
     bl_label = "Add Locator Locomotion"
     bl_idname = "bcry.add_locator_locomotion"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     forward_direction: EnumProperty(
         name="Forward Direction",
@@ -488,7 +488,7 @@ class BCRY_OT_add_primitive_mesh(bpy.types.Operator):
 
     bl_label = "Add Primitive Mesh"
     bl_idname = "bcry.add_primitive_mesh"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     root_bone: StringProperty(
         name="Root Bone",
@@ -588,7 +588,7 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
 
     bl_label = "Smart Physicalize Skeleton"
     bl_idname = "bcry.physicalize_skeleton"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     use_smart_radius: BoolProperty(
         name="Smart Skin-Based Radius",
@@ -1053,7 +1053,7 @@ class BCRY_OT_clear_skeleton_physics(bpy.types.Operator):
 
     bl_label = "Clear Skeleton Physics"
     bl_idname = "bcry.clear_skeleton_physics"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     physic_skeleton: BoolProperty(
         name="Remove Physic Skeleton",
@@ -1117,7 +1117,7 @@ class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
 
     bl_label = "Fix Bone Orientations"
     bl_idname = "bcry.fix_bone_orientations"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         armatures = [obj for obj in context.selected_objects if obj.type == "ARMATURE"]
@@ -1157,7 +1157,7 @@ class BCRY_OT_prepare_biped_skeleton(bpy.types.Operator):
 
     bl_label = "Prepare Biped Skeleton"
     bl_idname = "bcry.prepare_biped_skeleton"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def get_corrected_bone_name(self, old_name):
         if not old_name.startswith(("Bip01_", "Bip01__")):

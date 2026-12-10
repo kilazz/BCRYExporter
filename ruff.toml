@@ -1,7 +1,2 @@
 [lint]
-ignore = [
-    # Blender registers mutable property objects at class scope.
-    "RUF012",
-    # Blender, CryEngine RC, shader and disk boundaries intentionally log and continue.
-    "BLE001",
-]
+# No project-wide Ruff exceptions.

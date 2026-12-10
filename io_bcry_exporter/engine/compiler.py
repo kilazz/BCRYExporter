@@ -84,7 +84,7 @@ class RCInstance:
                 # Map temporary path to the final destination path
                 prepared_files[temp_tiff_path] = tiff_image_absolute_path
 
-            except Exception as e:
+            except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as e:
                 bcPrint(f"Failed to prepare image {image.name} for RC: {e}", "warning")
 
         # 2. Run the Resource Compiler synchronously so failures reach the caller.
@@ -404,7 +404,7 @@ class _TIFConverter:
             bcPrint(f"Moving tmp image: {tmp_image!r} to {dest_image!r}", "debug")
             try:
                 shutil.move(tmp_image, dest_image)
-            except Exception as e:
+            except OSError as e:
                 bcPrint(f"Failed to move TIF: {e}", "warning")
 
     def __remove_tmp_files(self):

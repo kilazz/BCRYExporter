@@ -2,9 +2,9 @@
 # Name:        operators/max_plugin_tools/flow_paint.py
 # Purpose:     Blender FlowPaint operator matching MaxPluginTools controls
 # ------------------------------------------------------------------------------
-
 import math
 from contextlib import suppress
+from typing import ClassVar
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty
@@ -68,7 +68,7 @@ def _flow_draw():
     try:
         import gpu
         from gpu_extras.batch import batch_for_shader
-    except Exception:
+    except ImportError:
         return
 
     mesh.calc_tangents()
@@ -95,7 +95,7 @@ def _flow_draw():
             else:
                 direction = Vector((0.0, 0.0, 0.0))
             positions.extend((tuple(start), tuple(start + direction * display_length)))
-    with suppress(Exception):
+    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
         mesh.free_tangents()
     if not positions:
         return
@@ -106,12 +106,12 @@ def _flow_draw():
     shader.uniform_float("color", color)
     try:
         old_blend = gpu.state.blend_get()
-    except Exception:
+    except (RuntimeError, ValueError, TypeError, AttributeError):
         old_blend = None
-    with suppress(Exception):
+    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
         gpu.state.blend_set("ALPHA")
     batch.draw(shader)
-    with suppress(Exception):
+    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
         if old_blend is not None:
             gpu.state.blend_set(old_blend)
 
@@ -125,7 +125,7 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
 
     bl_label = "FlowPaint"
     bl_idname = "bcry.flow_paint_full"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     brush_size: FloatProperty(name="Brush Size", default=0.2, min=0.01, max=5.0)
     brush_strength: FloatProperty(name="Strength", default=0.5, min=0.01, max=1.0)
@@ -159,7 +159,7 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         mesh = self.obj.data
         try:
             mesh.calc_tangents()
-        except Exception as exc:
+        except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
             self.report({"WARNING"}, f"Need UV map for correct flow painting: {exc}")
         color_layer = _get_flow_layer(mesh)
         self.color_layer_name = color_layer.name
@@ -188,7 +188,7 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         if self.prev_mode != "OBJECT":
             bpy.ops.object.mode_set(mode=self.prev_mode)
         if self.obj and self.obj.data:
-            with suppress(Exception):
+            with suppress(RuntimeError, ValueError, TypeError, AttributeError):
                 self.obj.data.free_tangents()
         _FLOW_PAINT_VIEWPORT.hide()
         _FLOW_PAINT_VIEWPORT.tag_redraw()
@@ -359,7 +359,7 @@ class BCRY_OT_flow_paint_options(bpy.types.Operator):
 
     bl_label = "PaintOptions"
     bl_idname = "bcry.flow_paint_options"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     brush_size: FloatProperty(name="Brush Size", default=0.2, min=0.01, max=5.0)
     brush_strength: FloatProperty(name="Strength", default=0.5, min=0.01, max=1.0)

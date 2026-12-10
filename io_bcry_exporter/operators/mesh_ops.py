@@ -2,8 +2,8 @@
 # Name:        operators/mesh_ops.py
 # Purpose:     All operator classes related to geometry, decals, flowmap and mesh edits
 # ------------------------------------------------------------------------------
-
 import math
+from typing import ClassVar
 
 import bpy
 import mathutils
@@ -20,7 +20,7 @@ class BCRY_OT_apply_transforms(bpy.types.Operator):
 
     bl_label = "Apply Transforms"
     bl_idname = "bcry.apply_transforms"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     loc: BoolProperty(name="Location", default=False)
     rot: BoolProperty(name="Rotation", default=True)
@@ -51,7 +51,7 @@ class BCRY_OT_feet_on_floor(bpy.types.Operator):
 
     bl_label = "Feet on Floor"
     bl_idname = "bcry.feet_on_floor"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     z_offset: FloatProperty(
         name="Z Offset",
@@ -92,7 +92,7 @@ class BCRY_OT_generate_lods(bpy.types.Operator):
 
     bl_label = "Generate LOD Meshes"
     bl_idname = "bcry.generate_lod_meshes"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     lod_count: IntProperty(
         name="LOD Count",
@@ -441,7 +441,7 @@ class BCRY_OT_create_decal(bpy.types.Operator):
 
     bl_label = "Create Decal"
     bl_idname = "bcry.create_decal"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     projection_anglecutoff: bpy.props.FloatProperty(
         name="Angle Cutoff",
@@ -503,7 +503,7 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
 
     bl_label = "Flow Paint Tool"
     bl_idname = "bcry.flow_paint"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     brush_size: bpy.props.FloatProperty(
         name="Brush Size", default=0.2, min=0.01, max=5.0
@@ -534,7 +534,7 @@ class BCRY_OT_bake_abnormals(bpy.types.Operator):
 
     bl_label = "Assign Abnormal Group"
     bl_idname = "bcry.assign_abnormal_group"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     group_type: EnumProperty(
         name="Abnormal Group",

@@ -2,9 +2,9 @@
 # Name:        operators/max_plugin_tools/super_array.py
 # Purpose:     Blender port of CryEngine MaxPluginTools SuperArray
 # ------------------------------------------------------------------------------
-
 import math
 import random
+from typing import ClassVar
 
 import bpy
 from bpy.props import (
@@ -105,7 +105,7 @@ class BCRY_OT_super_array(bpy.types.Operator):
 
     bl_label = "SuperArray"
     bl_idname = "bcry.super_array"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     copy_type: EnumProperty(
         name="Copies",

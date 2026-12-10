@@ -2,9 +2,9 @@
 # Name:        operators/import_ops.py
 # Purpose:     Import CryEngine CDF/CGA/CGF/CHR/SKIN assets into Blender
 # ------------------------------------------------------------------------------
-
 import struct
 from pathlib import Path
+from typing import ClassVar
 
 import bpy
 from bpy.props import StringProperty
@@ -19,7 +19,7 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
 
     bl_label = "Import CryEngine Asset"
     bl_idname = "bcry.import_cryengine_asset"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     filename_ext = ".cdf"
     filter_glob: StringProperty(

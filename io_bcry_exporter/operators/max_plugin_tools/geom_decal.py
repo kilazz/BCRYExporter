@@ -2,8 +2,8 @@
 # Name:        operators/max_plugin_tools/geom_decal.py
 # Purpose:     Blender port of CryEngine MaxPluginTools GeomDecal
 # ------------------------------------------------------------------------------
-
 import math
+from typing import ClassVar
 
 import bmesh
 import bpy
@@ -129,7 +129,7 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
 
     bl_label = "GeomDecal"
     bl_idname = "bcry.geom_decal"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     projection_anglecutoff: FloatProperty(
         name="Angle Cutoff", default=90.0, min=0.0, max=90.0

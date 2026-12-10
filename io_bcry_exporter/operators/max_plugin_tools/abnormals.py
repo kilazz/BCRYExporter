@@ -2,9 +2,9 @@
 # Name:        operators/max_plugin_tools/abnormals.py
 # Purpose:     Blender port of CryEngine MaxPluginTools abNormals / Abnormals
 # ------------------------------------------------------------------------------
-
 import math
 from contextlib import suppress
+from typing import ClassVar
 
 import bmesh
 import bpy
@@ -77,7 +77,7 @@ def _abnormals_draw():
     try:
         import gpu
         from gpu_extras.batch import batch_for_shader
-    except Exception:
+    except ImportError:
         return
 
     mesh.calc_loop_triangles()
@@ -100,13 +100,13 @@ def _abnormals_draw():
     opacity = max(0.0, min(1.0, float(_ABNORMALS_OVERLAY["opacity"])))
     try:
         old_depth_test = gpu.state.depth_test_get()
-    except Exception:
+    except (RuntimeError, ValueError, TypeError, AttributeError):
         old_depth_test = None
     try:
         old_blend = gpu.state.blend_get()
-    except Exception:
+    except (RuntimeError, ValueError, TypeError, AttributeError):
         old_blend = None
-    with suppress(Exception):
+    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
         gpu.state.depth_test_set("LESS_EQUAL")
         gpu.state.blend_set("ALPHA")
     for group_index, positions in enumerate(batches):
@@ -118,7 +118,7 @@ def _abnormals_draw():
         shader.bind()
         shader.uniform_float("color", color)
         batch.draw(shader)
-    with suppress(Exception):
+    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
         if old_depth_test is not None:
             gpu.state.depth_test_set(old_depth_test)
         if old_blend is not None:
@@ -339,7 +339,7 @@ class BCRY_OT_abnormals(bpy.types.Operator):
 
     bl_label = "Abnormals"
     bl_idname = "bcry.abnormals"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     group_type: EnumProperty(
         name="Abnormal Group",
@@ -560,7 +560,7 @@ class BCRY_OT_select_abnormal_group(bpy.types.Operator):
 
     bl_label = "Select Abnormal Group"
     bl_idname = "bcry.select_abnormal_group"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     group_type: EnumProperty(
         name="Abnormal Group",
@@ -620,7 +620,7 @@ def shutdown():
     _ABNORMALS_OVERLAY["show"] = False
     while _ADDON_KEYMAPS:
         keymap, item = _ADDON_KEYMAPS.pop()
-        with suppress(Exception):
+        with suppress(RuntimeError, ValueError, TypeError, AttributeError):
             keymap.keymap_items.remove(item)
 
 

@@ -5,6 +5,8 @@
 
 import json
 import os
+import pickle
+from typing import ClassVar
 
 import bpy
 
@@ -26,7 +28,7 @@ class __Configuration:
     _CONFIG_FILEPATH = os.path.join(_CONFIG_PATH, _CONFIG_FILENAME)
 
     # Dictionary containing all default configurable key-value pairs
-    _DEFAULT_CONFIGURATION = {
+    _DEFAULT_CONFIGURATION: ClassVar[dict[str, object]] = {
         "RC_PATH": r"",
         "TEXTURE_RC_PATH": r"",
         "GAME_DIR": r"",
@@ -115,7 +117,7 @@ class __Configuration:
 
                 bcPrint(f"Saved {self._CONFIG_FILEPATH}")
 
-            except Exception as e:
+            except OSError as e:
                 bcPrint(f"[IO] Can not write {self._CONFIG_FILEPATH!r}: {e}", "error")
 
         else:
@@ -134,14 +136,20 @@ class __Configuration:
         legacy_path = os.path.join(self._CONFIG_PATH, "bcry.cfg")
         if os.path.isfile(legacy_path):
             try:
-                import pickle
-
                 with open(legacy_path, "rb") as f:
                     legacy_data = pickle.load(f)
                     new_configuration.update(legacy_data)
                     bcPrint("Legacy configuration (.cfg) migrated to JSON format.")
                 os.remove(legacy_path)
-            except Exception as e:
+            except (
+                OSError,
+                EOFError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                ImportError,
+                pickle.UnpicklingError,
+            ) as e:
                 bcPrint(f"[IO] Failed to migrate legacy configuration: {e}", "warning")
 
         if os.path.isfile(self._CONFIG_FILEPATH):
@@ -149,7 +157,7 @@ class __Configuration:
                 with open(self._CONFIG_FILEPATH, encoding="utf-8") as f:
                     new_configuration.update(json.load(f))
                     bcPrint("Configuration file loaded.")
-            except Exception as e:
+            except (OSError, ValueError, TypeError) as e:
                 bcPrint(f"[IO] Can not read {self._CONFIG_FILEPATH!r}: {e}", "error")
 
         return new_configuration

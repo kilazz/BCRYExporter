@@ -120,10 +120,10 @@ def fix_weights():
         try:
             with bpy.context.temp_override(**override_ctx):
                 bpy.ops.object.vertex_group_normalize_all(lock_active=False)
-        except Exception as e:
+        except (RuntimeError, ValueError, TypeError, AttributeError) as e:
             raise exceptions.BCryException(
                 f"Failed to normalize weights. Please fix weightless vertices: {e}"
-            )
+            ) from e
 
     bcPrint("Rig weights normalized.")
 
@@ -541,7 +541,13 @@ def get_animation_node_range(object_, node_name, initial_start, initial_end):
                 raise exceptions.MarkersNotFound()
         else:
             return start_frame, end_frame
-    except Exception as e:
+    except (
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        exceptions.MarkersNotFound,
+    ) as e:
         bcPrint(
             f"Range lookup failed for '{node_name}': {e}. Using timeline default.",
             "warning",
