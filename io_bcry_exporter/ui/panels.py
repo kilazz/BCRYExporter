@@ -51,6 +51,18 @@ class BCRY_PT_export_utilities_panel(View3DPanel, bpy.types.Panel):
         col.operator("bcry.feet_on_floor", text="Feet On Floor", icon="ARMATURE_DATA")
 
 
+class BCRY_PT_import_utilities_panel(View3DPanel, bpy.types.Panel):
+    bl_label = "Import Utilities"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator(
+            "bcry.import_cryengine_asset",
+            text="Import CryEngine Asset",
+            icon="IMPORT",
+        )
+
+
 class BCRY_PT_cry_utilities_panel(View3DPanel, bpy.types.Panel):
     bl_label = "Cry Utilities"
 

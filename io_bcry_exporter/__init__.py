@@ -51,11 +51,12 @@ if "bpy" in locals():
     import importlib
 
     # Explicitly import modules before reloading them to prevent NameError
-    from . import core, utils, engine, exporter, operators, ui
+    from . import core, utils, engine, importer, exporter, operators, ui
 
     importlib.reload(core)
     importlib.reload(utils)
     importlib.reload(engine)
+    importlib.reload(importer)
     importlib.reload(exporter)
     importlib.reload(operators)
     importlib.reload(ui)
@@ -63,7 +64,7 @@ else:
     import bpy  # noqa: F401
 
     # Initial import of our modular packages
-    from . import core, utils, engine, exporter, operators, ui
+    from . import core, utils, engine, importer, exporter, operators, ui
 
 # Order matters! Core and Utils must be registered before Operators and UI.
 # E.g., UI panels depend on Scene properties registered in Core/Operators.
@@ -71,6 +72,7 @@ modules = (
     core,
     utils,
     engine,
+    importer,
     exporter,
     operators,
     ui,

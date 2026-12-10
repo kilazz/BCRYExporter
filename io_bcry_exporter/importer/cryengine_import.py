@@ -1,0 +1,1999 @@
+# ------------------------------------------------------------------------------
+# Name:        importer/cryengine_import.py
+# Purpose:     CryEngine CDF/CGA/CGF/CHR/SKIN asset importer (chunk reader,
+#              armatures, skins, MTL materials and DDS textures)
+#
+# Derived from the standalone CryEngine CDF importer script (F:\update-2_2.txt).
+# NOTE: the source script has no license header; review licensing before
+# distributing this add-on.
+# ------------------------------------------------------------------------------
+
+import logging
+import math
+import struct
+import sys
+import tempfile
+import uuid
+import xml.etree.ElementTree as ET
+from array import array
+from pathlib import Path
+
+import bpy
+from mathutils import Matrix, Vector
+
+LOGGER = logging.getLogger("bcry.importer")
+if not LOGGER.handlers:
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))
+    LOGGER.addHandler(_handler)
+LOGGER.setLevel(logging.DEBUG)
+
+CDF_FILE = ""
+
+ASSET_ROOT = ""
+
+BLENDER_UNITS_PER_CRYENGINE_METER = 1.0
+
+CHUNK_COMPILED_BONES = 0x2000
+
+CHUNK_COMPILED_FACES = 0x2004
+
+CHUNK_COMPILED_SKIN_VERTICES = 0x2005
+
+CHUNK_COMPILED_EXT2INT_MAP = 0x2006
+
+CHUNK_MESH = 0x1000
+
+CHUNK_NODE = 0x100B
+
+CHUNK_MTL_NAME = 0x1014
+
+CHUNK_DATA_STREAM = 0x1016
+
+CHUNK_MESH_SUBSETS = 0x1017
+
+CGF_STREAM_POSITIONS = 0
+
+CGF_STREAM_NORMALS = 1
+
+CGF_STREAM_TEXCOORDS = 2
+
+CGF_STREAM_INDICES = 5
+
+CGF_STREAM_BONEMAPPING = 9
+
+CGF_STREAM_P3S_C4B_T2S = 14
+
+COMPILED_BONE_HEADER_SIZE = 32
+
+COMPILED_SKIN_VERTEX_HEADER_SIZE = 32
+
+COMPILED_BONE_SIZE = 584
+
+COMPILED_SKIN_VERTEX_SIZE = 64
+
+MESH_CHUNK_SIZE = 264
+
+NODE_CHUNK_HEADER_SIZE = 204
+
+STREAM_CHUNK_HEADER_SIZE = 24
+
+MAX_SKIN_BONES = 65534
+
+MAX_SKIN_VERTICES = 65535
+
+MAX_SKIN_SUBMATERIALS = 128
+
+CRY_PHYS_GEOM_TYPE_DEFAULT = 0x1000
+
+MESH_IS_EMPTY = 0x0001
+
+TEXTURE_EXTENSIONS = (".tif", ".tiff", ".dds", ".png", ".jpg", ".jpeg", ".tga")
+
+_MATERIAL_IMAGE_CACHE = {}
+
+def import_cga(cga_file, asset_root=None):
+    """Import CGA geometry using the shared CGF chunk mesh representation."""
+    return import_cgf(cga_file, asset_root)
+
+
+def import_cgf(cgf_file, asset_root=None):
+    cgf_path = Path(cgf_file).expanduser().resolve()
+    _configure_file_logging(cgf_path)
+    LOGGER.info("=" * 72)
+    asset_type = cgf_path.suffix[1:].upper()
+    if asset_type not in ("CGA", "CGF"):
+        asset_type = "CGF"
+    LOGGER.info("Starting CryEngine %s import", asset_type)
+    LOGGER.info("%s path: %s", asset_type, cgf_path)
+    if not cgf_path.is_file():
+        LOGGER.error("%s file does not exist: %s", asset_type, cgf_path)
+        raise FileNotFoundError(
+            "{} file does not exist: {}".format(asset_type, cgf_path)
+        )
+
+    imported_meshes, material_reference = _read_cgf(cgf_path)
+    search_roots = [cgf_path.parent]
+    if asset_root:
+        search_roots.append(Path(asset_root).expanduser().resolve())
+    search_roots.extend(cgf_path.parent.parents)
+    mtl_path = _resolve_mtl_path(
+        material_reference,
+        (cgf_path.with_suffix(".mtl"),),
+        search_roots,
+    )
+    materials = (
+        _create_blender_materials(mtl_path, search_roots)
+        if mtl_path else []
+    )
+    if not materials:
+        LOGGER.warning("No matching MTL materials were loaded for %s", cgf_path)
+    collection = _create_collection(cgf_path.stem)
+    mesh_objects = []
+    for node_name, mesh_content, world_matrix in imported_meshes:
+        vertices, faces, uvs, face_material_ids = mesh_content
+        transformed_vertices = []
+        for vertex in vertices:
+            transformed = world_matrix @ Vector((*vertex, 1.0))
+            transformed_vertices.append(tuple(transformed[:3]))
+        mesh_data = bpy.data.meshes.new(node_name + "_Mesh")
+        mesh_data.from_pydata(transformed_vertices, [], faces)
+        mesh_data.update()
+        for material in materials:
+            mesh_data.materials.append(material)
+        if uvs is not None:
+            uv_layer = mesh_data.uv_layers.new(name="UVMap")
+            for polygon, face in zip(mesh_data.polygons, faces):
+                for loop_index, vertex_index in zip(polygon.loop_indices, face):
+                    uv_layer.data[loop_index].uv = uvs[vertex_index]
+        for polygon, material_id in zip(mesh_data.polygons, face_material_ids):
+            if materials and 0 <= material_id < len(materials):
+                polygon.material_index = material_id
+            elif materials and material_id != 0:
+                LOGGER.warning(
+                    "Mesh '%s' references material slot %d, but its MTL has %d "
+                    "material(s); using slot 0",
+                    node_name, material_id, len(materials)
+                )
+                polygon.material_index = 0
+        mesh_object = bpy.data.objects.new(node_name, mesh_data)
+        collection.objects.link(mesh_object)
+        mesh_objects.append(mesh_object)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for mesh_object in mesh_objects:
+        mesh_object.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_objects[0]
+    print("Imported {} '{}' with {} mesh object(s).".format(
+        asset_type, cgf_path, len(mesh_objects)
+    ))
+    LOGGER.info("%s import completed successfully: %d mesh object(s)",
+                asset_type, len(mesh_objects))
+    return mesh_objects
+
+
+def _create_blender_materials(mtl_path, search_roots=()):
+    definitions = _read_mtl(mtl_path)
+    return [
+        _create_blender_material(definition, mtl_path, search_roots)
+        for definition in definitions
+    ]
+
+
+def _create_blender_material(definition, mtl_path, search_roots):
+    material = bpy.data.materials.new(definition["name"])
+    material.diffuse_color = (*definition["diffuse"], definition["opacity"])
+    material["cryengine_shader"] = definition["shader"] or "Illum"
+    material.use_nodes = True
+    node_tree = material.node_tree
+    node_tree.nodes.clear()
+    output = node_tree.nodes.new("ShaderNodeOutputMaterial")
+    shader = node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+    shader.location = (300, 0)
+    output.location = (600, 0)
+    node_tree.links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+    _set_node_input(shader, ("Base Color",), (*definition["diffuse"], 1.0))
+    _set_node_input(shader, ("Alpha",), definition["opacity"])
+    roughness = math.sqrt(2.0 / (max(definition["shininess"], 0.0) + 2.0))
+    _set_node_input(shader, ("Roughness",), min(max(roughness, 0.0), 1.0))
+    _set_node_input(
+        shader, ("Emission Color", "Emission"), (*definition["emissive"], 1.0)
+    )
+    if definition["opacity"] < 1.0 or any(
+        name.casefold() in ("opacity", "alpha")
+        for name, _ in definition["textures"]
+    ):
+        if hasattr(material, "surface_render_method"):
+            material.surface_render_method = "DITHERED"
+        elif hasattr(material, "blend_method"):
+            material.blend_method = "BLEND"
+    uv_node = node_tree.nodes.new("ShaderNodeTexCoord")
+    uv_node.location = (-900, 0)
+    diffuse_texture_nodes = []
+    detail_texture_nodes = []
+
+    for index, (map_name, reference) in enumerate(definition["textures"]):
+        texture_path = _resolve_material_texture(reference, mtl_path, search_roots)
+        if texture_path is None:
+            continue
+        normalized_map = map_name.casefold().replace("_", "")
+        color_space = (
+            "sRGB" if normalized_map in ("diffuse", "emissive", "emittance")
+            else "Non-Color"
+        )
+        try:
+            image = _load_material_image(texture_path, color_space)
+        except RuntimeError:
+            LOGGER.exception(
+                "Skipping unsupported texture '%s' in material '%s'",
+                texture_path, definition["name"]
+            )
+            continue
+        texture_node = node_tree.nodes.new("ShaderNodeTexImage")
+        texture_node.image = image
+        texture_node.label = "{} ({})".format(map_name, texture_path.name)
+        texture_node["cryengine_texture_map"] = map_name
+        texture_node["cryengine_texture_reference"] = reference
+        texture_node["cryengine_texture_suffix"] = _cryengine_texture_suffix(
+            map_name, reference, texture_path.name
+        )
+        texture_node.location = (-650, 300 - index * 260)
+        node_tree.links.new(uv_node.outputs["UV"], texture_node.inputs["Vector"])
+        color_output = texture_node.outputs["Color"]
+
+        if normalized_map in ("diffuse", "albedo", "basecolor"):
+            diffuse_texture_nodes.append(color_output)
+        elif normalized_map == "detail":
+            detail_texture_nodes.append(color_output)
+        elif normalized_map in ("bumpmap", "normalmap", "normal"):
+            normal_node = node_tree.nodes.new("ShaderNodeNormalMap")
+            normal_node.location = (-300, 300 - index * 260)
+            node_tree.links.new(color_output, normal_node.inputs["Color"])
+            node_tree.links.new(normal_node.outputs["Normal"], shader.inputs["Normal"])
+        elif normalized_map in ("specular", "spec"):
+            grayscale = node_tree.nodes.new("ShaderNodeRGBToBW")
+            grayscale.location = (-300, 300 - index * 260)
+            node_tree.links.new(color_output, grayscale.inputs["Color"])
+            for socket_name in ("Specular IOR Level", "Specular"):
+                socket = shader.inputs.get(socket_name)
+                if socket is not None:
+                    node_tree.links.new(grayscale.outputs["Val"], socket)
+                    break
+        elif normalized_map in ("opacity", "alpha"):
+            node_tree.links.new(texture_node.outputs["Alpha"], shader.inputs["Alpha"])
+        elif normalized_map in ("emissive", "emittance"):
+            emission_socket = shader.inputs.get("Emission Color")
+            if emission_socket is None:
+                emission_socket = shader.inputs.get("Emission")
+            if emission_socket is not None:
+                node_tree.links.new(color_output, emission_socket)
+        elif normalized_map in ("heightmap", "height"):
+            bump_node = node_tree.nodes.new("ShaderNodeBump")
+            bump_node.location = (-50, 300 - index * 260)
+            node_tree.links.new(color_output, bump_node.inputs["Height"])
+            node_tree.links.new(bump_node.outputs["Normal"], shader.inputs["Normal"])
+        else:
+            LOGGER.warning(
+                "Material map '%s' in '%s' was loaded but has no Principled "
+                "BSDF connection rule",
+                map_name, definition["name"]
+            )
+    if diffuse_texture_nodes:
+        base_color = diffuse_texture_nodes[0]
+        for detail_color in detail_texture_nodes:
+            multiply = node_tree.nodes.new("ShaderNodeMixRGB")
+            multiply.blend_type = "MULTIPLY"
+            multiply.location = (-50, -300)
+            multiply.inputs["Fac"].default_value = 1.0
+            node_tree.links.new(base_color, multiply.inputs["Color1"])
+            node_tree.links.new(detail_color, multiply.inputs["Color2"])
+            base_color = multiply.outputs["Color"]
+        node_tree.links.new(base_color, shader.inputs["Base Color"])
+    elif detail_texture_nodes:
+        node_tree.links.new(detail_texture_nodes[0], shader.inputs["Base Color"])
+    return material
+
+
+def _load_material_image(texture_path, color_space):
+    texture_path = Path(texture_path)
+    cache_key = (str(texture_path.resolve()), color_space)
+    cached_image = _MATERIAL_IMAGE_CACHE.get(cache_key)
+    if cached_image is not None:
+        try:
+            if bpy.data.images.get(cached_image.name) is cached_image:
+                return cached_image
+        except ReferenceError:
+            pass
+        _MATERIAL_IMAGE_CACHE.pop(cache_key, None)
+
+    source_path = texture_path
+    temporary_path = None
+    packed_path = None
+    base_data = texture_path.read_bytes()
+    if base_data[:4] == b"DDS ":
+        mip_chunks = []
+        for mip_number in range(1, 100):
+            mip_path = Path(str(texture_path) + ".{}".format(mip_number))
+            if not mip_path.is_file():
+                if any(
+                    Path(str(texture_path) + ".{}".format(later_mip)).is_file()
+                    for later_mip in range(mip_number + 1, 100)
+                ):
+                    raise RuntimeError(
+                        "Missing streamed DDS mip chunk '{}.{}'".format(
+                            texture_path, mip_number
+                        )
+                    )
+                break
+            mip_chunks.append(mip_path.read_bytes())
+        if mip_chunks:
+            header_size = 128
+            if len(base_data) >= 148 and base_data[84:88] == b"DX10":
+                header_size = 148
+            if len(base_data) < header_size:
+                raise RuntimeError("Truncated DDS header: {}".format(texture_path))
+            with tempfile.NamedTemporaryFile(
+                prefix="cryengine_texture_", suffix=".dds", delete=False
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(base_data[:header_size])
+                for mip_data in reversed(mip_chunks):
+                    temporary_file.write(mip_data)
+                temporary_file.write(base_data[header_size:])
+            source_path = temporary_path
+            LOGGER.info(
+                "Reassembled %d streamed DDS mip chunk(s) for %s",
+                len(mip_chunks), texture_path.name
+            )
+
+    converted_image = None
+    image = None
+    try:
+        dxgi_format = (
+            struct.unpack_from("<I", base_data, 128)[0]
+            if base_data[:4] == b"DDS " and base_data[84:88] == b"DX10"
+            and len(base_data) >= 132
+            else None
+        )
+        if dxgi_format in (83, 84):
+            dds_data = source_path.read_bytes()
+            image = _load_bc5_dds_image(texture_path, dds_data)
+        elif base_data[:4] == b"DDS ":
+            image = bpy.data.images.load(
+                str(source_path), check_existing=False
+            )
+        else:
+            image = bpy.data.images.load(
+                str(source_path), check_existing=True
+            )
+            image.colorspace_settings.name = color_space
+        if base_data[:4] == b"DDS ":
+            pixel_count = len(image.pixels)
+            if pixel_count != image.size[0] * image.size[1] * 4:
+                raise RuntimeError(
+                    "Blender could not decode DDS pixels for '{}'".format(
+                        texture_path
+                    )
+                )
+            with tempfile.NamedTemporaryFile(
+                prefix="cryengine_texture_", suffix=".tif", delete=False
+            ) as packed_file:
+                packed_path = Path(packed_file.name)
+            packed_path.unlink()
+            image.file_format = "TIFF"
+            image.save(filepath=str(packed_path), save_copy=True)
+
+            tiff_data = packed_path.read_bytes()
+            if not tiff_data.startswith((b"II*\x00", b"MM\x00*")):
+                raise RuntimeError(
+                    "Blender did not convert DDS '{}' to TIFF".format(
+                        texture_path
+                    )
+                )
+
+            converted_image = bpy.data.images.load(
+                str(packed_path), check_existing=False
+            )
+            if tuple(converted_image.size) != tuple(image.size):
+                raise RuntimeError(
+                    "Blender could not reload converted TIFF for '{}'".format(
+                        texture_path
+                    )
+                )
+            converted_image.colorspace_settings.name = color_space
+            converted_image.name = texture_path.name
+            converted_image.filepath_raw = str(texture_path)
+            converted_image.pack(data=tiff_data, data_len=len(tiff_data))
+            bpy.data.images.remove(image)
+            image = None
+            LOGGER.info(
+                "Converted DDS '%s' to a packed TIFF image",
+                texture_path.name
+            )
+            _MATERIAL_IMAGE_CACHE[cache_key] = converted_image
+            return converted_image
+        _MATERIAL_IMAGE_CACHE[cache_key] = image
+        return image
+    except RuntimeError:
+        if converted_image is not None:
+            bpy.data.images.remove(converted_image)
+        if image is not None:
+            bpy.data.images.remove(image)
+        LOGGER.exception(
+            "Blender could not load or pack texture '%s'", texture_path
+        )
+        raise
+    finally:
+        for path in (packed_path, temporary_path):
+            if path is not None and path.exists():
+                path.unlink()
+
+
+def _load_bc5_dds_image(texture_path, dds_data):
+    header_size = 148
+    if len(dds_data) < header_size:
+        raise RuntimeError("Truncated BC5 DDS header: {}".format(texture_path))
+
+    height, width = struct.unpack_from("<II", dds_data, 12)
+    if width < 1 or height < 1:
+        raise RuntimeError("Invalid BC5 DDS dimensions: {}".format(texture_path))
+
+    dxgi_format = struct.unpack_from("<I", dds_data, 128)[0]
+    signed = dxgi_format == 83
+    block_columns = (width + 3) // 4
+    block_rows = (height + 3) // 4
+    required_size = header_size + block_columns * block_rows * 16
+    if len(dds_data) < required_size:
+        raise RuntimeError(
+            "Truncated BC5 DDS pixel data: {}".format(texture_path)
+        )
+
+    pixels = array("f", [0.0]) * (width * height * 4)
+    for block_y in range(block_rows):
+        for block_x in range(block_columns):
+            block_offset = (
+                header_size + (block_y * block_columns + block_x) * 16
+            )
+            red_values = _decode_bc4_block(dds_data, block_offset, signed)
+            green_values = _decode_bc4_block(dds_data, block_offset + 8, signed)
+            for local_y in range(4):
+                y = block_y * 4 + local_y
+                if y >= height:
+                    continue
+                for local_x in range(4):
+                    x = block_x * 4 + local_x
+                    if x >= width:
+                        continue
+                    pixel_index = ((height - 1 - y) * width + x) * 4
+                    red = red_values[local_y * 4 + local_x]
+                    green = green_values[local_y * 4 + local_x]
+                    if signed:
+                        normal_x = red / 127.0
+                        normal_y = green / 127.0
+                    else:
+                        normal_x = red / 127.5 - 1.0
+                        normal_y = green / 127.5 - 1.0
+                    normal_z = math.sqrt(max(
+                        0.0, 1.0 - normal_x * normal_x - normal_y * normal_y
+                    ))
+                    pixels[pixel_index] = normal_x * 0.5 + 0.5
+                    pixels[pixel_index + 1] = normal_y * 0.5 + 0.5
+                    pixels[pixel_index + 2] = normal_z * 0.5 + 0.5
+                    pixels[pixel_index + 3] = 1.0
+
+    image = bpy.data.images.new(
+        "CryEngine BC5 Texture", width=width, height=height, alpha=True
+    )
+    image.pixels.foreach_set(pixels)
+    image.update()
+    return image
+
+
+def _decode_bc4_block(data, offset, signed):
+    if signed:
+        endpoints = [
+            max(-127, int.from_bytes(data[offset:offset + 1], "little", signed=True)),
+            max(-127, int.from_bytes(data[offset + 1:offset + 2], "little", signed=True)),
+        ]
+    else:
+        endpoints = [data[offset], data[offset + 1]]
+
+    palette = [float(endpoints[0]), float(endpoints[1])]
+    if endpoints[0] > endpoints[1]:
+        palette.extend(
+            ((8 - index) * endpoints[0] + (index - 1) * endpoints[1]) / 7.0
+            for index in range(2, 8)
+        )
+    else:
+        palette.extend(
+            ((6 - index) * endpoints[0] + (index - 1) * endpoints[1]) / 5.0
+            for index in range(2, 6)
+        )
+        palette.extend((-127.0, 127.0) if signed else (0.0, 255.0))
+
+    indices = int.from_bytes(data[offset + 2:offset + 8], "little")
+    return tuple(
+        palette[(indices >> (index * 3)) & 0x7]
+        for index in range(16)
+    )
+
+
+def _cryengine_texture_suffix(map_name, *source_names):
+    normalized_map = map_name.casefold().replace("_", "").replace(" ", "")
+    if normalized_map in ("diffuse", "albedo", "basecolor"):
+        return "_diff"
+    if normalized_map in ("bumpmap", "normalmap", "normal"):
+        source_suffixes = {
+            Path(str(source_name).replace("\\", "/")).stem.casefold()
+            for source_name in source_names if source_name
+        }
+        if any(name.endswith("_ddna") for name in source_suffixes):
+            return "_ddna"
+        return "_ddn"
+    if normalized_map in ("specular", "spec", "reflectance"):
+        return "_spec"
+    if normalized_map in ("heightmap", "height", "displacement"):
+        return "_displ"
+    return ""
+
+
+def _resolve_material_texture(reference, mtl_path, search_roots):
+    for candidate in _texture_path_candidates(reference, mtl_path, search_roots):
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            LOGGER.info("Resolved texture '%s' to '%s'", reference, resolved)
+            return resolved
+
+    LOGGER.warning(
+        "Texture '%s' referenced by '%s' was not found",
+        reference, mtl_path
+    )
+    return None
+
+
+def _texture_path_candidates(reference, mtl_path, search_roots):
+    relative = Path(reference.replace("\\", "/"))
+    filenames = [relative.name]
+    if relative.suffix.casefold() not in TEXTURE_EXTENSIONS:
+        filenames.extend(
+            relative.stem + extension
+            for extension in TEXTURE_EXTENSIONS
+        )
+    elif relative.suffix:
+        filenames.extend(
+            relative.stem + extension
+            for extension in TEXTURE_EXTENSIONS
+            if extension != relative.suffix.casefold()
+        )
+    roots = [mtl_path.parent, mtl_path.parent.parent]
+    roots.extend(search_roots)
+    candidates = []
+    for root in roots:
+        if relative.is_absolute():
+            candidates.append(relative)
+        else:
+            candidates.append(root / relative)
+        for filename in filenames:
+            candidates.append(root / filename)
+            candidates.append(root / "textures" / filename)
+            candidates.append(root / "Textures" / filename)
+            if relative.parent != Path("."):
+                candidates.append(root / relative.parent / filename)
+    return candidates
+
+
+def _set_node_input(node, socket_names, value):
+    for name in socket_names:
+        socket = node.inputs.get(name)
+        if socket is not None:
+            socket.default_value = value
+            return socket
+    return None
+
+
+def _read_mtl(mtl_path):
+    if not mtl_path or not mtl_path.is_file():
+        LOGGER.warning("Material file not found: %s", mtl_path)
+        return []
+    LOGGER.info("Reading CryEngine material file: %s", mtl_path)
+    try:
+        source = mtl_path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        LOGGER.exception("Unable to parse material file")
+        raise RuntimeError("Could not read MTL '{}': {}".format(mtl_path, exc))
+    try:
+        root = ET.fromstring(source)
+    except ET.ParseError as exc:
+        prefix_end = source.rfind("</Material>")
+        submaterials_start = source.find("<SubMaterials")
+        if (
+            source.lstrip().startswith("<Material")
+            and submaterials_start >= 0
+            and prefix_end > submaterials_start
+        ):
+            recovered_source = (
+                source[:prefix_end + len("</Material>")]
+                + "\n </SubMaterials>\n</Material>"
+            )
+            try:
+                root = ET.fromstring(recovered_source)
+            except ET.ParseError:
+                LOGGER.exception("Unable to recover complete MTL material entries")
+                raise RuntimeError(
+                    "Could not parse MTL '{}': {}".format(mtl_path, exc)
+                )
+            LOGGER.warning(
+                "MTL '%s' is incomplete (%s); recovered only the complete "
+                "material entries before the truncation",
+                mtl_path, exc
+            )
+        else:
+            LOGGER.exception("Unable to parse material file")
+            raise RuntimeError(
+                "Could not parse MTL '{}': {}".format(mtl_path, exc)
+            )
+
+    if root.tag.casefold() == "material":
+        materials = root.findall("./SubMaterials/Material")
+        if not materials:
+            materials = [root]
+    else:
+        materials = root.findall(".//Material")
+
+    definitions = []
+    for index, element in enumerate(materials):
+        name = element.get("Name") or "{}_Material_{}".format(
+            mtl_path.stem, index
+        )
+        textures = []
+        for texture in element.findall("./Textures/Texture"):
+            reference = (texture.get("File") or "").strip()
+            map_name = (texture.get("Map") or "").strip()
+            if reference:
+                textures.append((map_name, reference))
+        definitions.append({
+            "name": name,
+            "diffuse": _parse_mtl_color(element.get("Diffuse"), (0.8, 0.8, 0.8)),
+            "specular": _parse_mtl_color(element.get("Specular"), (0.5, 0.5, 0.5)),
+            "emissive": _parse_mtl_color(element.get("Emissive"), (0.0, 0.0, 0.0)),
+            "opacity": float(element.get("Opacity", "1")),
+            "shininess": float(element.get("Shininess", "32")),
+            "shader": element.get("Shader", ""),
+            "textures": textures,
+        })
+    LOGGER.info("Read %d material definition(s) from %s",
+                len(definitions), mtl_path.name)
+    for material in definitions:
+        LOGGER.debug(
+            "Material '%s': shader=%s textures=%s",
+            material["name"], material["shader"], material["textures"]
+        )
+    return definitions
+
+
+def _parse_mtl_color(value, default):
+    if not value:
+        return default
+    try:
+        components = tuple(float(component) for component in value.split(","))
+    except ValueError:
+        LOGGER.warning("Invalid material color value: %s", value)
+        return default
+    if len(components) != 3 or not all(math.isfinite(c) for c in components):
+        LOGGER.warning("Invalid material color value: %s", value)
+        return default
+    return tuple(max(0.0, min(component, 1.0)) for component in components)
+
+
+def _create_collection(name):
+    collection = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(collection)
+    return collection
+
+
+def _resolve_mtl_path(material_reference, preferred_paths, search_roots):
+    candidates = []
+    if material_reference:
+        reference = Path(material_reference.replace("\\", "/")).expanduser()
+        if reference.suffix.casefold() != ".mtl":
+            reference = reference.with_suffix(".mtl")
+        if reference.is_absolute():
+            candidates.append(reference)
+        else:
+            candidates.extend(root / reference for root in search_roots)
+            candidates.append(reference)
+    candidates.extend(preferred_paths)
+    checked = set()
+    for candidate in candidates:
+        normalized = candidate.resolve()
+        if normalized in checked:
+            continue
+        checked.add(normalized)
+        if normalized.is_file():
+            LOGGER.info("Resolved material file to '%s'", normalized)
+            return normalized
+    LOGGER.warning(
+        "Could not resolve MTL reference '%s'; checked %d candidate path(s)",
+        material_reference or "(no compiled material name)", len(checked)
+    )
+    return None
+
+
+def _read_cgf(path):
+    asset_type = path.suffix[1:].upper()
+    if asset_type not in ("CGA", "CGF"):
+        asset_type = "CGF"
+    LOGGER.info("Reading %s geometry chunks: %s", asset_type, path)
+    chunks = _parse_chunks(path)
+    chunk_index = _cgf_chunk_index(chunks)
+    mesh_entries = chunks.get(CHUNK_MESH, [])
+    if not mesh_entries:
+        raise RuntimeError("{} has no mesh chunks: {}".format(asset_type, path))
+
+    meshes = {}
+    for entry in mesh_entries:
+        payload, endian, chunk_id, version = entry
+        if version not in (0x0800, 0x0801):
+            raise RuntimeError(
+                "Unsupported mesh chunk version 0x{:x} in '{}'".format(
+                    version, path
+                )
+            )
+        if len(payload) < MESH_CHUNK_SIZE:
+            raise RuntimeError("Truncated mesh chunk {} in '{}'".format(chunk_id, path))
+
+        values = struct.unpack_from(endian + "7i16i", payload)
+        flags, flags2, vertex_count, index_count, subset_count = values[:5]
+        subsets_chunk_id = values[5]
+        stream_chunk_ids = values[7:23]
+        LOGGER.debug(
+            "CGF mesh chunk %d: version=0x%04x flags=0x%08x flags2=0x%08x "
+            "vertices=%d indices=%d subsets=%d subset_chunk=%d "
+            "stream_ids=%s",
+            chunk_id, version, flags, flags2, vertex_count, index_count,
+            subset_count, subsets_chunk_id, stream_chunk_ids
+        )
+        if flags & MESH_IS_EMPTY:
+            LOGGER.info(
+                "Skipping empty CGF mesh chunk %d (flags=0x%08x, "
+                "declared vertices=%d, indices=%d, streams=%s)",
+                chunk_id, flags, vertex_count, index_count, stream_chunk_ids
+            )
+            continue
+        if vertex_count <= 0 or index_count <= 0 or index_count % 3:
+            raise RuntimeError(
+                "Invalid vertex/index counts in mesh chunk {} of '{}': "
+                "flags=0x{:08x}, vertices={}, indices={}, subsets={}, "
+                "stream_ids={}".format(
+                    chunk_id, path, flags, vertex_count, index_count,
+                    subset_count, stream_chunk_ids
+                )
+            )
+        if subsets_chunk_id > 0:
+            subset_payload, subset_endian, _, subset_version = _cgf_chunk_by_id(
+                chunks, subsets_chunk_id, CHUNK_MESH_SUBSETS, path, "mesh subset",
+                chunk_index
+            )
+            if subset_version != 0x0800:
+                raise RuntimeError(
+                    "Unsupported mesh-subset version 0x{:x} in '{}'".format(
+                        subset_version, path
+                    )
+                )
+            if len(subset_payload) < 16:
+                raise RuntimeError(
+                    "Truncated mesh-subset chunk {} in '{}'".format(
+                        subsets_chunk_id, path
+                    )
+                )
+            subset_flags, actual_subset_count = struct.unpack_from(
+                subset_endian + "2i", subset_payload
+            )
+            subset_record_size = 36
+            if (
+                actual_subset_count < 0
+                or actual_subset_count != subset_count
+                or 16 + actual_subset_count * subset_record_size > len(subset_payload)
+            ):
+                raise RuntimeError(
+                    "Invalid mesh-subset data in chunk {} of '{}'".format(
+                        subsets_chunk_id, path
+                    )
+                )
+        else:
+            subset_payload = None
+            subset_endian = endian
+            actual_subset_count = 0
+        position_stream_id = stream_chunk_ids[CGF_STREAM_POSITIONS]
+        index_stream_id = stream_chunk_ids[CGF_STREAM_INDICES]
+        interleaved_stream_id = stream_chunk_ids[CGF_STREAM_P3S_C4B_T2S]
+        if (
+            (position_stream_id <= 0 and interleaved_stream_id <= 0)
+            or index_stream_id <= 0
+        ):
+            raise RuntimeError(
+                "Non-empty mesh chunk {} in '{}' is missing required streams: "
+                "flags=0x{:08x}, vertices={}, indices={}, position_stream_id={}, "
+                "interleaved_stream_id={}, index_stream_id={}, all_stream_ids={}".format(
+                    chunk_id, path, flags, vertex_count, index_count,
+                    position_stream_id, interleaved_stream_id,
+                    index_stream_id, stream_chunk_ids
+                )
+            )
+
+        uvs = None
+        if position_stream_id > 0:
+            position_data, position_endian, position_count, position_size = (
+                _read_cgf_stream(
+                    chunks, position_stream_id, path, CGF_STREAM_POSITIONS,
+                    chunk_index
+                )
+            )
+            if position_count != vertex_count or position_size not in (8, 12):
+                raise RuntimeError(
+                    "Unsupported position stream in mesh chunk {} of '{}'".format(
+                        chunk_id, path
+                    )
+                )
+            vertices = []
+            for vertex_index in range(position_count):
+                offset = vertex_index * position_size
+                position_format = "3f" if position_size == 12 else "3e"
+                position = struct.unpack_from(
+                    position_endian + position_format, position_data, offset
+                )
+                if not all(math.isfinite(value) for value in position):
+                    raise RuntimeError("Invalid vertex in '{}'".format(path))
+                vertices.append(tuple(
+                    value * 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
+                    for value in position
+                ))
+        else:
+            (
+                interleaved_data, interleaved_endian,
+                interleaved_count, interleaved_size
+            ) = _read_cgf_stream(
+                chunks, interleaved_stream_id, path, CGF_STREAM_P3S_C4B_T2S,
+                chunk_index
+            )
+            if interleaved_count != vertex_count or interleaved_size != 16:
+                raise RuntimeError(
+                    "Unsupported interleaved vertex stream in mesh chunk {} "
+                    "of '{}'".format(chunk_id, path)
+                )
+            vertices = []
+            uvs = []
+            for vertex_index in range(interleaved_count):
+                position_uv = struct.unpack_from(
+                    interleaved_endian + "4e4x2e",
+                    interleaved_data, vertex_index * interleaved_size
+                )
+                position = position_uv[:3]
+                uv = position_uv[4:6]
+                if not all(math.isfinite(value) for value in position + uv):
+                    raise RuntimeError(
+                        "Invalid interleaved vertex data in '{}'".format(path)
+                    )
+                vertices.append(tuple(
+                    value * 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
+                    for value in position
+                ))
+                uvs.append(uv)
+
+        index_data, index_endian, actual_index_count, index_size = _read_cgf_stream(
+            chunks, index_stream_id, path, CGF_STREAM_INDICES, chunk_index
+        )
+        if actual_index_count != index_count or index_size not in (2, 4):
+            raise RuntimeError(
+                "Unsupported index stream in mesh chunk {} of '{}'".format(
+                    chunk_id, path
+                )
+            )
+        index_format = "H" if index_size == 2 else "I"
+        indices = struct.unpack(
+            index_endian + str(actual_index_count) + index_format, index_data
+        )
+        if any(index >= vertex_count for index in indices):
+            raise RuntimeError("Mesh index is out of bounds in '{}'".format(path))
+        faces = [
+            tuple(indices[index:index + 3])
+            for index in range(0, actual_index_count, 3)
+        ]
+        face_material_ids = [0] * len(faces)
+        if subset_payload is not None:
+            for subset_index in range(actual_subset_count):
+                offset = 16 + subset_index * subset_record_size
+                first_index, subset_indices, _, _, material_id = struct.unpack_from(
+                    subset_endian + "5i", subset_payload, offset
+                )
+                if (
+                    first_index < 0
+                    or subset_indices < 0
+                    or first_index + subset_indices > index_count
+                    or first_index % 3
+                    or subset_indices % 3
+                ):
+                    raise RuntimeError(
+                        "Invalid index range in mesh subset {} of '{}'".format(
+                            subset_index, path
+                        )
+                    )
+                first_face = first_index // 3
+                end_face = (first_index + subset_indices) // 3
+                face_material_ids[first_face:end_face] = [material_id] * (
+                    end_face - first_face
+                )
+
+        uv_stream_id = stream_chunk_ids[CGF_STREAM_TEXCOORDS]
+        if uv_stream_id > 0:
+            uv_data, uv_endian, uv_count, uv_size = _read_cgf_stream(
+                chunks, uv_stream_id, path, CGF_STREAM_TEXCOORDS, chunk_index
+            )
+            if uv_count != vertex_count or uv_size not in (4, 8):
+                raise RuntimeError(
+                    "Unsupported texcoord stream in mesh chunk {} of '{}'".format(
+                        chunk_id, path
+                    )
+                )
+            uv_format = "2f" if uv_size == 8 else "2e"
+            uvs = [
+                struct.unpack_from(uv_endian + uv_format, uv_data, index * uv_size)
+                for index in range(uv_count)
+            ]
+        elif uvs is None and interleaved_stream_id > 0:
+            (
+                interleaved_data, interleaved_endian,
+                interleaved_count, interleaved_size
+            ) = _read_cgf_stream(
+                chunks, interleaved_stream_id, path, CGF_STREAM_P3S_C4B_T2S,
+                chunk_index
+            )
+            if interleaved_count != vertex_count or interleaved_size != 16:
+                raise RuntimeError(
+                    "Unsupported interleaved vertex stream in mesh chunk {} "
+                    "of '{}'".format(chunk_id, path)
+                )
+            uvs = [
+                struct.unpack_from(
+                    interleaved_endian + "4e4x2e",
+                    interleaved_data, index * interleaved_size
+                )[4:6]
+                for index in range(interleaved_count)
+            ]
+        meshes[chunk_id] = (vertices, faces, uvs, face_material_ids)
+
+    nodes = []
+    for payload, endian, chunk_id, version in chunks.get(CHUNK_NODE, []):
+        if version not in (0x0823, 0x0824):
+            raise RuntimeError(
+                "Unsupported node chunk version 0x{:x} in '{}'".format(version, path)
+            )
+        if len(payload) < NODE_CHUNK_HEADER_SIZE:
+            raise RuntimeError("Truncated node chunk {} in '{}'".format(chunk_id, path))
+        name = payload[:64].split(b"\0", 1)[0].decode(
+            "utf-8", errors="replace"
+        ) or "Node_{}".format(chunk_id)
+        object_id, parent_id = struct.unpack_from(endian + "2i", payload, 64)
+        prop_length = struct.unpack_from(endian + "i", payload, 200)[0]
+        if prop_length < 0 or NODE_CHUNK_HEADER_SIZE + prop_length > len(payload):
+            raise RuntimeError("Invalid node properties in '{}'".format(path))
+        matrix_values = struct.unpack_from(endian + "16f", payload, 84)
+        unit_scale = 0.01 * BLENDER_UNITS_PER_CRYENGINE_METER
+        matrix_rows = (
+            (matrix_values[0], matrix_values[4], matrix_values[8],
+             matrix_values[12] * unit_scale),
+            (matrix_values[1], matrix_values[5], matrix_values[9],
+             matrix_values[13] * unit_scale),
+            (matrix_values[2], matrix_values[6], matrix_values[10],
+             matrix_values[14] * unit_scale),
+            (matrix_values[3], matrix_values[7], matrix_values[11],
+             matrix_values[15]),
+        )
+        nodes.append({
+            "id": chunk_id,
+            "name": name,
+            "object_id": object_id,
+            "parent_id": parent_id,
+            "matrix": Matrix(matrix_rows),
+        })
+
+    if not nodes:
+        nodes = [
+            {
+                "id": chunk_id,
+                "name": path.stem,
+                "object_id": chunk_id,
+                "parent_id": 0,
+                "matrix": Matrix.Identity(4),
+            }
+            for chunk_id in meshes
+        ]
+
+    nodes_by_id = {node["id"]: node for node in nodes}
+    world_matrices = {}
+    for node in nodes:
+        node["world_matrix"] = _cgf_world_matrix(
+            node, nodes_by_id, world_matrices
+        )
+    import_nodes = [node for node in nodes if node["object_id"] in meshes]
+    for node in nodes:
+        if node["object_id"] and node["object_id"] not in meshes:
+            LOGGER.debug(
+                "Skipping CGF node '%s' (chunk %d): object chunk %d has no "
+                "importable mesh data",
+                node["name"], node["id"], node["object_id"]
+            )
+    if not import_nodes:
+        raise RuntimeError(
+            "CGF nodes do not reference any importable non-empty meshes: {}".format(
+                path
+            )
+        )
+    LOGGER.info("CGF contains %d mesh chunk(s) and %d mesh node(s)",
+                len(meshes), len(import_nodes))
+    imported_meshes = [
+        (node["name"], meshes[node["object_id"]], node["world_matrix"])
+        for node in import_nodes
+    ]
+    return imported_meshes, _compiled_material_name(chunks)
+
+
+def _read_cgf_stream(chunks, chunk_id, path, expected_type, chunk_index=None):
+    entry = _cgf_chunk_by_id(
+        chunks, chunk_id, CHUNK_DATA_STREAM, path, "mesh data stream",
+        chunk_index
+    )
+    payload, endian, stream_chunk_id, version = entry
+    if version != 0x0800:
+        raise RuntimeError(
+            "Unsupported data-stream version 0x{:x} in '{}'".format(version, path)
+        )
+    if len(payload) < STREAM_CHUNK_HEADER_SIZE:
+        raise RuntimeError("Truncated data-stream chunk in '{}'".format(path))
+    _, actual_type, count, element_size, _, _ = struct.unpack_from(
+        endian + "6i", payload
+    )
+    if actual_type != expected_type:
+        raise RuntimeError(
+            "Unexpected mesh stream type {} in '{}' (expected {})".format(
+                actual_type, path, expected_type
+            )
+        )
+    stream = payload[STREAM_CHUNK_HEADER_SIZE:]
+    if count < 0 or element_size <= 0 or count * element_size != len(stream):
+        raise RuntimeError("Invalid mesh data-stream size in '{}'".format(path))
+    LOGGER.debug(
+        "CGF stream chunk %d: type=%d count=%d element_size=%d bytes=%d endian=%s",
+        stream_chunk_id, actual_type, count, element_size, len(stream), endian
+    )
+    return stream, endian, count, element_size
+
+
+def _cgf_chunk_by_id(
+    chunks, chunk_id, expected_type, path, description, chunk_index=None
+):
+    if chunk_index is not None:
+        match = chunk_index.get(chunk_id)
+        if match is not None:
+            chunk_type, entry = match
+            if chunk_type != expected_type:
+                raise RuntimeError(
+                    "{} chunk {} in '{}' has type 0x{:04x}, expected "
+                    "0x{:04x}".format(
+                        description, chunk_id, path, chunk_type, expected_type
+                    )
+                )
+            return entry
+        raise RuntimeError(
+            "Missing {} chunk {} in '{}'".format(description, chunk_id, path)
+        )
+
+    for chunk_type, entries in chunks.items():
+        for entry in entries:
+            if entry[2] == chunk_id:
+                if chunk_type != expected_type:
+                    raise RuntimeError(
+                        "{} chunk {} in '{}' has type 0x{:04x}, expected "
+                        "0x{:04x}".format(
+                            description, chunk_id, path, chunk_type, expected_type
+                        )
+                    )
+                return entry
+    raise RuntimeError(
+        "Missing {} chunk {} in '{}'".format(description, chunk_id, path)
+    )
+
+
+def _compiled_material_name(chunks):
+    fallback_name = ""
+    for payload, endian, chunk_id, version in chunks.get(CHUNK_MTL_NAME, []):
+        if version == 0x0802 and len(payload) >= 132:
+            name = payload[:128].split(b"\0", 1)[0].decode(
+                "utf-8", errors="replace"
+            ).strip()
+            submaterial_count = struct.unpack_from(endian + "i", payload, 128)[0]
+            if name and not fallback_name:
+                fallback_name = name
+            if name and submaterial_count > 0:
+                LOGGER.info(
+                    "Skin material chunk %d references root MTL '%s' "
+                    "with %d submaterial(s)",
+                    chunk_id, name, submaterial_count
+                )
+                return name
+        elif version == 0x0800 and len(payload) >= 144:
+            name = payload[8:136].split(b"\0", 1)[0].decode(
+                "utf-8", errors="replace"
+            ).strip()
+            if name and not fallback_name:
+                fallback_name = name
+    return fallback_name
+
+
+def _cgf_world_matrix(node, nodes_by_id, world_matrices):
+    chain = []
+    seen = set()
+    current = node
+    while current is not None and current["id"] not in world_matrices:
+        node_id = current["id"]
+        if node_id in seen:
+            raise RuntimeError("Cycle in CGF node hierarchy at node {}".format(node_id))
+        seen.add(node_id)
+        chain.append(current)
+        current = nodes_by_id.get(current["parent_id"])
+
+    matrix = (
+        world_matrices[current["id"]]
+        if current is not None
+        else Matrix.Identity(4)
+    )
+    for current in reversed(chain):
+        matrix = matrix @ current["matrix"]
+        world_matrices[current["id"]] = matrix
+    return world_matrices[node["id"]]
+
+
+def _cgf_chunk_index(chunks):
+    return {
+        entry[2]: (chunk_type, entry)
+        for chunk_type, entries in chunks.items()
+        for entry in entries
+    }
+
+
+def _parse_chunks(path):
+    LOGGER.info("Reading CryEngine chunk file: %s", path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        LOGGER.exception("Unable to read asset")
+        raise RuntimeError("Could not read CryEngine asset '{}': {}".format(path, exc))
+
+    chunks = {}
+    if data[:4] == b"CrCh":
+        if len(data) < 16:
+            raise RuntimeError("Truncated CryEngine chunk-file header: {}".format(path))
+        version, chunk_count, table_offset = struct.unpack_from("<III", data, 4)
+        if version != 0x746:
+            raise RuntimeError(
+                "Unsupported CryEngine chunk format 0x{:x} in '{}'".format(
+                    version, path
+                )
+            )
+        entry_format = "<HHIII"
+        entry_size = struct.calcsize(entry_format)
+        if chunk_count > 1000000 or table_offset + chunk_count * entry_size > len(data):
+            raise RuntimeError("Invalid chunk table in '{}'".format(path))
+        LOGGER.info("Chunk format 0x746, %d chunks, file size %d bytes",
+                    chunk_count, len(data))
+        for index in range(chunk_count):
+            chunk_type, chunk_version, chunk_id, size, offset = struct.unpack_from(
+                entry_format, data, table_offset + index * entry_size
+            )
+            big_endian = bool(chunk_version & 0x8000)
+            LOGGER.debug(
+                "Chunk id=%d type=0x%04x version=0x%04x size=%d offset=%d endian=%s",
+                chunk_id, chunk_type, chunk_version & 0x7FFF, size, offset,
+                "big" if big_endian else "little"
+            )
+            chunks.setdefault(chunk_type, []).append(
+                _chunk_payload(data, path, offset, size, big_endian)
+                + (chunk_id, chunk_version & 0x7FFF)
+            )
+    elif data[:6] == b"CryTek":
+        if len(data) < 20:
+            raise RuntimeError("Truncated CryEngine chunk-file header: {}".format(path))
+        _, _, version, table_offset = struct.unpack_from("<8sIII", data, 0)
+        if version not in (0x744, 0x745):
+            raise RuntimeError(
+                "Unsupported legacy CryEngine chunk format 0x{:x} in '{}'".format(
+                    version, path
+                )
+            )
+        if table_offset + 4 > len(data):
+            raise RuntimeError("Invalid legacy chunk table in '{}'".format(path))
+        chunk_count = struct.unpack_from("<I", data, table_offset)[0]
+        entry_format = "<IIII" if version == 0x744 else "<IIIII"
+        entry_size = struct.calcsize(entry_format)
+        entries_offset = table_offset + 4
+        if chunk_count > 1000000 or entries_offset + chunk_count * entry_size > len(data):
+            raise RuntimeError("Invalid legacy chunk table in '{}'".format(path))
+        LOGGER.info("Legacy chunk format 0x%x, %d chunks, file size %d bytes",
+                    version, chunk_count, len(data))
+
+        entries = []
+        for index in range(chunk_count):
+            entry = struct.unpack_from(
+                entry_format, data, entries_offset + index * entry_size
+            )
+            if version == 0x744:
+                raw_type, chunk_version, offset, chunk_id = entry
+                size = None
+            else:
+                raw_type, chunk_version, offset, chunk_id, size = entry
+            big_endian = bool(chunk_version & 0x80000000)
+            chunk_version &= 0x7FFFFFFF
+            entries.append(
+                (
+                    _convert_legacy_chunk_type(raw_type),
+                    chunk_version, offset, chunk_id, size, big_endian
+                )
+            )
+
+        if version == 0x744:
+            entries.sort(key=lambda item: item[2])
+            end_of_data = (
+                len(data)
+                if entries and table_offset < entries[0][2]
+                else table_offset
+            )
+            entries = [
+                entry[:4] + (
+                    entries[index + 1][2] - entry[2]
+                    if index + 1 < len(entries)
+                    else end_of_data - entry[2],
+                ) + entry[5:]
+                for index, entry in enumerate(entries)
+            ]
+
+        for chunk_type, chunk_version, offset, chunk_id, size, big_endian in entries:
+            if not chunk_type:
+                LOGGER.debug("Skipping unknown legacy chunk id=%d", chunk_id)
+                continue
+            payload = _chunk_payload(data, path, offset, size, big_endian)
+            if _legacy_chunk_contains_header(chunk_type, chunk_version):
+                payload = _strip_legacy_chunk_header(
+                    payload, path, chunk_type, chunk_version, chunk_id
+                )
+            LOGGER.debug(
+                "Chunk id=%d type=0x%04x version=0x%04x size=%d offset=%d endian=%s",
+                chunk_id, chunk_type, chunk_version, len(payload[0]), offset,
+                "big" if big_endian else "little"
+            )
+            chunks.setdefault(chunk_type, []).append(
+                payload + (chunk_id, chunk_version)
+            )
+    else:
+        raise RuntimeError(
+            "'{}' is not a supported CryEngine chunk file (expected CrCh or CryTek)".format(
+                path
+            )
+        )
+    LOGGER.info("Parsed %d distinct chunk types from %s", len(chunks), path.name)
+    return chunks
+
+
+def _convert_legacy_chunk_type(chunk_type):
+    if chunk_type <= 0xFFFF:
+        return chunk_type
+    prefix = chunk_type & 0xFFFF0000
+    if prefix == 0xCCCC0000:
+        return 0x1000 + (chunk_type & 0x0FFF)
+    if prefix == 0xACDC0000:
+        return 0x2000 + (chunk_type & 0x0FFF)
+    if prefix == 0xAAFC0000:
+        return 0x3000 + (chunk_type & 0x0FFF)
+    return 0
+
+
+def _strip_legacy_chunk_header(payload, path, chunk_type, chunk_version, chunk_id):
+    data, endian = payload
+    if len(data) < 16:
+        raise RuntimeError("Truncated legacy chunk header in '{}'".format(path))
+    raw_type, raw_version, _, raw_id = struct.unpack_from("<IIII", data, 0)
+    if (
+        _convert_legacy_chunk_type(raw_type),
+        raw_version & 0x7FFFFFFF,
+        raw_id,
+    ) != (chunk_type, chunk_version, chunk_id):
+        raise RuntimeError(
+            "Legacy chunk header does not match the table in '{}'".format(path)
+        )
+    if bool(raw_version & 0x80000000) != (endian == ">"):
+        raise RuntimeError(
+            "Legacy chunk endianness does not match its table entry in '{}'".format(
+                path
+            )
+        )
+    return data[16:], endian
+
+
+def _chunk_payload(data, path, offset, size, big_endian):
+    if offset > len(data) or size > len(data) - offset:
+        raise RuntimeError("Chunk data is out of bounds in '{}'".format(path))
+    return data[offset:offset + size], ">" if big_endian else "<"
+
+
+def _legacy_chunk_contains_header(chunk_type, chunk_version):
+    if chunk_type == 0x1013:
+        return False
+    if chunk_type == 0x1005:
+        return chunk_version != 0x0745
+    if chunk_type == 0x100D:
+        return chunk_version != 0x0827
+    if chunk_type in (0x1011, 0x1012):
+        return chunk_version != 0x0001
+    return True
+
+
+def _configure_file_logging(cdf_path):
+    log_path = cdf_path.with_name(cdf_path.name + ".import.log")
+    for handler in list(LOGGER.handlers):
+        if isinstance(handler, logging.FileHandler):
+            LOGGER.removeHandler(handler)
+            handler.close()
+    try:
+        file_handler = logging.FileHandler(
+            str(log_path), mode="w", encoding="utf-8"
+        )
+    except OSError:
+        LOGGER.exception("Could not create import log file '%s'", log_path)
+        return
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"
+    ))
+    LOGGER.addHandler(file_handler)
+    LOGGER.info("Detailed import log: %s", log_path)
+
+
+def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
+    cdf_path = Path(cdf_file).expanduser().resolve()
+    _configure_file_logging(cdf_path)
+    LOGGER.info("=" * 72)
+    LOGGER.info("Starting CryEngine CDF import")
+    LOGGER.info("CDF path: %s", cdf_path)
+    LOGGER.info("Asset root: %s", asset_root or "(automatic path search)")
+    if not cdf_path.is_file():
+        LOGGER.error("CDF file does not exist: %s", cdf_path)
+        raise FileNotFoundError("CDF file does not exist: {}".format(cdf_path))
+
+    asset_root_path = (
+        Path(asset_root).expanduser().resolve() if asset_root else None
+    )
+    model_reference, attachments = _read_cdf(cdf_path)
+    if chr_path_override is None:
+        chr_path = _resolve_asset(
+            model_reference, cdf_path.parent, asset_root_path
+        )
+    else:
+        chr_path = Path(chr_path_override).expanduser().resolve()
+        expected_chr_name = Path(
+            model_reference.replace("\\", "/")
+        ).name
+        if (
+            Path(expected_chr_name).suffix.casefold() != ".chr"
+            or chr_path.name.casefold() != expected_chr_name.casefold()
+        ):
+            raise ValueError(
+                "Selected file must be named '{}' to match the CDF reference"
+                .format(expected_chr_name)
+            )
+        if not chr_path.is_file():
+            raise FileNotFoundError(
+                "Selected CHR file does not exist: {}".format(chr_path)
+            )
+    bones = _read_bones(chr_path)
+
+    collection = _create_collection(cdf_path.stem)
+    armature, bone_names = _create_armature(chr_path, bones, collection)
+
+    imported_meshes = []
+    for attachment_name, binding in attachments:
+        skin_path = _resolve_asset(binding, cdf_path.parent, asset_root_path)
+        skin_data = _read_skin(skin_path)
+        material_name = skin_data[-1]
+        search_roots = [cdf_path.parent]
+        if asset_root_path:
+            search_roots.append(asset_root_path)
+        search_roots.extend(cdf_path.parent.parents)
+        material_path = _resolve_mtl_path(
+            material_name,
+            (
+                skin_path.with_suffix(".mtl"),
+                chr_path.with_suffix(".mtl"),
+                cdf_path.with_suffix(".mtl"),
+            ),
+            search_roots,
+        )
+        skin_materials = (
+            _create_blender_materials(
+                material_path,
+                search_roots
+            )
+            if material_path else []
+        )
+        imported_meshes.append(
+            _create_skin_mesh(
+                skin_path, attachment_name, armature, bone_names, collection,
+                skin_data, skin_materials
+            )
+        )
+
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    print(
+        "Imported CDF '{}' with armature '{}' and {} skin mesh object(s).".format(
+            cdf_path, armature.name, len(imported_meshes)
+        )
+    )
+    LOGGER.info(
+        "Import completed successfully: %d bones, %d skin attachments",
+        len(bones), len(imported_meshes)
+    )
+    return armature, imported_meshes
+
+
+def _create_skin_mesh(
+    path, attachment_name, armature, bone_names, collection, skin_data, materials=()
+):
+    LOGGER.info("Creating skin attachment '%s' from %s", attachment_name, path)
+    (
+        vertices, faces, influences, skin_bone_names,
+        skin_uvs, face_material_ids, _
+    ) = skin_data
+    rig_group_by_name = {
+        name.casefold(): index for index, name in enumerate(bone_names)
+    }
+    used_skin_bones = {
+        skin_bone
+        for vertex_weights in influences
+        for skin_bone, weight in vertex_weights
+        if weight > 0
+    }
+    skin_to_rig = []
+    for skin_index, name in enumerate(skin_bone_names):
+        index = rig_group_by_name.get(name.casefold())
+        if index is None and skin_index in used_skin_bones:
+            LOGGER.error(
+                "Weighted skin bone '%s' is missing from skeleton '%s'",
+                name, armature.name
+            )
+            raise RuntimeError(
+                "Skin '{}' has weighted bone '{}' missing from skeleton "
+                "'{}'".format(path, name, armature.name)
+            )
+        if index is None:
+            LOGGER.info(
+                "Ignoring unused skin bone '%s'; it is not present in skeleton '%s'",
+                name, armature.name
+            )
+        skin_to_rig.append(index)
+
+    mesh_data = bpy.data.meshes.new(path.stem + "_Mesh")
+    mesh_data.from_pydata(vertices, [], faces)
+    mesh_data.update()
+    for material in materials:
+        mesh_data.materials.append(material)
+    if skin_uvs is not None:
+        uv_layer = mesh_data.uv_layers.new(name="UVMap")
+        for polygon, face in zip(mesh_data.polygons, faces):
+            for loop_index, vertex_index in zip(polygon.loop_indices, face):
+                uv_layer.data[loop_index].uv = skin_uvs[vertex_index]
+    for polygon, material_id in zip(mesh_data.polygons, face_material_ids):
+        if materials and 0 <= material_id < len(materials):
+            polygon.material_index = material_id
+        elif materials and material_id != 0:
+            LOGGER.warning(
+                "Skin '%s' references material slot %d, but its MTL has %d "
+                "material(s); using slot 0",
+                path, material_id, len(materials)
+            )
+            polygon.material_index = 0
+    mesh_object = bpy.data.objects.new(attachment_name, mesh_data)
+    collection.objects.link(mesh_object)
+
+    groups = [mesh_object.vertex_groups.new(name=name) for name in bone_names]
+
+    for vertex_index, vertex_weights in enumerate(influences):
+        for skin_bone, weight in vertex_weights:
+            if weight <= 0:
+                continue
+            if skin_bone >= len(skin_to_rig):
+                raise RuntimeError(
+                    "Skin '{}' references missing bone index {}".format(path, skin_bone)
+                )
+            rig_index = skin_to_rig[skin_bone]
+            if rig_index is None:
+                raise RuntimeError(
+                    "Skin '{}' has a weighted bone '{}' missing from skeleton "
+                    "'{}'".format(path, skin_bone_names[skin_bone], armature.name)
+                )
+            groups[rig_index].add(
+                [vertex_index], weight, "REPLACE"
+            )
+
+    modifier = mesh_object.modifiers.new("CryEngine Armature", "ARMATURE")
+    modifier.object = armature
+    mesh_object.parent = armature
+    mesh_object.matrix_parent_inverse = armature.matrix_world.inverted()
+    LOGGER.info("Created mesh '%s' with %d vertex groups",
+                mesh_object.name, len(groups))
+    return mesh_object
+
+
+def _read_skin(path):
+    LOGGER.info("Reading compiled skin: %s", path)
+    chunks = _parse_chunks(path)
+    chunk_index = _cgf_chunk_index(chunks)
+    skin_bones = _read_bones(path)
+    vertex_payload, vertex_endian = _single_chunk(
+        chunks, CHUNK_COMPILED_SKIN_VERTICES, path, "compiled skin vertices"
+    )
+    face_payload, face_endian = _single_chunk(
+        chunks, CHUNK_COMPILED_FACES, path, "compiled faces"
+    )
+
+    vertex_data = vertex_payload[COMPILED_SKIN_VERTEX_HEADER_SIZE:]
+    if not vertex_data or len(vertex_data) % COMPILED_SKIN_VERTEX_SIZE:
+        raise RuntimeError("Unexpected compiled skin-vertex size in '{}'".format(path))
+    material_name = _compiled_material_name(chunks)
+    vertices, influences = [], []
+    count = len(vertex_data) // COMPILED_SKIN_VERTEX_SIZE
+    for index in range(count):
+        record = vertex_data[index * COMPILED_SKIN_VERTEX_SIZE:
+                             (index + 1) * COMPILED_SKIN_VERTEX_SIZE]
+        position = struct.unpack_from(vertex_endian + "3f", record, 12)
+        bone_ids = struct.unpack_from(vertex_endian + "4H", record, 36)
+        weights = struct.unpack_from(vertex_endian + "4f", record, 44)
+        if not all(math.isfinite(value) for value in position + weights):
+            raise RuntimeError("Invalid vertex data in '{}'".format(path))
+        vertices.append(tuple(value * BLENDER_UNITS_PER_CRYENGINE_METER
+                              for value in position))
+        influences.append(tuple(zip(bone_ids, weights)))
+
+    remainder = len(face_payload) % 6
+    if remainder:
+        padding = face_payload[-remainder:]
+        if remainder > 3 or any(padding):
+            raise RuntimeError("Unexpected compiled face size in '{}'".format(path))
+        face_payload = face_payload[:-remainder]
+    faces = [
+        struct.unpack_from(face_endian + "3H", face_payload, offset)
+        for offset in range(0, len(face_payload), 6)
+    ]
+    if any(index >= count for face in faces for index in face):
+        raise RuntimeError("Skin face index is out of bounds in '{}'".format(path))
+
+    skin_uvs = None
+    face_material_ids = [0] * len(faces)
+    mesh_entries = chunks.get(CHUNK_MESH, [])
+    if mesh_entries:
+        mesh_payload, mesh_endian, mesh_chunk_id, mesh_version = mesh_entries[0]
+        if mesh_version not in (0x0800, 0x0801):
+            raise RuntimeError(
+                "Unsupported skin mesh version 0x{:x} in '{}'".format(
+                    mesh_version, path
+                )
+            )
+        if len(mesh_payload) < struct.calcsize(mesh_endian + "7i16i"):
+            raise RuntimeError(
+                "Truncated skin mesh chunk {} in '{}'".format(mesh_chunk_id, path)
+            )
+        mesh_values = struct.unpack_from(mesh_endian + "7i16i", mesh_payload)
+        external_vertex_count = mesh_values[2]
+        external_index_count = mesh_values[3]
+        subset_count = mesh_values[4]
+        subset_chunk_id = mesh_values[5]
+        stream_chunk_ids = mesh_values[7:23]
+
+        _, _, position_count, position_size = (
+            _read_cgf_stream(
+                chunks, stream_chunk_ids[0], path, CGF_STREAM_POSITIONS,
+                chunk_index
+            )
+        )
+        if (
+            position_count != external_vertex_count
+            or position_size not in (8, 12)
+        ):
+            raise RuntimeError(
+                "Unsupported position stream in skin mesh chunk {} of '{}'".format(
+                    mesh_chunk_id, path
+                )
+            )
+
+        index_data, index_endian, actual_index_count, index_size = _read_cgf_stream(
+            chunks, stream_chunk_ids[CGF_STREAM_INDICES], path,
+            CGF_STREAM_INDICES, chunk_index
+        )
+        if (
+            actual_index_count != external_index_count
+            or actual_index_count % 3
+            or index_size not in (2, 4)
+        ):
+            raise RuntimeError(
+                "Unsupported index stream in skin mesh chunk {} of '{}'".format(
+                    mesh_chunk_id, path
+                )
+            )
+        index_format = "H" if index_size == 2 else "I"
+        external_indices = struct.unpack(
+            index_endian + str(actual_index_count) + index_format, index_data
+        )
+        if any(index >= external_vertex_count for index in external_indices):
+            raise RuntimeError("Skin mesh index is out of bounds in '{}'".format(path))
+        external_faces = [
+            tuple(external_indices[index:index + 3])
+            for index in range(0, actual_index_count, 3)
+        ]
+
+        ext_to_int_payload, ext_to_int_endian = _single_chunk(
+            chunks, CHUNK_COMPILED_EXT2INT_MAP, path,
+            "compiled external-to-internal vertex map"
+        )
+        if len(ext_to_int_payload) != external_vertex_count * 2:
+            raise RuntimeError(
+                "External-to-internal vertex map does not match mesh vertex "
+                "count in '{}'".format(path)
+            )
+        ext_to_int = struct.unpack(
+            ext_to_int_endian + str(external_vertex_count) + "H",
+            ext_to_int_payload
+        )
+        if any(index >= count for index in ext_to_int):
+            raise RuntimeError(
+                "Skin external-to-internal map references an invalid vertex "
+                "in '{}'".format(path)
+            )
+        external_vertices = [vertices[index] for index in ext_to_int]
+        external_influences = [influences[index] for index in ext_to_int]
+
+        if stream_chunk_ids[2] > 0:
+            uv_data, uv_endian, uv_count, uv_size = _read_cgf_stream(
+                chunks, stream_chunk_ids[CGF_STREAM_TEXCOORDS], path,
+                CGF_STREAM_TEXCOORDS, chunk_index
+            )
+            if uv_count != external_vertex_count or uv_size not in (4, 8):
+                raise RuntimeError(
+                    "Unsupported texcoord stream in skin mesh chunk {} of '{}'".format(
+                        mesh_chunk_id, path
+                    )
+                )
+            uv_format = "2f" if uv_size == 8 else "2e"
+            skin_uvs = [
+                struct.unpack_from(uv_endian + uv_format, uv_data, index * uv_size)
+                for index in range(uv_count)
+            ]
+
+        if subset_chunk_id > 0:
+            subset_payload, subset_endian, _, subset_version = _cgf_chunk_by_id(
+                chunks, subset_chunk_id, CHUNK_MESH_SUBSETS, path, "mesh subset",
+                chunk_index
+            )
+            if subset_version != 0x0800 or len(subset_payload) < 16:
+                raise RuntimeError(
+                    "Unsupported or truncated skin mesh-subset chunk in '{}'".format(
+                        path
+                    )
+                )
+            _, actual_subset_count = struct.unpack_from(
+                subset_endian + "2i", subset_payload
+            )
+            if actual_subset_count != subset_count:
+                raise RuntimeError(
+                    "Skin mesh subset count does not match its header in '{}'".format(
+                        path
+                    )
+                )
+            face_material_ids = [0] * len(external_faces)
+            for subset_index in range(actual_subset_count):
+                offset = 16 + subset_index * 36
+                if offset + 36 > len(subset_payload):
+                    raise RuntimeError(
+                        "Truncated skin mesh-subset data in '{}'".format(path)
+                    )
+                first_index, subset_indices, _, _, material_id = struct.unpack_from(
+                    subset_endian + "5i", subset_payload, offset
+                )
+                if (
+                    first_index < 0
+                    or subset_indices < 0
+                    or first_index + subset_indices > external_index_count
+                    or first_index % 3
+                    or subset_indices % 3
+                ):
+                    raise RuntimeError(
+                        "Invalid index range in skin mesh subset {} of '{}'".format(
+                            subset_index, path
+                        )
+                    )
+                first_face = first_index // 3
+                end_face = (first_index + subset_indices) // 3
+                face_material_ids[first_face:end_face] = [material_id] * (
+                    end_face - first_face
+                )
+
+        vertices = external_vertices
+        faces = external_faces
+        influences = external_influences
+        LOGGER.info(
+            "Skin '%s': mapped %d render vertices to compiled skin positions "
+            "and found %d UVs",
+            path.name, len(vertices), len(skin_uvs) if skin_uvs else 0
+        )
+    else:
+        LOGGER.warning(
+            "Skin '%s' has no compiled render mesh; texture UVs and material "
+            "subsets are unavailable",
+            path.name
+        )
+
+    skin_bone_names = [bone["name"] for bone in skin_bones]
+    LOGGER.info(
+        "Skin '%s': %d vertices, %d triangles, %d skin bones, %d material "
+        "subset(s)",
+        path.name, len(vertices), len(faces), len(skin_bone_names),
+        max(face_material_ids, default=-1) + 1
+    )
+    LOGGER.debug("Skin bone table: %s", ", ".join(skin_bone_names))
+    return (
+        vertices, faces, influences, skin_bone_names, skin_uvs,
+        face_material_ids, material_name
+    )
+
+
+def _single_chunk(chunks, chunk_type, path, description):
+    matches = chunks.get(chunk_type, [])
+    if not matches:
+        raise RuntimeError(
+            "'{}' has no {} chunk; mesh data may be stripped or the format "
+            "may be unsupported".format(path, description)
+        )
+    return matches[0][:2]
+
+
+def _read_bones(path):
+    LOGGER.info("Reading compiled bones: %s", path)
+    chunks = _parse_chunks(path)
+    payload, endian = _single_chunk(
+        chunks, CHUNK_COMPILED_BONES, path, "compiled bones"
+    )
+    if len(payload) < COMPILED_BONE_HEADER_SIZE:
+        raise RuntimeError("Truncated compiled-bone chunk in '{}'".format(path))
+    bone_data = payload[COMPILED_BONE_HEADER_SIZE:]
+    if not bone_data or len(bone_data) % COMPILED_BONE_SIZE:
+        raise RuntimeError("Unexpected compiled-bone record size in '{}'".format(path))
+
+    bones = []
+    count = len(bone_data) // COMPILED_BONE_SIZE
+    for index in range(count):
+        record = bone_data[index * COMPILED_BONE_SIZE:
+                           (index + 1) * COMPILED_BONE_SIZE]
+        name = record[312:568].split(b"\0", 1)[0].decode(
+            "utf-8", errors="replace"
+        )
+        parent_offset = struct.unpack_from(endian + "i", record, 572)[0]
+        parent_index = index + parent_offset if parent_offset else -1
+        if not name or parent_index < -1 or parent_index >= count or parent_index == index:
+            raise RuntimeError("Invalid compiled bone {} in '{}'".format(index, path))
+        transform = struct.unpack_from(endian + "12f", record, 264)
+        bones.append({"name": name, "parent": parent_index, "matrix": transform})
+        LOGGER.debug(
+            "Bone %d: name='%s' parent=%d bind_translation=(%.6g, %.6g, %.6g)",
+            index, name, parent_index, transform[3], transform[7], transform[11]
+        )
+
+    for index, bone in enumerate(bones):
+        parent_index = bone["parent"]
+        visited = {index}
+        while parent_index >= 0:
+            if parent_index in visited:
+                raise RuntimeError("Bone hierarchy cycle in '{}'".format(path))
+            visited.add(parent_index)
+            parent_index = bones[parent_index]["parent"]
+    LOGGER.info("Read %d bones from %s", len(bones), path.name)
+    return bones
+
+
+def _resolve_asset(reference, cdf_dir, asset_root):
+    reference_path = Path(reference.replace("\\", "/")).expanduser()
+    current_dir = Path.cwd()
+    roots = [cdf_dir]
+    if asset_root is not None:
+        roots.append(asset_root)
+    roots.append(current_dir)
+    roots.extend(cdf_dir.parents)
+    roots.extend(current_dir.parents)
+
+    candidates = [reference_path] if reference_path.is_absolute() else [
+        root / reference_path for root in roots
+    ]
+    if (
+        not reference_path.is_absolute()
+        and reference_path.parts
+        and reference_path.parts[0].casefold() == "objects"
+    ):
+        candidates.extend(root / "objects" / reference_path for root in roots)
+        candidates.extend(
+            root / Path(*reference_path.parts[offset:])
+            for root in roots
+            for offset in range(1, len(reference_path.parts))
+        )
+    LOGGER.debug("Resolving CDF asset '%s'", reference)
+    for candidate in candidates:
+        LOGGER.debug("  Checking: %s", candidate)
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            LOGGER.info("Resolved '%s' to '%s'", reference, resolved)
+            return resolved
+    checked = ", ".join(str(candidate) for candidate in candidates)
+    raise FileNotFoundError(
+        "CDF reference '{}' was not found. Checked: {}".format(
+            reference, checked
+        )
+    )
+
+
+def _create_armature(chr_path, bones, collection):
+    LOGGER.info("Creating Blender armature '%s' (%d bones)",
+                chr_path.stem + "_Armature", len(bones))
+    data = bpy.data.armatures.new(chr_path.stem + "_Armature")
+    armature = bpy.data.objects.new(chr_path.stem + "_Armature", data)
+    collection.objects.link(armature)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+
+    edit_bones, matrices = [], []
+    for bone in bones:
+        values = bone["matrix"]
+        matrix = [values[row * 4:(row + 1) * 4] for row in range(3)]
+        matrices.append(matrix)
+        edit_bone = data.edit_bones.new(bone["name"])
+        position = Vector((matrix[0][3], matrix[1][3], matrix[2][3]))
+        edit_bone.head = position * BLENDER_UNITS_PER_CRYENGINE_METER
+        edit_bones.append(edit_bone)
+
+    children = [[] for _ in bones]
+    for index, bone in enumerate(bones):
+        if bone["parent"] >= 0:
+            children[bone["parent"]].append(index)
+
+    auxiliary_bone_tokens = (
+        "aim", "target", "ik", "blend", "camera", "look", "hud",
+        "plane", "weight", "fix",
+    )
+    for index, edit_bone in enumerate(edit_bones):
+        matrix = matrices[index]
+        cry_bone_axis = Vector((matrix[0][0], matrix[1][0], matrix[2][0]))
+        if cry_bone_axis.length < 1e-5:
+            cry_bone_axis = Vector((0.0, 0.0, 1.0))
+        else:
+            cry_bone_axis.normalize()
+
+        best_child = None
+        best_alignment = 0.25
+        for child_index in children[index]:
+            child_name = bones[child_index]["name"].casefold()
+            if any(token in child_name for token in auxiliary_bone_tokens):
+                continue
+            child_matrix = bones[child_index]["matrix"]
+            child_position = Vector(
+                (child_matrix[3], child_matrix[7], child_matrix[11])
+            )
+            child_position *= BLENDER_UNITS_PER_CRYENGINE_METER
+            direction = child_position - edit_bone.head
+            if direction.length < 1e-5:
+                continue
+            alignment = cry_bone_axis.dot(direction.normalized())
+            if alignment > best_alignment:
+                best_alignment = alignment
+                best_child = child_position
+
+        if best_child is not None:
+            edit_bone.tail = best_child
+        else:
+            parent_index = bones[index]["parent"]
+            fallback_length = 0.05
+            if parent_index >= 0:
+                parent_matrix = bones[parent_index]["matrix"]
+                parent_position = Vector(
+                    (parent_matrix[3], parent_matrix[7], parent_matrix[11])
+                )
+                parent_position *= BLENDER_UNITS_PER_CRYENGINE_METER
+                fallback_length = max(
+                    (edit_bone.head - parent_position).length, 0.01
+                )
+            edit_bone.tail = edit_bone.head + cry_bone_axis * fallback_length
+
+        local_z = Vector((matrix[0][2], matrix[1][2], matrix[2][2]))
+        direction = (edit_bone.tail - edit_bone.head).normalized()
+        local_z -= direction * local_z.dot(direction)
+        if local_z.length > 1e-5:
+            edit_bone.align_roll(local_z.normalized())
+        if bones[index]["parent"] >= 0:
+            edit_bone.parent = edit_bones[bones[index]["parent"]]
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    armature.select_set(False)
+    return armature, [bone["name"] for bone in bones]
+
+
+def _read_cdf(cdf_path):
+    LOGGER.info("Parsing CDF: %s", cdf_path)
+    try:
+        root = ET.parse(str(cdf_path)).getroot()
+    except (ET.ParseError, OSError) as exc:
+        LOGGER.exception("Unable to parse CDF XML")
+        raise RuntimeError("Could not read CDF '{}': {}".format(cdf_path, exc))
+
+    model = root.find("./Model")
+    if model is None or not model.get("File"):
+        raise RuntimeError("CDF has no Model File reference: {}".format(cdf_path))
+
+    attachments = []
+    attachment_list = root.find("./AttachmentList")
+    if attachment_list is not None:
+        for attachment in attachment_list.findall("./Attachment"):
+            binding = attachment.get("Binding", "").strip()
+            if binding:
+                attachments.append(
+                    (attachment.get("AName") or "Attachment", binding)
+                )
+
+    model_reference = model.get("File").strip()
+    LOGGER.info("CDF model reference: %s", model_reference)
+    LOGGER.info("CDF skin attachments: %d", len(attachments))
+    for attachment_name, binding in attachments:
+        LOGGER.info("  Attachment '%s' binding: %s", attachment_name, binding)
+    return model_reference, attachments
+
+
+def import_skin(skin_file, asset_root=None):
+    """Import a standalone CryEngine .skin with its compiled skeleton."""
+
+    skin_path = Path(skin_file).expanduser().resolve()
+    if not skin_path.is_file():
+        raise FileNotFoundError("SKIN file does not exist: {}".format(skin_path))
+
+    bones = _read_bones(skin_path)
+    collection = _create_collection(skin_path.stem)
+    armature, bone_names = _create_armature(skin_path, bones, collection)
+
+    skin_data = _read_skin(skin_path)
+    material_name = skin_data[-1]
+    search_roots = [skin_path.parent]
+    if asset_root:
+        search_roots.append(Path(asset_root).expanduser().resolve())
+    search_roots.extend(skin_path.parent.parents)
+
+    mtl_path = _resolve_mtl_path(
+        material_name,
+        (skin_path.with_suffix(".mtl"),),
+        search_roots,
+    )
+    materials = (
+        _create_blender_materials(mtl_path, search_roots) if mtl_path else []
+    )
+    mesh = _create_skin_mesh(
+        skin_path, skin_path.stem + "_Mesh", armature, bone_names,
+        collection, skin_data, materials
+    )
+
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    LOGGER.info("Imported SKIN '%s' with %d bones", skin_path.name, len(bones))
+    return armature, [mesh]

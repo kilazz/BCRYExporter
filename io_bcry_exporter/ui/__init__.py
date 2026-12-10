@@ -21,6 +21,7 @@ else:
 # The order here defines how they appear in the UI registration queue,
 # though the layout order in the N-panel is controlled by Blender internally.
 classes = (
+    panels.BCRY_PT_import_utilities_panel,
     panels.BCRY_PT_export_utilities_panel,
     panels.BCRY_PT_cry_utilities_panel,
     panels.BCRY_PT_bone_utilities_panel,
