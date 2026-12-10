@@ -195,6 +195,33 @@ class BCRY_PT_bone_utilities_panel(View3DPanel, bpy.types.Panel):
             icon="PHYSICS",
         )
 
+        col.separator()
+        col.label(text="Cry Rigging Tools:", icon="ARMATURE_DATA")
+        col.operator(
+            "bcry.helper_bones", text="Select Helper Bones", icon="RESTRICT_SELECT_OFF"
+        )
+        col.operator(
+            "bcry.comment_out_nub_bones",
+            text="Comment Out Nub Bones",
+            icon="GREASEPENCIL",
+        )
+        col.operator(
+            "bcry.remove_unwanted_bones", text="Remove Unwanted Bones", icon="X"
+        )
+        col.operator(
+            "bcry.mirror_weapon_bone", text="Mirror Weapon Bone", icon="MOD_MIRROR"
+        )
+        col.operator(
+            "bcry.reparent_twist_bones",
+            text="Reparent Twist Bones",
+            icon="CON_KINEMATIC",
+        )
+        col.operator(
+            "bcry.bake_deformation_to_bones",
+            text="Bake Deformation to Bones",
+            icon="MOD_ARMATURE",
+        )
+
         col = layout.column(align=True)
         row = col.row(align=True)
         row = col.row()
@@ -284,6 +311,19 @@ class BCRY_PT_mesh_utilities_panel(View3DPanel, bpy.types.Panel):
         col.operator("bcry.flow_paint_options", text="PaintOptions", icon="PREFERENCES")
         col.operator("bcry.geom_decal", text="GeomDecal", icon="MOD_SHRINKWRAP")
         col.operator("bcry.super_array", text="SuperArray", icon="MOD_ARRAY")
+
+        col.separator()
+        col.label(text="Cry Morph Tools:", icon="SHAPEKEY_DATA")
+        col.operator("bcry.bake_morphs", text="Bake Morphs", icon="SHAPEKEY_DATA")
+        col.operator("bcry.extract_morph", text="Extract Morph", icon="SHAPEKEY_DATA")
+        col.operator(
+            "bcry.transfer_morphs", text="Transfer Morphs", icon="SHAPEKEY_DATA"
+        )
+        col.operator("bcry.lod_morphs", text="LOD Morphs", icon="SHAPEKEY_DATA")
+        col.operator("bcry.mirror_morphs", text="Mirror Morphs", icon="SHAPEKEY_DATA")
+        col.operator(
+            "bcry.pose_morph_shape", text="Create Pose Shape", icon="SHAPEKEY_DATA"
+        )
 
 
 class BCRY_PT_material_utilities_panel(View3DPanel, bpy.types.Panel):
@@ -377,6 +417,7 @@ class BCRY_PT_export_panel(View3DPanel, bpy.types.Panel):
             icon="RENDER_ANIMATION",
         )
         col.operator("bcry.export_check", text="Export Check", icon="CHECKMARK")
+        col.operator("bcry.batch_export", text="Batch Export", icon="FILE_REFRESH")
         col.separator()
 
         # Access the global custom icon from our core module with a safe fallback

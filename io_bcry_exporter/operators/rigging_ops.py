@@ -1,0 +1,336 @@
+# ------------------------------------------------------------------------------
+# Name:        operators/rigging_ops.py
+# Purpose:     CryRiggingTools port for Blender armatures
+# ------------------------------------------------------------------------------
+
+from typing import ClassVar
+
+import bmesh
+import bpy
+from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+
+HELPER_TOKENS = (
+    "nub",
+    "helper",
+    "aim",
+    "target",
+    "ik",
+    "look",
+    "camera",
+    "hud",
+    "dummy",
+    "fcl",
+)
+
+TWIST_PARENTS = {
+    "bip01 r foretwist": "bip01 r forearm",
+    "bip01 l foretwist": "bip01 l forearm",
+    "bip01 luparmtwist": "bip01 l upperarm",
+    "bip01 ruparmtwist": "bip01 r upperarm",
+}
+
+
+def _normalize(name):
+    return " ".join(name.replace("_", " ").lower().split())
+
+
+def _is_helper(bone):
+    name = _normalize(bone.name)
+    return any(token in name for token in HELPER_TOKENS)
+
+
+def _active_armature(context):
+    obj = context.active_object
+    if obj is not None and obj.type == "ARMATURE":
+        return obj
+    for obj in context.selected_objects:
+        if obj.type == "ARMATURE":
+            return obj
+    return None
+
+
+def _enter_edit(armature):
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.select_all(action="DESELECT")
+    armature.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.mode_set(mode="EDIT")
+
+
+class BCRY_OT_helper_bones(bpy.types.Operator):
+    """Select, deselect, hide or unhide CryEngine helper bones."""
+
+    bl_label = "Helper Bones"
+    bl_idname = "bcry.helper_bones"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    operation: EnumProperty(
+        name="Operation",
+        items=(
+            ("SELECT", "Select", ""),
+            ("DESELECT", "Deselect", ""),
+            ("HIDE", "Hide", ""),
+            ("UNHIDE", "Unhide", ""),
+        ),
+        default="SELECT",
+    )
+
+    def execute(self, context):
+        armature = _active_armature(context)
+        if armature is None:
+            self.report({"ERROR"}, "Select an armature.")
+            return {"CANCELLED"}
+        _enter_edit(armature)
+        count = 0
+        for bone in armature.data.edit_bones:
+            if not _is_helper(bone):
+                continue
+            if self.operation == "SELECT":
+                bone.select = True
+            elif self.operation == "DESELECT":
+                bone.select = False
+            elif self.operation == "HIDE":
+                bone.hide = True
+            else:
+                bone.hide = False
+            count += 1
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.report({"INFO"}, f"Processed {count} helper bone(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_comment_out_nub_bones(bpy.types.Operator):
+    """Prefix nub / toe-helper / heel bones with '_' like CryTools."""
+
+    bl_label = "Comment Out Nub Bones"
+    bl_idname = "bcry.comment_out_nub_bones"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    rename_groups: BoolProperty(name="Rename Vertex Groups", default=True)
+
+    def execute(self, context):
+        armature = _active_armature(context)
+        if armature is None:
+            self.report({"ERROR"}, "Select an armature.")
+            return {"CANCELLED"}
+        renamed = {}
+        _enter_edit(armature)
+        for bone in armature.data.edit_bones:
+            name = bone.name
+            normalized = _normalize(name)
+            if name.startswith("_"):
+                continue
+            if not (
+                "nub" in normalized
+                or "toehelper" in normalized
+                or normalized.endswith("heel")
+            ):
+                continue
+            new_name = "_" + name
+            bone.name = new_name
+            renamed[name] = new_name
+        bpy.ops.object.mode_set(mode="OBJECT")
+        if self.rename_groups:
+            for obj in bpy.data.objects:
+                if obj.parent != armature:
+                    continue
+                for old, new in renamed.items():
+                    group = obj.vertex_groups.get(old)
+                    if group is not None:
+                        group.name = new
+        self.report({"INFO"}, f"Commented out {len(renamed)} bone(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_remove_unwanted_bones(bpy.types.Operator):
+    """Remove commented-out and nub bones from armature and skin."""
+
+    bl_label = "Remove Unwanted Bones"
+    bl_idname = "bcry.remove_unwanted_bones"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    remove_groups: BoolProperty(name="Remove Vertex Groups", default=True)
+
+    def execute(self, context):
+        armature = _active_armature(context)
+        if armature is None:
+            self.report({"ERROR"}, "Select an armature.")
+            return {"CANCELLED"}
+        unwanted = set()
+        for bone in armature.data.bones:
+            name = _normalize(bone.name)
+            if bone.name.startswith("_") or "nub" in name:
+                unwanted.add(bone.name)
+        if not unwanted:
+            self.report({"INFO"}, "No unwanted bones found.")
+            return {"FINISHED"}
+
+        _enter_edit(armature)
+        edit_bones = armature.data.edit_bones
+        for name in unwanted:
+            bone = edit_bones.get(name)
+            if bone is None:
+                continue
+            for child in list(bone.children):
+                child.parent = bone.parent
+            edit_bones.remove(bone)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        if self.remove_groups:
+            for obj in bpy.data.objects:
+                if obj.parent != armature:
+                    continue
+                for name in unwanted:
+                    group = obj.vertex_groups.get(name)
+                    if group is not None:
+                        obj.vertex_groups.remove(group)
+        self.report({"INFO"}, f"Removed {len(unwanted)} unwanted bone(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
+    """Mirror CryEngine weapon_bone across X to alt_weapon_bone01."""
+
+    bl_label = "Mirror Weapon Bone"
+    bl_idname = "bcry.mirror_weapon_bone"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    new_name: StringProperty(name="New Name", default="alt_weapon_bone01")
+
+    def execute(self, context):
+        armature = _active_armature(context)
+        if armature is None:
+            self.report({"ERROR"}, "Select an armature.")
+            return {"CANCELLED"}
+        source = None
+        for bone in armature.data.bones:
+            if _normalize(bone.name) == "weapon bone":
+                source = bone
+                break
+        if source is None:
+            self.report({"ERROR"}, "No weapon_bone found.")
+            return {"CANCELLED"}
+        if self.new_name in armature.data.bones:
+            self.report({"ERROR"}, f"'{self.new_name}' already exists.")
+            return {"CANCELLED"}
+
+        parent_name = source.parent.name if source.parent else None
+        head = source.head_local.copy()
+        tail = source.tail_local.copy()
+        head.x *= -1.0
+        tail.x *= -1.0
+
+        _enter_edit(armature)
+        edit_bones = armature.data.edit_bones
+        roll = edit_bones[source.name].roll
+        new_bone = edit_bones.new(self.new_name)
+        new_bone.head = head
+        new_bone.tail = tail
+        new_bone.roll = -roll
+        if parent_name and parent_name in edit_bones:
+            new_bone.parent = edit_bones[parent_name]
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.report({"INFO"}, f"Created mirrored bone '{self.new_name}'.")
+        return {"FINISHED"}
+
+
+class BCRY_OT_reparent_twist_bones(bpy.types.Operator):
+    """Reparent CryEngine twist bones to their animated source bones."""
+
+    bl_label = "Reparent Twist Bones"
+    bl_idname = "bcry.reparent_twist_bones"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        armature = _active_armature(context)
+        if armature is None:
+            self.report({"ERROR"}, "Select an armature.")
+            return {"CANCELLED"}
+        bones = {_normalize(bone.name): bone.name for bone in armature.data.bones}
+        pairs = []
+        for bone_name, expected in TWIST_PARENTS.items():
+            if bone_name in bones and expected in bones:
+                pairs.append((bones[bone_name], bones[expected]))
+        if not pairs:
+            self.report({"INFO"}, "No known twist bones found.")
+            return {"FINISHED"}
+        _enter_edit(armature)
+        edit_bones = armature.data.edit_bones
+        changed = 0
+        for child_name, parent_name in pairs:
+            child = edit_bones.get(child_name)
+            parent = edit_bones.get(parent_name)
+            if child is None or parent is None:
+                continue
+            if child.parent != parent:
+                child.parent = parent
+                changed += 1
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.report({"INFO"}, f"Reparented {changed} twist bone(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_bake_deformation_to_bones(bpy.types.Operator):
+    """Create animated empties from selected deforming vertices."""
+
+    bl_label = "Bake Deformation to Bones"
+    bl_idname = "bcry.bake_deformation_to_bones"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    max_frames: IntProperty(name="Max Frames", default=500, min=1, max=100000)
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH" or obj.mode != "EDIT":
+            self.report({"ERROR"}, "Select mesh vertices in Edit Mode.")
+            return {"CANCELLED"}
+        if not any(mod.type == "ARMATURE" for mod in obj.modifiers):
+            self.report({"ERROR"}, "Mesh has no Armature modifier.")
+            return {"CANCELLED"}
+
+        bm = bmesh.from_edit_mesh(obj.data)
+        indices = [vert.index for vert in bm.verts if vert.select]
+        if not indices:
+            self.report({"ERROR"}, "No vertices selected.")
+            return {"CANCELLED"}
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        start = context.scene.frame_start
+        end = context.scene.frame_end
+        if end - start + 1 > self.max_frames:
+            self.report({"ERROR"}, "Frame range exceeds Max Frames.")
+            return {"CANCELLED"}
+
+        collection = bpy.data.collections.new("BakedDeformationBones")
+        context.scene.collection.children.link(collection)
+        empties = []
+        for index in indices:
+            empty = bpy.data.objects.new(f"bakeBone_{index}", None)
+            empty.empty_display_type = "PLAIN_AXES"
+            empty.empty_display_size = 0.05
+            collection.objects.link(empty)
+            empties.append(empty)
+
+        for frame in range(start, end + 1):
+            context.scene.frame_set(frame)
+            depsgraph = context.evaluated_depsgraph_get()
+            evaluated = obj.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            for empty, index in zip(empties, indices):
+                if index < len(mesh.vertices):
+                    empty.location = obj.matrix_world @ mesh.vertices[index].co
+                    empty.keyframe_insert(data_path="location", frame=frame)
+            evaluated.to_mesh_clear()
+
+        context.scene.frame_set(start)
+        self.report({"INFO"}, f"Baked {len(empties)} vertex bone(s).")
+        return {"FINISHED"}
+
+
+classes = (
+    BCRY_OT_helper_bones,
+    BCRY_OT_comment_out_nub_bones,
+    BCRY_OT_remove_unwanted_bones,
+    BCRY_OT_mirror_weapon_bone,
+    BCRY_OT_reparent_twist_bones,
+    BCRY_OT_bake_deformation_to_bones,
+)

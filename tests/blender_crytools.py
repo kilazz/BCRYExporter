@@ -1,0 +1,232 @@
+"""Blender 5.2 tests for Morph Tools, Batch Export and Rigging helpers.
+
+Run:
+    blender -b --factory-startup --python tests/blender_crytools.py
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+import bpy
+from mathutils import Vector
+
+import io_bcry_exporter
+
+
+class CryToolsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        io_bcry_exporter.register()
+
+    @classmethod
+    def tearDownClass(cls):
+        io_bcry_exporter.unregister()
+
+    def setUp(self):
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        for coll in list(bpy.data.collections):
+            if coll.name != "Collection":
+                bpy.data.collections.remove(coll)
+
+    def _mesh(self, name="Base", size=1.0):
+        bpy.ops.mesh.primitive_cube_add(size=size)
+        obj = bpy.context.active_object
+        obj.name = name
+        obj.data.materials.append(bpy.data.materials.new(name + "Mat"))
+        obj.data.uv_layers.new(name="UVMap")
+        return obj
+
+    def _shape_key(self, obj, name, offset):
+        if obj.data.shape_keys is None:
+            obj.shape_key_add(name="Basis", from_mix=False)
+        key = obj.shape_key_add(name=name, from_mix=False)
+        for index in range(len(key.data)):
+            key.data[index].co = key.data[index].co + Vector(offset)
+        return key
+
+    def _armature(self, names):
+        data = bpy.data.armatures.new("Rig")
+        obj = bpy.data.objects.new("Rig", data)
+        bpy.context.scene.collection.objects.link(obj)
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        for name in names:
+            bone = data.edit_bones.new(name)
+            bone.head = (0.0, 0.0, 0.0)
+            bone.tail = (0.0, 1.0, 0.0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        return obj
+
+    def test_bake_morphs(self):
+        base = self._mesh()
+        self._shape_key(base, "Smile", (0.1, 0.0, 0.0))
+        result = bpy.ops.bcry.bake_morphs(
+            "EXEC_DEFAULT", morph_filter="Smile", align_to_helpers=False
+        )
+        self.assertIn("FINISHED", result)
+        output = bpy.data.objects.get("Base_Smile")
+        self.assertIsNotNone(output)
+        self.assertEqual(len(output.data.vertices), len(base.data.vertices))
+        self.assertGreater(output.data.vertices[0].co.x, base.data.vertices[0].co.x)
+        self.assertEqual(len(output.data.materials), 1)
+
+    def test_extract_morph(self):
+        base = self._mesh()
+        target = self._mesh("Target")
+        for vertex in target.data.vertices:
+            vertex.co.y += 0.2
+        bpy.ops.object.select_all(action="DESELECT")
+        base.select_set(True)
+        target.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        result = bpy.ops.bcry.extract_morph("EXEC_DEFAULT", remove_source=False)
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Target"))
+
+    def test_transfer_and_lod_morphs(self):
+        source = self._mesh()
+        self._shape_key(source, "Smile", (0.1, 0.0, 0.0))
+        target = self._mesh("LOD1")
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        target.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        result = bpy.ops.bcry.transfer_morphs("EXEC_DEFAULT", nearest=False)
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(target.data.shape_keys.key_blocks.get("Smile"))
+
+        lod = self._mesh("LOD2", size=1.3)
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        lod.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        result = bpy.ops.bcry.lod_morphs("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(lod.data.shape_keys.key_blocks.get("Smile"))
+
+    def test_mirror_morphs(self):
+        base = self._mesh()
+        self._shape_key(base, "Smile", (0.1, 0.0, 0.0))
+        result = bpy.ops.bcry.mirror_morphs(
+            "EXEC_DEFAULT", axis="X", direction="R_TO_L", create_new=True
+        )
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Smile_R_TO_L"))
+
+    def test_pose_morph_shape(self):
+        mesh = self._mesh()
+        armature = self._armature(("Root",))
+        modifier = mesh.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+        bpy.ops.object.select_all(action="DESELECT")
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        result = bpy.ops.bcry.pose_morph_shape("EXEC_DEFAULT", name="PoseShape")
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(mesh.data.shape_keys.key_blocks.get("PoseShape"))
+
+    def test_helper_and_nub_bone_tools(self):
+        armature = self._armature(("Root", "Bip01 AimTarget", "Bip01 Nub"))
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        result = bpy.ops.bcry.helper_bones("EXEC_DEFAULT", operation="HIDE")
+        self.assertIn("FINISHED", result)
+        self.assertTrue(armature.data.bones["Bip01 AimTarget"].hide)
+
+        result = bpy.ops.bcry.comment_out_nub_bones("EXEC_DEFAULT", rename_groups=False)
+        self.assertIn("FINISHED", result)
+        self.assertIn("_Bip01 Nub", armature.data.bones)
+
+        result = bpy.ops.bcry.remove_unwanted_bones("EXEC_DEFAULT", remove_groups=True)
+        self.assertIn("FINISHED", result)
+        self.assertNotIn("_Bip01 Nub", armature.data.bones)
+
+    def test_mirror_weapon_and_twist_parents(self):
+        armature = self._armature(
+            (
+                "weapon_bone",
+                "Bip01 R Forearm",
+                "Bip01 R ForeTwist",
+            )
+        )
+        edit = armature.data.edit_bones
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        edit["Bip01 R ForeTwist"].parent = edit["weapon_bone"]
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        result = bpy.ops.bcry.mirror_weapon_bone(
+            "EXEC_DEFAULT", new_name="alt_weapon_bone01"
+        )
+        self.assertIn("FINISHED", result)
+        self.assertIn("alt_weapon_bone01", armature.data.bones)
+
+        result = bpy.ops.bcry.reparent_twist_bones("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertEqual(
+            armature.data.bones["Bip01 R ForeTwist"].parent.name,
+            "Bip01 R Forearm",
+        )
+
+    def test_batch_export(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("X.cgf")
+            export_collection.children.link(group)
+            obj = self._mesh("X")
+            group.objects.link(obj)
+            for collection in list(obj.users_collection):
+                if collection != group:
+                    collection.objects.unlink(obj)
+            bpy.ops.wm.save_as_mainfile(filepath=str(source / "scene.blend"))
+
+            result = bpy.ops.bcry.batch_export(
+                "EXEC_DEFAULT",
+                source_dir=str(source),
+                output_dir=str(output),
+                check_only=True,
+                restore_original=False,
+            )
+            self.assertIn("FINISHED", result)
+
+            result = bpy.ops.bcry.batch_export(
+                "EXEC_DEFAULT",
+                source_dir=str(source),
+                output_dir=str(output),
+                check_only=False,
+                run_rc=False,
+                restore_original=False,
+            )
+            self.assertIn("FINISHED", result)
+            self.assertTrue((output / "scene.dae").is_file())
+
+
+def main():
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(CryToolsTests)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

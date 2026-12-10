@@ -1,0 +1,385 @@
+# ------------------------------------------------------------------------------
+# Name:        operators/morph_ops.py
+# Purpose:     CryMorphTools port for Blender shape keys
+# ------------------------------------------------------------------------------
+
+from typing import ClassVar
+
+import bpy
+from bpy.props import BoolProperty, EnumProperty, StringProperty
+from mathutils import kdtree
+
+
+def _copy_mesh_data(base_mesh, target_mesh, coords):
+    """Copy faces, UVs, colors and material slots from base mesh."""
+    target_mesh.from_pydata(
+        [tuple(co) for co in coords],
+        [],
+        [tuple(polygon.vertices) for polygon in base_mesh.polygons],
+    )
+    target_mesh.update()
+
+    for source_layer in base_mesh.uv_layers:
+        layer = target_mesh.uv_layers.new(name=source_layer.name)
+        for index, data in enumerate(source_layer.data):
+            if index < len(layer.data):
+                layer.data[index].uv = data.uv
+
+    for source_attr in base_mesh.color_attributes:
+        if source_attr.domain not in {"CORNER", "POINT"}:
+            continue
+        target_attr = target_mesh.color_attributes.new(
+            name=source_attr.name,
+            type=source_attr.data_type,
+            domain=source_attr.domain,
+        )
+        for index, data in enumerate(source_attr.data):
+            if index >= len(target_attr.data):
+                break
+            if source_attr.data_type == "BYTE_COLOR":
+                target_attr.data[index].color = data.color
+            else:
+                target_attr.data[index].color = data.color
+
+    for material in base_mesh.materials:
+        target_mesh.materials.append(material)
+    for target_poly, source_poly in zip(target_mesh.polygons, base_mesh.polygons):
+        target_poly.material_index = source_poly.material_index
+        target_poly.use_smooth = source_poly.use_smooth
+    target_mesh.update()
+
+
+def _make_target_object(base, coords, name, collection, use_helper=False):
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    _copy_mesh_data(base.data, mesh, coords)
+    mesh.update()
+
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+    obj.matrix_world = base.matrix_world.copy()
+    if use_helper:
+        helper = bpy.data.objects.get(f"Dummy_{name}")
+        if helper is not None:
+            obj.matrix_world = helper.matrix_world.copy()
+    obj["cryengine_morph_name"] = name
+    return obj
+
+
+def _key_blocks(obj, morph_filter=""):
+    if not obj.data.shape_keys:
+        return []
+    requested = [name.strip() for name in morph_filter.split(",") if name.strip()]
+    blocks = []
+    basis = _basis_key(obj)
+    for key in obj.data.shape_keys.key_blocks:
+        if key == basis:
+            continue
+        if requested and key.name not in requested:
+            continue
+        blocks.append(key)
+    return blocks
+
+
+def _basis_key(obj):
+    keys = obj.data.shape_keys.key_blocks
+    if "Basis" in keys:
+        return keys["Basis"]
+    if len(keys) > 1:
+        for key in keys:
+            if key.relative_key == key:
+                return key
+    return None
+
+
+def _ensure_shape_keys(obj):
+    if obj.data.shape_keys is None:
+        obj.shape_key_add(name="Basis", from_mix=False)
+    return obj.data.shape_keys
+
+
+def _transfer_coords(source, target, nearest=False):
+    source_keys = source.data.shape_keys
+    if source_keys is None:
+        return {}
+    basis = _basis_key(source)
+    if basis is None:
+        return {}
+    source_base = [point.co.copy() for point in basis.data]
+    result = {}
+    for key in source_keys.key_blocks:
+        if key == basis:
+            continue
+        if len(key.data) == len(target.data.vertices) and not nearest:
+            result[key.name] = [point.co.copy() for point in key.data]
+            continue
+        tree = kdtree.KDTree(len(source_base))
+        for index, co in enumerate(source_base):
+            tree.insert(co, index)
+        tree.balance()
+        target_base = [vertex.co.copy() for vertex in target.data.vertices]
+        coords = []
+        for index, co in enumerate(target_base):
+            _found, source_index, _distance = tree.find(co)
+            delta = key.data[source_index].co - source_base[source_index]
+            coords.append(co + delta)
+        result[key.name] = coords
+    return result
+
+
+class BCRY_OT_bake_morphs(bpy.types.Operator):
+    """Bake shape keys to CryEngine morph target meshes."""
+
+    bl_label = "Bake Morphs"
+    bl_idname = "bcry.bake_morphs"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    morph_filter: StringProperty(
+        name="Morphs",
+        description="Comma-separated shape key names; empty bakes all non-basis keys",
+        default="",
+    )
+    collection_name: StringProperty(name="Collection", default="")
+    align_to_helpers: BoolProperty(name="Align to Dummy Helpers", default=True)
+
+    def execute(self, context):
+        base = context.active_object
+        if base is None or base.type != "MESH":
+            self.report({"ERROR"}, "Select a mesh with shape keys.")
+            return {"CANCELLED"}
+        keys = _key_blocks(base, self.morph_filter)
+        if not keys:
+            self.report({"ERROR"}, "No matching shape keys found.")
+            return {"CANCELLED"}
+        name = self.collection_name.strip() or f"Morphs_{base.name}"
+        collection = bpy.data.collections.get(name)
+        if collection is None:
+            collection = bpy.data.collections.new(name)
+            context.scene.collection.children.link(collection)
+        for key in keys:
+            coords = [point.co.copy() for point in key.data]
+            _make_target_object(
+                base,
+                coords,
+                f"{base.name}_{key.name}",
+                collection,
+                use_helper=self.align_to_helpers,
+            )
+        self.report({"INFO"}, f"Baked {len(keys)} morph target(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_extract_morph(bpy.types.Operator):
+    """Add selected morph meshes as shape keys on the active mesh."""
+
+    bl_label = "Extract Morph"
+    bl_idname = "bcry.extract_morph"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    remove_source: BoolProperty(name="Remove Source Objects", default=False)
+
+    def execute(self, context):
+        base = context.active_object
+        sources = [
+            obj
+            for obj in context.selected_objects
+            if obj != base and obj.type == "MESH"
+        ]
+        if base is None or base.type != "MESH" or not sources:
+            self.report({"ERROR"}, "Select base mesh first, then morph meshes.")
+            return {"CANCELLED"}
+        _ensure_shape_keys(base)
+        inverse = base.matrix_world.inverted()
+        added = 0
+        for source in sources:
+            if len(source.data.vertices) != len(base.data.vertices):
+                self.report(
+                    {"WARNING"},
+                    f"Skipping '{source.name}': vertex count mismatch.",
+                )
+                continue
+            key = base.shape_key_add(name=source.name, from_mix=False)
+            for index, vertex in enumerate(source.data.vertices):
+                key.data[index].co = inverse @ (source.matrix_world @ vertex.co)
+            added += 1
+            if self.remove_source:
+                bpy.data.objects.remove(source, do_unlink=True)
+        self.report({"INFO"}, f"Added {added} shape key(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_transfer_morphs(bpy.types.Operator):
+    """Transfer shape keys from active mesh to selected meshes."""
+
+    bl_label = "Transfer Morphs"
+    bl_idname = "bcry.transfer_morphs"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    nearest: BoolProperty(name="Nearest Vertex Fallback", default=True)
+
+    def execute(self, context):
+        source = context.active_object
+        targets = [
+            obj
+            for obj in context.selected_objects
+            if obj != source and obj.type == "MESH"
+        ]
+        if source is None or source.type != "MESH" or not targets:
+            self.report({"ERROR"}, "Select source mesh first, then target meshes.")
+            return {"CANCELLED"}
+        if source.data.shape_keys is None:
+            self.report({"ERROR"}, "Source mesh has no shape keys.")
+            return {"CANCELLED"}
+        added = 0
+        for target in targets:
+            coords_map = _transfer_coords(source, target, nearest=self.nearest)
+            keys = _ensure_shape_keys(target)
+            existing = {key.name for key in keys.key_blocks}
+            for name, coords in coords_map.items():
+                key = keys.key_blocks.get(name)
+                if key is None:
+                    key = target.shape_key_add(name=name, from_mix=False)
+                elif name in existing:
+                    continue
+                for index, co in enumerate(coords):
+                    if index < len(key.data):
+                        key.data[index].co = co
+                added += 1
+        self.report({"INFO"}, f"Transferred {added} shape key(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_lod_morphs(bpy.types.Operator):
+    """Bake base-mesh morphs onto selected LOD meshes."""
+
+    bl_label = "LOD Morphs"
+    bl_idname = "bcry.lod_morphs"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        return bpy.ops.bcry.transfer_morphs(nearest=True)
+
+
+class BCRY_OT_mirror_morphs(bpy.types.Operator):
+    """Mirror shape-key deformation while preserving vertex indices."""
+
+    bl_label = "Mirror Morphs"
+    bl_idname = "bcry.mirror_morphs"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    axis: EnumProperty(
+        name="Axis",
+        items=(("X", "X", ""), ("Y", "Y", ""), ("Z", "Z", "")),
+        default="X",
+    )
+    direction: EnumProperty(
+        name="Direction",
+        items=(("R_TO_L", "Right to Left", ""), ("L_TO_R", "Left to Right", "")),
+        default="R_TO_L",
+    )
+    morph_filter: StringProperty(name="Morphs", default="")
+    create_new: BoolProperty(name="Create New Keys", default=True)
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH" or obj.data.shape_keys is None:
+            self.report({"ERROR"}, "Select a mesh with shape keys.")
+            return {"CANCELLED"}
+        axes = {"X": 0, "Y": 1, "Z": 2}
+        axis_index = axes[self.axis]
+        basis = _basis_key(obj)
+        if basis is None:
+            self.report({"ERROR"}, "Shape keys have no basis key.")
+            return {"CANCELLED"}
+        base_coords = [point.co.copy() for point in basis.data]
+        source_sign = 1.0 if self.direction == "R_TO_L" else -1.0
+        target_sign = -source_sign
+
+        source_indices = [
+            index
+            for index, co in enumerate(base_coords)
+            if co[axis_index] * source_sign > 1e-6
+        ]
+        target_indices = [
+            index
+            for index, co in enumerate(base_coords)
+            if co[axis_index] * target_sign > 1e-6
+        ]
+        if not source_indices or not target_indices:
+            self.report({"ERROR"}, "No vertices found on the source/target side.")
+            return {"CANCELLED"}
+
+        tree = kdtree.KDTree(len(target_indices))
+        for local_index, vertex_index in enumerate(target_indices):
+            tree.insert(base_coords[vertex_index], local_index)
+        tree.balance()
+
+        changed = 0
+        for key in _key_blocks(obj, self.morph_filter):
+            deltas = {}
+            for source_index in source_indices:
+                reflected = base_coords[source_index].copy()
+                reflected[axis_index] *= -1.0
+                _co, local_index, _distance = tree.find(reflected)
+                target_index = target_indices[local_index]
+                delta = (key.data[source_index].co - basis.data[source_index].co).copy()
+                delta[axis_index] *= -1.0
+                deltas[target_index] = basis.data[target_index].co + delta
+
+            if self.create_new:
+                output = obj.shape_key_add(
+                    name=f"{key.name}_{self.direction}", from_mix=False
+                )
+                for index in range(len(output.data)):
+                    output.data[index].co = basis.data[index].co
+            else:
+                output = key
+            for index, co in deltas.items():
+                output.data[index].co = co
+            changed += 1
+        self.report({"INFO"}, f"Mirrored {changed} shape key(s).")
+        return {"FINISHED"}
+
+
+class BCRY_OT_pose_morph_shape(bpy.types.Operator):
+    """Bake current armature-deformed shape into a new shape key."""
+
+    bl_label = "Create Pose Shape"
+    bl_idname = "bcry.pose_morph_shape"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    name: StringProperty(name="Shape Name", default="PoseShape")
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Select a mesh object.")
+            return {"CANCELLED"}
+        if not any(mod.type == "ARMATURE" for mod in obj.modifiers):
+            self.report({"ERROR"}, "Object has no Armature modifier.")
+            return {"CANCELLED"}
+
+        depsgraph = context.evaluated_depsgraph_get()
+        evaluated = obj.evaluated_get(depsgraph)
+        eval_mesh = evaluated.to_mesh()
+        coords = [vertex.co.copy() for vertex in eval_mesh.vertices]
+        evaluated.to_mesh_clear()
+        if len(coords) != len(obj.data.vertices):
+            self.report({"ERROR"}, "Evaluated mesh vertex count mismatch.")
+            return {"CANCELLED"}
+
+        _ensure_shape_keys(obj)
+        key = obj.shape_key_add(name=self.name, from_mix=False)
+        for index, co in enumerate(coords):
+            key.data[index].co = co
+        self.report({"INFO"}, f"Created pose shape '{self.name}'.")
+        return {"FINISHED"}
+
+
+classes = (
+    BCRY_OT_bake_morphs,
+    BCRY_OT_extract_morph,
+    BCRY_OT_transfer_morphs,
+    BCRY_OT_lod_morphs,
+    BCRY_OT_mirror_morphs,
+    BCRY_OT_pose_morph_shape,
+)

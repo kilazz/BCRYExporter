@@ -9,6 +9,9 @@ Blender **5.2 LTS** add-on for exporting CryEngine assets, importing CryEngine a
 - **Import:** `.cdf`, `.cga`, `.cgf`, `.chr`, `.skin`; compiled chunks, bones, skins, UVs, MTL, DDS/BC5; `.cdf` can resolve `.chr` + SKIN attachments.
 - **Mesh tools:** degenerate/multi-face diagnostics, weightless vertices, UV checks, proxies, decals, LODs. `Fix Bone Orientations` restores CryEngine bone axes from stored metadata or a source `.chr` (auto-found or supplied via **Source CHR**). Without either, it applies a conservative child-bone fallback that preserves bone length and skips IK/look/helper bones.
 - **Export Check:** CryTools-style pre-export validation: object transforms, materials, close vertices, non-zero shape keys, bone scale, twist-bone parents and weapon-bone children. Runs automatically before export or from **Export → Export Check**.
+- **Morph Tools:** bake shape keys to CryEngine morph meshes, extract/transfer morphs, nearest-vertex LOD morphs, index-preserving X/Y/Z mirror, pose-shape baking.
+- **Batch Export:** folder batch over `.blend` files with subfolder preservation, check-only mode, optional RC and filename bone detection.
+- **Rigging helpers:** helper-bone select/hide, nub-bone comment/remove, weapon-bone mirror, twist-bone reparent, animated vertex deformation bake.
 - **MaxPluginTools ports** in **Mesh Utilities → MaxPluginTools**:
 
 | Tool | Operator | Coverage |
@@ -57,6 +60,7 @@ Tested headless on Blender **5.2.2 LTS**. Full upstream history: `BCry_Exporter_
 ## Tests
 
 ```sh
+blender -b --factory-startup --python tests/blender_crytools.py
 blender -b --factory-startup --python tests/blender_export_check.py
 blender -b --factory-startup --python tests/blender_max_plugin_tools.py
 blender -b --factory-startup --python tests/blender_cryengine_import.py
