@@ -7,7 +7,7 @@ Blender **5.2 LTS** add-on for exporting CryEngine assets, importing CryEngine a
 - **Export:** CGF, CGA, CHR, SKIN; timeline/value/marker animation ranges; `_LODx`; CryEngine export nodes.
 - **Materials:** `.mtl`, preserved material slots, optional embedded textures, optional TIFF→DDS; export fails on missing/empty materials; RC errors cancel export.
 - **Import:** `.cdf`, `.cga`, `.cgf`, `.chr`, `.skin`; compiled chunks, bones, skins, UVs, MTL, DDS/BC5; `.cdf` can resolve `.chr` + SKIN attachments.
-- **Mesh tools:** degenerate/multi-face diagnostics, weightless vertices, UV checks, proxies, decals, LODs. `Fix Bone Orientations` restores stored CryEngine bone axes; its fallback never targets IK/look/helper bones.
+- **Mesh tools:** degenerate/multi-face diagnostics, weightless vertices, UV checks, proxies, decals, LODs. `Fix Bone Orientations` restores CryEngine bone axes from stored metadata or a source `.chr` (auto-found or supplied via **Source CHR**). Without either, it applies a conservative child-bone fallback that preserves bone length and skips IK/look/helper bones.
 - **Export Check:** CryTools-style pre-export validation: object transforms, materials, close vertices, non-zero shape keys, bone scale, twist-bone parents and weapon-bone children. Runs automatically before export or from **Export → Export Check**.
 - **MaxPluginTools ports** in **Mesh Utilities → MaxPluginTools**:
 

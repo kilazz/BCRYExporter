@@ -16,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 import bpy
+from mathutils import Vector
 
 import io_bcry_exporter
 from io_bcry_exporter.importer import cryengine_import as ci
@@ -207,16 +208,44 @@ class FixBoneOrientationTests(unittest.TestCase):
             bpy.data.objects.remove(obj, do_unlink=True)
         armature, _objects = ci.import_cdf(str(cdf), str(root))
         del armature["bcry_bone_orientations"]
+        del armature["bcry_source_chr"]
         names = ("Bip01 Pelvis", "Bip01 Head", "Bip01 L Thigh")
         before = {name: tuple(armature.data.bones[name].tail_local) for name in names}
         bpy.ops.object.select_all(action="DESELECT")
         armature.select_set(True)
         bpy.context.view_layer.objects.active = armature
-        bpy.ops.bcry.fix_bone_orientations()
+        bpy.ops.bcry.fix_bone_orientations(chr_file="")
         for name in names:
             after = tuple(armature.data.bones[name].tail_local)
             for expected, actual in zip(before[name], after):
                 self.assertAlmostEqual(expected, actual, places=5)
+
+    def test_exact_restore_from_chr_without_metadata(self):
+        root = REPO_ROOT / "examples" / "Player SDK"
+        cdf = root / "player_sdk.cdf"
+        chr_path = root / "player_sdk.chr"
+        if not cdf.is_file() or not chr_path.is_file():
+            self.skipTest("Player SDK test data not available")
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        armature, _objects = ci.import_cdf(str(cdf), str(root))
+        del armature["bcry_bone_orientations"]
+        del armature["bcry_source_chr"]
+        expected = tuple(armature.data.bones["Bip01 Head"].tail_local)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        head = armature.data.edit_bones["Bip01 Head"]
+        head.tail = head.head + Vector((0.0, 0.0, 0.2))
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        result = bpy.ops.bcry.fix_bone_orientations(chr_file=str(chr_path))
+        self.assertIn("FINISHED", result)
+        actual = tuple(armature.data.bones["Bip01 Head"].tail_local)
+        for expected_value, actual_value in zip(expected, actual):
+            self.assertAlmostEqual(expected_value, actual_value, places=5)
 
 
 def main():

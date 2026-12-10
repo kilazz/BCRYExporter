@@ -4,6 +4,9 @@
 # ------------------------------------------------------------------------------
 import json
 import math
+import re
+import struct
+from pathlib import Path
 from typing import ClassVar
 
 import bmesh
@@ -1125,12 +1128,218 @@ def _load_bone_orientations(armature):
     return data if isinstance(data, dict) else None
 
 
+def _normalize_bone_name(name):
+    return " ".join(name.replace("_", " ").lower().split())
+
+
+def _strip_blender_suffix(name):
+    return re.sub(r"\.\d{3}$", "", name)
+
+
+def _find_source_chr(armature, explicit_path=""):
+    if explicit_path:
+        candidate = Path(explicit_path).expanduser().resolve()
+        return candidate if candidate.is_file() else None
+
+    stored = armature.get("bcry_source_chr")
+    if stored:
+        candidate = Path(stored).expanduser().resolve()
+        if candidate.is_file():
+            return candidate
+
+    name = _strip_blender_suffix(armature.name) + ".chr"
+    roots = []
+    if bpy.data.filepath:
+        roots.append(Path(bpy.data.filepath).resolve().parent)
+    try:
+        from ..core.config import Configuration
+
+        if Configuration.game_dir:
+            roots.append(Path(Configuration.game_dir).expanduser().resolve())
+    except (ImportError, OSError, ValueError, TypeError):
+        pass
+
+    for root in roots:
+        if not root.is_dir():
+            continue
+        direct = root / name
+        if direct.is_file():
+            return direct
+        for index, candidate in enumerate(root.rglob(name)):
+            if candidate.is_file():
+                return candidate
+            if index > 50000:
+                break
+    return None
+
+
+def _orientations_from_chr(chr_path):
+    from ..importer import cryengine_import as ci
+
+    bones = ci._read_bones(Path(chr_path))
+    return ci.build_bone_orientations(bones)
+
+
+HELPER_TOKENS = (
+    "aim",
+    "target",
+    "ik",
+    "blend",
+    "camera",
+    "look",
+    "hud",
+    "plane",
+    "weight",
+    "fix",
+    "twist",
+    "parentframe",
+    "nub",
+    "helper",
+    "dummy",
+    "eye",
+    "fcl",
+)
+PREFERRED_CHAINS = (
+    ("pelvis", ("spine",)),
+    ("spine", ("spine1",)),
+    ("spine1", ("spine2", "neck")),
+    ("spine2", ("spine3", "neck")),
+    ("spine3", ("neck",)),
+    ("neck", ("head",)),
+    ("upperarm", ("forearm",)),
+    ("forearm", ("hand",)),
+    ("thigh", ("calf",)),
+    ("calf", ("foot",)),
+)
+
+
+def _choose_anatomical_child(edit_bone):
+    axis = edit_bone.tail - edit_bone.head
+    if axis.length < 1e-5:
+        return None
+    axis.normalize()
+    parent_name = _normalize_bone_name(edit_bone.name)
+
+    best_child = None
+    best_score = -1.0
+    best_distance = math.inf
+    for child in edit_bone.children:
+        child_name = _normalize_bone_name(child.name)
+        if any(token in child_name for token in HELPER_TOKENS):
+            continue
+        direction = child.head - edit_bone.head
+        distance = direction.length
+        if distance < 1e-5:
+            continue
+        alignment = axis.dot(direction.normalized())
+        score = alignment
+        for parent_token, child_tokens in PREFERRED_CHAINS:
+            if parent_token in parent_name and any(
+                token in child_name for token in child_tokens
+            ):
+                score += 100.0
+                break
+        if score > best_score or (score == best_score and distance < best_distance):
+            best_score = score
+            best_distance = distance
+            best_child = child
+    if best_child is None or best_score < 0.0:
+        return None
+    return best_child
+
+
+def _apply_orientations(armature, orientations):
+    """Apply {name: axis/z/length} data, tolerating BCRY bone renames."""
+    normalized = {
+        _normalize_bone_name(name): data
+        for name, data in orientations.items()
+        if isinstance(data, dict)
+    }
+    restored = 0
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.select_all(action="DESELECT")
+    armature.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.mode_set(mode="EDIT")
+
+    for bone in armature.data.edit_bones:
+        data = orientations.get(bone.name) or normalized.get(
+            _normalize_bone_name(bone.name)
+        )
+        if not isinstance(data, dict):
+            continue
+        try:
+            axis = Vector(data.get("axis", ()))
+            length = float(data.get("length", 0.0))
+            z_axis = Vector(data.get("z", ()))
+        except (ValueError, TypeError):
+            continue
+        if axis.length < 1e-5 or length <= 0.0:
+            continue
+        axis.normalize()
+        bone.tail = bone.head + axis * length
+        if z_axis.length > 1e-5:
+            try:
+                bone.align_roll(z_axis.normalized())
+            except (ValueError, TypeError):
+                pass
+        restored += 1
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return restored
+
+
+def _apply_topology_orientations(armature):
+    """Conservative fallback: rotate to anatomical child, preserve bone length."""
+    changed = 0
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.select_all(action="DESELECT")
+    armature.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.mode_set(mode="EDIT")
+
+    for bone in armature.data.edit_bones:
+        length = (bone.tail - bone.head).length
+        if length < 1e-5:
+            continue
+        child = _choose_anatomical_child(bone)
+        if child is None:
+            continue
+        current = (bone.tail - bone.head).normalized()
+        target = (child.head - bone.head).normalized()
+        if current.dot(target) > 0.85:
+            continue
+        z_axis = bone.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
+        bone.tail = bone.head + target * length
+        if z_axis.length > 1e-5:
+            try:
+                bone.align_roll(z_axis.normalized())
+            except (ValueError, TypeError):
+                pass
+        changed += 1
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return changed
+
+
 class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
-    """Restore CryEngine bone axes stored when the skeleton was imported."""
+    """Restore CryEngine bone axes from metadata, source .chr, or anatomy."""
 
     bl_label = "Fix Bone Orientations"
     bl_idname = "bcry.fix_bone_orientations"
     bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    chr_file: StringProperty(
+        name="Source CHR",
+        description="Optional .chr file used to recover exact CryEngine bone axes",
+        default="",
+        subtype="FILE_PATH",
+    )
+    use_topology_fallback: BoolProperty(
+        name="Topology Fallback",
+        description="When no .chr is available, align conservatively using child bones",
+        default=True,
+    )
 
     def execute(self, context):
         armatures = [obj for obj in context.selected_objects if obj.type == "ARMATURE"]
@@ -1142,50 +1351,41 @@ class BCRY_OT_fix_bone_orientations(bpy.types.Operator):
             self.report({"ERROR"}, "Please select your skeleton (armature) first!")
             return {"CANCELLED"}
 
-        restored = 0
-        no_metadata = []
+        exact = 0
+        topology = 0
+        exact_from_chr = []
+        fallback = []
         for obj in armatures:
             orientations = _load_bone_orientations(obj)
             if orientations is None:
-                no_metadata.append(obj.name)
+                chr_path = _find_source_chr(obj, self.chr_file)
+                if chr_path is not None:
+                    try:
+                        orientations = _orientations_from_chr(chr_path)
+                        exact_from_chr.append(obj.name)
+                    except (OSError, RuntimeError, ValueError, struct.error):
+                        orientations = None
+            if orientations is not None:
+                exact += _apply_orientations(obj, orientations)
                 continue
 
-            context.view_layer.objects.active = obj
-            bpy.ops.object.mode_set(mode="EDIT")
-            for bone in obj.data.edit_bones:
-                data = orientations.get(bone.name)
-                if not isinstance(data, dict):
-                    continue
-                try:
-                    axis = Vector(data.get("axis", ()))
-                    length = float(data.get("length", 0.0))
-                    z_axis = Vector(data.get("z", ()))
-                except (ValueError, TypeError):
-                    continue
-                if axis.length < 1e-5 or length <= 0.0:
-                    continue
-                axis.normalize()
-                bone.tail = bone.head + axis * length
-                if z_axis.length > 1e-5:
-                    try:
-                        bone.align_roll(z_axis.normalized())
-                    except (ValueError, TypeError):
-                        pass
-                restored += 1
-            bpy.ops.object.mode_set(mode="OBJECT")
+            fallback.append(obj.name)
+            if self.use_topology_fallback:
+                topology += _apply_topology_orientations(obj)
 
-        if no_metadata:
+        if exact:
+            names = ", ".join(exact_from_chr)
+            extra = f" from {names}" if names else ""
+            self.report({"INFO"}, f"Restored {exact} CryEngine bone axes{extra}.")
+        if topology:
+            self.report({"WARNING"}, f"Topology fallback adjusted {topology} bone(s).")
+        if fallback and not topology:
             self.report(
                 {"WARNING"},
-                "No CryEngine orientation metadata: "
-                + ", ".join(no_metadata)
-                + ". Re-import the skeleton with current BCRYExporter; bones were left unchanged.",
+                "No CryEngine axes available for: "
+                + ", ".join(fallback)
+                + ". Select a Source CHR for exact restore.",
             )
-            return {"FINISHED"}
-        if restored:
-            self.report({"INFO"}, f"Restored {restored} CryEngine bone axes.")
-        else:
-            self.report({"WARNING"}, "No stored bone axes matched this armature.")
         return {"FINISHED"}
 
 

@@ -2342,6 +2342,80 @@ def _resolve_asset(reference, cdf_dir, asset_root):
     )
 
 
+def build_bone_orientations(bones):
+    """Derive Blender bone axes/lengths from CryEngine compiled bones."""
+    orientation_data = {}
+    matrices = []
+    heads = []
+    children = [[] for _ in bones]
+    for index, bone in enumerate(bones):
+        values = bone["matrix"]
+        matrix = [values[row * 4 : (row + 1) * 4] for row in range(3)]
+        matrices.append(matrix)
+        heads.append(
+            Vector((matrix[0][3], matrix[1][3], matrix[2][3]))
+            * BLENDER_UNITS_PER_CRYENGINE_METER
+        )
+    for index, bone in enumerate(bones):
+        if bone["parent"] >= 0:
+            children[bone["parent"]].append(index)
+
+    helper_tokens = (
+        "aim",
+        "target",
+        "ik",
+        "blend",
+        "camera",
+        "look",
+        "hud",
+        "plane",
+        "weight",
+        "fix",
+    )
+    for index, bone in enumerate(bones):
+        matrix = matrices[index]
+        cry_bone_axis = Vector((matrix[0][0], matrix[1][0], matrix[2][0]))
+        if cry_bone_axis.length < 1e-5:
+            cry_bone_axis = Vector((0.0, 0.0, 1.0))
+        else:
+            cry_bone_axis.normalize()
+
+        best_child = None
+        best_alignment = 0.25
+        for child_index in children[index]:
+            child_name = bones[child_index]["name"].casefold()
+            if any(token in child_name for token in helper_tokens):
+                continue
+            direction = heads[child_index] - heads[index]
+            if direction.length < 1e-5:
+                continue
+            alignment = cry_bone_axis.dot(direction.normalized())
+            if alignment > best_alignment:
+                best_alignment = alignment
+                best_child = child_index
+
+        if best_child is not None:
+            tail_axis = (heads[best_child] - heads[index]).normalized()
+            bone_length = (heads[best_child] - heads[index]).length
+        else:
+            parent_index = bone["parent"]
+            bone_length = 0.05
+            if parent_index >= 0:
+                bone_length = max((heads[index] - heads[parent_index]).length, 0.01)
+            tail_axis = cry_bone_axis
+
+        local_z = Vector((matrix[0][2], matrix[1][2], matrix[2][2]))
+        local_z -= tail_axis * local_z.dot(tail_axis)
+        if local_z.length > 1e-5:
+            local_z.normalize()
+        orientation_data[bone["name"]] = {
+            "axis": tuple(tail_axis),
+            "z": tuple(local_z),
+            "length": bone_length,
+        }
+    return orientation_data
+
+
 def _create_armature(chr_path, bones, collection):
     LOGGER.info(
         "Creating Blender armature '%s' (%d bones)",
@@ -2357,94 +2431,31 @@ def _create_armature(chr_path, bones, collection):
     armature.select_set(True)
     bpy.ops.object.mode_set(mode="EDIT")
 
-    edit_bones, matrices = [], []
-    orientation_data = {}
+    orientation_data = build_bone_orientations(bones)
+    edit_bones = []
     for bone in bones:
         values = bone["matrix"]
         matrix = [values[row * 4 : (row + 1) * 4] for row in range(3)]
-        matrices.append(matrix)
         edit_bone = data.edit_bones.new(bone["name"])
         position = Vector((matrix[0][3], matrix[1][3], matrix[2][3]))
         edit_bone.head = position * BLENDER_UNITS_PER_CRYENGINE_METER
         edit_bones.append(edit_bone)
 
-    children = [[] for _ in bones]
-    for index, bone in enumerate(bones):
-        if bone["parent"] >= 0:
-            children[bone["parent"]].append(index)
-
-    auxiliary_bone_tokens = (
-        "aim",
-        "target",
-        "ik",
-        "blend",
-        "camera",
-        "look",
-        "hud",
-        "plane",
-        "weight",
-        "fix",
-    )
     for index, edit_bone in enumerate(edit_bones):
-        matrix = matrices[index]
-        cry_bone_axis = Vector((matrix[0][0], matrix[1][0], matrix[2][0]))
-        if cry_bone_axis.length < 1e-5:
-            cry_bone_axis = Vector((0.0, 0.0, 1.0))
-        else:
-            cry_bone_axis.normalize()
-
-        best_child = None
-        best_alignment = 0.25
-        for child_index in children[index]:
-            child_name = bones[child_index]["name"].casefold()
-            if any(token in child_name for token in auxiliary_bone_tokens):
-                continue
-            child_matrix = bones[child_index]["matrix"]
-            child_position = Vector(
-                (child_matrix[3], child_matrix[7], child_matrix[11])
-            )
-            child_position *= BLENDER_UNITS_PER_CRYENGINE_METER
-            direction = child_position - edit_bone.head
-            if direction.length < 1e-5:
-                continue
-            alignment = cry_bone_axis.dot(direction.normalized())
-            if alignment > best_alignment:
-                best_alignment = alignment
-                best_child = child_position
-
-        if best_child is not None:
-            edit_bone.tail = best_child
-            bone_length = (best_child - edit_bone.head).length
-        else:
-            parent_index = bones[index]["parent"]
-            bone_length = 0.05
-            if parent_index >= 0:
-                parent_matrix = bones[parent_index]["matrix"]
-                parent_position = Vector(
-                    (parent_matrix[3], parent_matrix[7], parent_matrix[11])
-                )
-                parent_position *= BLENDER_UNITS_PER_CRYENGINE_METER
-                bone_length = max((edit_bone.head - parent_position).length, 0.01)
-            edit_bone.tail = edit_bone.head + cry_bone_axis * bone_length
-
-        local_z = Vector((matrix[0][2], matrix[1][2], matrix[2][2]))
-        direction = (edit_bone.tail - edit_bone.head).normalized()
-        local_z -= direction * local_z.dot(direction)
-        if local_z.length > 1e-5:
-            local_z.normalize()
-            edit_bone.align_roll(local_z)
+        info = orientation_data[bones[index]["name"]]
+        axis = Vector(info["axis"])
+        z_axis = Vector(info["z"])
+        length = float(info["length"])
+        edit_bone.tail = edit_bone.head + axis * length
+        if z_axis.length > 1e-5:
+            edit_bone.align_roll(z_axis)
         if bones[index]["parent"] >= 0:
             edit_bone.parent = edit_bones[bones[index]["parent"]]
-        tail_axis = (edit_bone.tail - edit_bone.head).normalized()
-        orientation_data[edit_bone.name] = {
-            "axis": tuple(tail_axis),
-            "z": tuple(local_z),
-            "length": bone_length,
-        }
 
     bpy.ops.object.mode_set(mode="OBJECT")
     armature.select_set(False)
     armature["bcry_bone_orientations"] = json.dumps(orientation_data)
+    armature["bcry_source_chr"] = str(chr_path)
     return armature, [bone["name"] for bone in bones]
 
 
