@@ -1019,11 +1019,18 @@ def is_valid_image(image):
 
 
 def get_image_path_for_game(image, game_dir):
-    """Constructs absolute paths to DDS textures, mapping them relatively inside game root directory."""
+    """Constructs absolute paths to DDS textures, mapping them relatively inside game root directory.
+
+    A texture on another drive cannot be relative to the game folder;
+    return its absolute path instead of raising ``ValueError``.
+    """
     if not game_dir or not os.path.isdir(game_dir):
         raise exceptions.NoGameDirectorySelected()
 
     image_path = os.path.normpath(bpy.path.abspath(image.filepath))
     image_path = f"{os.path.splitext(image_path)[0]}.dds"
-    image_path = os.path.relpath(image_path, game_dir)
+    try:
+        image_path = os.path.relpath(image_path, game_dir)
+    except ValueError:
+        pass
     return image_path.replace(os.sep, "/")

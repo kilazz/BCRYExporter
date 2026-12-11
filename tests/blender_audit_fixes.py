@@ -7938,6 +7938,49 @@ class AuditFixTests(unittest.TestCase):
             result = get_image_path_for_game(outside, str(game_dir))
             self.assertNotIn("\\", result)
 
+    def test_cross_drive_paths_fall_back_to_absolute(self):
+        # os.path.relpath raises ValueError for paths on other drives
+        # ("path is on mount 'E:', start on mount 'C:'"). Export must
+        # keep the absolute path instead of stopping.
+        import tempfile
+
+        from io_bcry_exporter.exporter.materials import get_image_path_for_game
+        from io_bcry_exporter.utils.paths import (
+            get_relative_path,
+            make_relative_path,
+        )
+
+        # Same-drive behaviour stays relative.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            game_dir = Path(temp_dir)
+            image = SimpleNamespace(filepath=str(game_dir / "textures" / "X.tga"))
+            self.assertEqual(
+                get_image_path_for_game(image, str(game_dir)), "textures/X.dds"
+            )
+
+        if os.name != "nt":
+            self.skipTest("cross-drive paths are a Windows case")
+
+        # Pick a drive letter that differs from the temp dir drive.
+        temp_drive = os.path.splitdrive(tempfile.gettempdir())[0].lower()
+        other_drive = "e:" if temp_drive != "e:" else "z:"
+        game_dir = f"{temp_drive}{os.sep}Game"
+        Path(game_dir).mkdir(parents=True, exist_ok=True)
+        tex = f"{other_drive}{os.sep}Tex{os.sep}X.tga"
+
+        from io_bcry_exporter.core.exceptions import NoGameDirectorySelected
+
+        with self.assertRaises(NoGameDirectorySelected):
+            get_image_path_for_game(SimpleNamespace(filepath=tex), "")
+
+        result = get_image_path_for_game(SimpleNamespace(filepath=tex), game_dir)
+        self.assertEqual(result, f"{other_drive}/Tex/X.dds")
+        self.assertNotIn(chr(92), result)
+
+        relative = make_relative_path(tex, game_dir)
+        self.assertEqual(relative.replace("/", os.sep), tex.replace("/", os.sep))
+        self.assertEqual(get_relative_path(tex, start=game_dir), relative)
+
     def test_h14_chunk_parser_rejects_malformed_files(self):
         import struct
         import tempfile

@@ -86,13 +86,16 @@ def strip_blender_path_prefix(path):
 
 
 def make_relative_path(filepath, start):
-    """Low-level relative resolver checking for disk/partition mismatches."""
-    try:
-        relative_path = os.path.relpath(filepath, start)
-        return relative_path
+    """Return path relative to start; on another drive return the absolute path.
 
+    ``os.path.relpath`` raises ``ValueError`` for paths on different
+    drives. An absolute path still points at the file, so fall back to it
+    instead of aborting the export.
+    """
+    try:
+        return os.path.relpath(filepath, start)
     except ValueError:
-        raise exceptions.TextureAndBlendDiskMismatchException(start, filepath)
+        return os.path.abspath(filepath)
 
 
 def get_path_with_new_extension(path, extension):
