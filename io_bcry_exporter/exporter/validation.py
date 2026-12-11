@@ -430,7 +430,7 @@ def _close_vertex_finding(obj, coords, threshold, max_pairs, label):
     )
 
 
-def _evaluated_vertex_coordinates(obj):
+def _evaluated_mesh_findings(obj, threshold, max_pairs):
     if not hasattr(obj, "evaluated_get"):
         return []
     try:
@@ -444,7 +444,74 @@ def _evaluated_vertex_coordinates(obj):
                 if hasattr(evaluated, "matrix_world")
                 else obj.matrix_world
             )
-            return [(matrix @ vertex.co).copy() for vertex in evaluated_mesh.vertices]
+            coords = [(matrix @ vertex.co).copy() for vertex in evaluated_mesh.vertices]
+            findings = []
+            finding = _close_vertex_finding(
+                obj, coords, threshold, max_pairs, "evaluated mesh"
+            )
+            if finding is not None:
+                findings.append(finding)
+
+            degenerate_faces = [
+                polygon.index
+                for polygon in evaluated_mesh.polygons
+                if polygon.area <= 1e-12
+            ]
+            if degenerate_faces:
+                findings.append(
+                    ValidationIssue(
+                        "Geometry",
+                        obj.name,
+                        "evaluated mesh has degenerate faces: "
+                        + ", ".join(str(index) for index in degenerate_faces[:8]),
+                    )
+                )
+
+            uv_layer = evaluated_mesh.uv_layers.active
+            if uv_layer is not None:
+                nonfinite_uvs = []
+                collapsed_uvs = []
+                for polygon in evaluated_mesh.polygons:
+                    uv_coords = [
+                        uv_layer.data[index].uv for index in polygon.loop_indices
+                    ]
+                    if any(
+                        not math.isfinite(component)
+                        for uv in uv_coords
+                        for component in uv
+                    ):
+                        nonfinite_uvs.append(polygon.index)
+                        continue
+                    if len(uv_coords) >= 3:
+                        doubled_area = sum(
+                            uv_coords[index][0]
+                            * uv_coords[(index + 1) % len(uv_coords)][1]
+                            - uv_coords[(index + 1) % len(uv_coords)][0]
+                            * uv_coords[index][1]
+                            for index in range(len(uv_coords))
+                        )
+                        if abs(doubled_area) <= 1e-12:
+                            collapsed_uvs.append(polygon.index)
+                if nonfinite_uvs:
+                    findings.append(
+                        ValidationIssue(
+                            "UV",
+                            obj.name,
+                            "evaluated mesh has non-finite UV coordinates on faces: "
+                            + ", ".join(str(index) for index in nonfinite_uvs[:8]),
+                            blocking=True,
+                        )
+                    )
+                if collapsed_uvs:
+                    findings.append(
+                        ValidationIssue(
+                            "UV",
+                            obj.name,
+                            "evaluated mesh has collapsed UV faces: "
+                            + ", ".join(str(index) for index in collapsed_uvs[:8]),
+                        )
+                    )
+            return findings
         finally:
             if evaluated_mesh is not None:
                 evaluated.to_mesh_clear()
@@ -468,16 +535,10 @@ def _check_close_vertices(obj, threshold, max_pairs, issues):
     finding = _close_vertex_finding(
         obj, original_coords, threshold, max_pairs, "rest mesh"
     )
-    if finding is None:
-        finding = _close_vertex_finding(
-            obj,
-            _evaluated_vertex_coordinates(obj),
-            threshold,
-            max_pairs,
-            "evaluated mesh",
-        )
     if finding is not None:
         issues.append(finding)
+        return
+    issues.extend(_evaluated_mesh_findings(obj, threshold, max_pairs))
 
 
 def _find_twist_parent_issues(armature):

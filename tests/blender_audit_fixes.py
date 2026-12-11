@@ -727,6 +727,35 @@ class AuditFixTests(unittest.TestCase):
             [vertex.select for vertex in mesh.data.vertices], original_selection
         )
 
+    def test_b20_check_close_vertices_reports_nonfinite_evaluated_uvs(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("NonfiniteUV")
+        uv_layer = obj.data.uv_layers.active or obj.data.uv_layers.new(name="UVMap")
+        uv_layer.data[0].uv = (float("nan"), 0.5)
+        obj.data.update()
+
+        issues = []
+        _check_close_vertices(obj, 0.1, 32, issues)
+        self.assertTrue(any("non-finite UV" in issue.message for issue in issues))
+        self.assertTrue(
+            all(issue.blocking for issue in issues if "non-finite UV" in issue.message)
+        )
+
+    def test_b20_check_close_vertices_reports_collapsed_evaluated_uvs(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("CollapsedUV")
+        uv_layer = obj.data.uv_layers.active or obj.data.uv_layers.new(name="UVMap")
+        polygon = obj.data.polygons[0]
+        for loop_index in polygon.loop_indices:
+            uv_layer.data[loop_index].uv = (0.5, 0.5)
+        obj.data.update()
+
+        issues = []
+        _check_close_vertices(obj, 0.1, 32, issues)
+        self.assertTrue(any("collapsed UV faces" in issue.message for issue in issues))
+
     def test_b20_check_close_vertices_scans_evaluated_modifier_mesh(self):
         from io_bcry_exporter.exporter.validation import _check_close_vertices
 
