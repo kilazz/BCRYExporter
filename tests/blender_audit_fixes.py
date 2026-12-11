@@ -5859,6 +5859,36 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_c11_pose_shape_ignores_existing_keys_and_rejects_name_clash(self):
+        mesh_obj = self._mesh("PoseShapeMesh")
+        armature = bpy.data.armatures.new("PoseRig")
+        armature_obj = bpy.data.objects.new("PoseRig", armature)
+        bpy.context.scene.collection.objects.link(armature_obj)
+        modifier = mesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+        modifier.object = armature_obj
+
+        mesh_obj.shape_key_add(name="Basis")
+        stored = mesh_obj.shape_key_add(name="Stored")
+        for data in stored.data:
+            data.co.x += 1.0
+        stored.value = 1.0
+
+        bpy.ops.object.select_all(action="DESELECT")
+        mesh_obj.select_set(True)
+        bpy.context.view_layer.objects.active = mesh_obj
+        result = bpy.ops.bcry.pose_morph_shape("EXEC_DEFAULT", name="PoseBaked")
+        self.assertIn("FINISHED", result)
+        key = mesh_obj.data.shape_keys.key_blocks["PoseBaked"]
+        self.assertEqual(
+            [round(vertex.co.x, 5) for vertex in key.data],
+            [round(vertex.co.x, 5) for vertex in mesh_obj.data.vertices],
+        )
+        self.assertAlmostEqual(stored.value, 1.0, places=5)
+
+        with self.assertRaises(RuntimeError) as context:
+            bpy.ops.bcry.pose_morph_shape("EXEC_DEFAULT", name="PoseBaked")
+        self.assertIn("already exists", str(context.exception))
+
     def test_c09_copy_mesh_data_keeps_edges_uvs_colors_and_weights(self):
         from io_bcry_exporter.operators import morph_ops
 

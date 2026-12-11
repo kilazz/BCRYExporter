@@ -414,11 +414,34 @@ class BCRY_OT_pose_morph_shape(bpy.types.Operator):
             self.report({"ERROR"}, "Object has no Armature modifier.")
             return {"CANCELLED"}
 
-        depsgraph = context.evaluated_depsgraph_get()
-        evaluated = obj.evaluated_get(depsgraph)
-        eval_mesh = evaluated.to_mesh()
-        coords = [vertex.co.copy() for vertex in eval_mesh.vertices]
-        evaluated.to_mesh_clear()
+        existing = obj.data.shape_keys
+        if existing is not None and any(
+            block.name == self.name for block in existing.key_blocks
+        ):
+            self.report({"ERROR"}, f"Shape key '{self.name}' already exists.")
+            return {"CANCELLED"}
+
+        # Evaluate the rest pose without other shape-key influence.
+        saved_values = {}
+        if existing is not None:
+            for block in existing.key_blocks:
+                saved_values[block.name] = block.value
+                block.value = 0.0
+            context.view_layer.update()
+        try:
+            depsgraph = context.evaluated_depsgraph_get()
+            evaluated = obj.evaluated_get(depsgraph)
+            eval_mesh = evaluated.to_mesh()
+            try:
+                coords = [vertex.co.copy() for vertex in eval_mesh.vertices]
+            finally:
+                evaluated.to_mesh_clear()
+        finally:
+            if existing is not None:
+                for block in existing.key_blocks:
+                    if block.name in saved_values:
+                        block.value = saved_values[block.name]
+                context.view_layer.update()
         if len(coords) != len(obj.data.vertices):
             self.report({"ERROR"}, "Evaluated mesh vertex count mismatch.")
             return {"CANCELLED"}
