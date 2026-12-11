@@ -43,7 +43,7 @@ Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` laye
 
 ## Installation
 
-The package ships as a Blender **Extension** (`blender_manifest.toml`, id `io_bcry_exporter`). The legacy `bl_info` in `__init__.py` is kept only so the same folder still installs as a legacy add-on.
+The package is a Blender **Extension** (`blender_manifest.toml`, id `io_bcry_exporter`). All metadata lives in the manifest; there is no `bl_info` dict. A legacy add-on install is not supported.
 
 Build the extension ZIP:
 
@@ -56,8 +56,7 @@ This writes `io_bcry_exporter-1.3.0.zip`. Validate the source folder with `blend
 
 1. Download the repository ZIP or the built extension ZIP.
 2. Blender: **Edit → Preferences → Extensions → Install from Disk…**, select the extension ZIP, enable **BCRY Exporter**.
-3. Legacy install: **Edit → Preferences → Add-ons → Install…**, select ZIP, enable **Import-Export: BCRY Exporter**.
-4. Or copy `io_bcry_exporter/` to `<BLENDER PATH>/scripts/addons/` (example: `C:\Users\<USER>\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons`).
+3. Or copy `io_bcry_exporter/` into the user extensions folder `<CONFIG>/extensions/user_default/` (example: `C:\Users\<USER>\AppData\Roaming\Blender Foundation\Blender\5.2\extensions\user_default`). Do not use `scripts/addons/`; that is the legacy path.
 
 Panel: **View3D → Sidebar → BCry Exporter**.
 

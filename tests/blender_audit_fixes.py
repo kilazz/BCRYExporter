@@ -10990,11 +10990,10 @@ class AuditFixTests(unittest.TestCase):
         animation_config = export_ops.BCRY_OT_export_animations.Config(config=minimal)
         self.assertFalse(animation_config.export_check)
 
-    def test_extension_manifest_matches_bl_info(self):
+    def test_extension_manifest_is_the_only_metadata_source(self):
         import tomllib
 
-        info = io_bcry_exporter.bl_info
-        self.assertEqual(info["name"], "BCRY Exporter")
+        self.assertFalse(hasattr(io_bcry_exporter, "bl_info"))
 
         manifest_path = Path(io_bcry_exporter.__file__).parent / "blender_manifest.toml"
         self.assertTrue(manifest_path.is_file())
@@ -11004,18 +11003,20 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(manifest["schema_version"], "1.0.0")
         self.assertEqual(manifest["id"], "io_bcry_exporter")
         self.assertEqual(manifest["type"], "add-on")
-        self.assertEqual(manifest["name"], info["name"])
-        self.assertEqual(manifest["maintainer"], info["author"])
+        self.assertEqual(manifest["name"], "BCRY Exporter")
         self.assertEqual(
-            manifest["version"],
-            ".".join(str(part) for part in info["version"]),
+            manifest["maintainer"],
+            "Özkan Afacan; Angelo J. Miner; Mikołaj Milej; Daniel White; "
+            "Oscar Martin Garcia; Duo Oratar; David Marcelis; "
+            "Leonid Bilousov; Zach Wang",
         )
+        self.assertEqual(manifest["version"], "1.3.0")
+        self.assertEqual(manifest["blender_version_min"], "5.2.0")
         self.assertEqual(
-            manifest["blender_version_min"],
-            ".".join(str(part) for part in info["blender"]),
+            manifest["website"],
+            "http://bcry.afcstudio.org/documents/",
         )
-        self.assertEqual(manifest["website"], info["wiki_url"])
-        self.assertIn(info["category"], manifest["tags"])
+        self.assertIn("Import-Export", manifest["tags"])
         self.assertEqual(
             manifest["license"],
             ["SPDX:GPL-2.0-or-later"],
@@ -11023,6 +11024,8 @@ class AuditFixTests(unittest.TestCase):
         self.assertLessEqual(len(manifest["tagline"]), 64)
         self.assertFalse(manifest["tagline"].endswith("."))
         self.assertIn("files", manifest["permissions"])
+        self.assertNotIn("network", manifest["permissions"])
+        self.assertNotIn("clipboard", manifest["permissions"])
         for value in manifest.values():
             if isinstance(value, str):
                 self.assertTrue(value.strip())
