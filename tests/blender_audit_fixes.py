@@ -3098,6 +3098,38 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("X__01__X__physDefault", material.name)
         self.assertEqual(material.name, "X")
 
+    def test_b32_discard_material_properties_exception_restores_name(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X__01__X__physDefault")
+        mesh.data.materials.append(material)
+        mesh.active_material_index = len(mesh.data.materials) - 1
+        bpy.context.view_layer.objects.active = mesh
+        original_name = material.name
+        injected = BCryException("injected output failure")
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(material_ops, "bcPrint", side_effect=injected):
+            output = material_ops.BCRY_OT_discard_material_properties.execute(
+                operator, bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertEqual(material.name, original_name)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_b04_mesh_scans_invalid_contexts_and_exception_restore(self):
         from types import SimpleNamespace
         from unittest import mock

@@ -375,6 +375,8 @@ class BCRY_OT_discard_material_properties(bpy.types.Operator):
     bl_idname = "bcry.discard_material_properties"
 
     def execute(self, context):
+        active_mat = None
+        original_name = None
         try:
             active_object = context.active_object if context is not None else None
             if active_object is None:
@@ -403,17 +405,19 @@ class BCRY_OT_discard_material_properties(bpy.types.Operator):
             message = "Removed BCry Exporter properties from material names"
             self.report({"INFO"}, message)
             bcPrint(message)
-        except (
-            OSError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-            KeyError,
-            AttributeError,
-            IndexError,
-            OverflowError,
-        ) as exception:
-            return _report_operator_cancelled(self, exception)
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            if active_mat is not None and original_name is not None:
+                _restore_step(
+                    "restore active material name",
+                    lambda: setattr(active_mat, "name", original_name),
+                    restoration_errors,
+                )
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
 
         return {"FINISHED"}
 
