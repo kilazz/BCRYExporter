@@ -727,6 +727,26 @@ class AuditFixTests(unittest.TestCase):
             [vertex.select for vertex in mesh.data.vertices], original_selection
         )
 
+    def test_b20_check_close_vertices_scans_evaluated_modifier_mesh(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("Mirrored")
+        mesh = obj.data
+        mesh.clear_geometry()
+        mesh.from_pydata([(0.5, 0.0, 0.0), (-0.5, 0.0, 0.0)], [], [])
+        mesh.update()
+        modifier = obj.modifiers.new("Mirror", type="MIRROR")
+        modifier.use_axis[0] = True
+        modifier.use_mirror_merge = False
+        bpy.context.view_layer.update()
+
+        issues = []
+        _check_close_vertices(obj, 0.1, 32, issues)
+        self.assertTrue(any("vertex pair" in issue.message for issue in issues))
+        self.assertTrue(
+            any("evaluated mesh" in issue.message for issue in issues), issues
+        )
+
     def test_b28_check_color_layers_rejects_extra_and_alpha_layers(self):
         from io_bcry_exporter.exporter.validation import _check_color_layers
 

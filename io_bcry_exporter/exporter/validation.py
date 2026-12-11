@@ -391,32 +391,20 @@ def _check_color_layers(obj, issues):
         )
 
 
-def _check_close_vertices(obj, threshold, max_pairs, issues):
-    vertices = obj.data.vertices
-    if not math.isfinite(threshold):
-        issues.append(
-            ValidationIssue(
-                "Geometry",
-                obj.name,
-                "close-vertex threshold is NaN or infinite",
-                blocking=True,
-            )
-        )
-        return
-    if threshold <= 0.0 or len(vertices) < 2:
-        return
-    tree = kdtree.KDTree(len(vertices))
-    coords = [obj.matrix_world @ vertex.co for vertex in vertices]
+def _close_vertex_finding(obj, coords, threshold, max_pairs, label):
+    if not coords:
+        return None
     if any(not math.isfinite(component) for co in coords for component in co):
-        issues.append(
-            ValidationIssue(
-                "Geometry",
-                obj.name,
-                "mesh contains NaN or infinite vertex coordinates",
-                blocking=True,
-            )
+        return ValidationIssue(
+            "Geometry",
+            obj.name,
+            f"{label} contains NaN or infinite vertex coordinates",
+            blocking=True,
         )
-        return
+    if threshold <= 0.0 or len(coords) < 2:
+        return None
+
+    tree = kdtree.KDTree(len(coords))
     for index, co in enumerate(coords):
         tree.insert(co, index)
     tree.balance()
@@ -431,15 +419,65 @@ def _check_close_vertices(obj, threshold, max_pairs, issues):
                 break
         if len(pairs) >= max_pairs:
             break
-    if pairs:
-        sample = ", ".join(f"{a}/{b}" for a, b, _distance in pairs[:8])
+    if not pairs:
+        return None
+
+    sample = ", ".join(f"{a}/{b}" for a, b, _distance in pairs[:8])
+    return ValidationIssue(
+        "Geometry",
+        obj.name,
+        f"{label}: {len(pairs)} vertex pair(s) closer than {threshold:.6f}: {sample}",
+    )
+
+
+def _evaluated_vertex_coordinates(obj):
+    if not hasattr(obj, "evaluated_get"):
+        return []
+    try:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated = obj.evaluated_get(depsgraph)
+        evaluated_mesh = None
+        try:
+            evaluated_mesh = evaluated.to_mesh()
+            matrix = (
+                evaluated.matrix_world
+                if hasattr(evaluated, "matrix_world")
+                else obj.matrix_world
+            )
+            return [(matrix @ vertex.co).copy() for vertex in evaluated_mesh.vertices]
+        finally:
+            if evaluated_mesh is not None:
+                evaluated.to_mesh_clear()
+    except (AttributeError, RuntimeError, ValueError, TypeError):
+        return []
+
+
+def _check_close_vertices(obj, threshold, max_pairs, issues):
+    if not math.isfinite(threshold):
         issues.append(
             ValidationIssue(
                 "Geometry",
                 obj.name,
-                f"{len(pairs)} vertex pair(s) closer than {threshold:.6f}: {sample}",
+                "close-vertex threshold is NaN or infinite",
+                blocking=True,
             )
         )
+        return
+
+    original_coords = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    finding = _close_vertex_finding(
+        obj, original_coords, threshold, max_pairs, "rest mesh"
+    )
+    if finding is None:
+        finding = _close_vertex_finding(
+            obj,
+            _evaluated_vertex_coordinates(obj),
+            threshold,
+            max_pairs,
+            "evaluated mesh",
+        )
+    if finding is not None:
+        issues.append(finding)
 
 
 def _find_twist_parent_issues(armature):
