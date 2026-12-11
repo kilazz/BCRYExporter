@@ -1018,7 +1018,13 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                         value = 1
                     else:
                         value = 0
-                udp_list = f"{udp_list}{output_key}={value}\n"
+                value_text = str(value)
+                if "\r" in value_text or "\n" in value_text:
+                    raise ValueError(
+                        f"UDP property {output_key!r} contains a line break; "
+                        "cannot emit raw key=value lines safely"
+                    )
+                udp_list = f"{udp_list}{output_key}={value_text}\n"
 
         if udp_list:
             node_props = self._doc.createTextNode(udp_list)

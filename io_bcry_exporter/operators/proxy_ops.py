@@ -8,7 +8,6 @@ from bpy.props import (
     BoolProperty,
     EnumProperty,
     FloatProperty,
-    IntProperty,
     StringProperty,
 )
 from mathutils import Vector
@@ -634,7 +633,7 @@ class BCRY_OT_edit_render_mesh(bpy.types.Operator):
     )
 
     is_pieces: BoolProperty(name="Use Pieces", description=info.format("pieces"))
-    pieces: IntProperty(
+    pieces: FloatProperty(
         name="Pieces", description=constants.DESCRIPTIONS["pieces"], min=1
     )
 

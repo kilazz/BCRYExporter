@@ -2931,6 +2931,72 @@ class AuditFixTests(unittest.TestCase):
                 all(level == {"ERROR"} for level, _message in operator.reports)
             )
 
+    def test_b34_render_mesh_pieces_float_alias_boolean_and_raw_udp(self):
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+        from io_bcry_exporter.operators.proxy_ops import BCRY_OT_edit_render_mesh
+
+        obj = self._mesh("RenderMesh")
+        BCRY_OT_edit_render_mesh.object_ = obj
+        result = bpy.ops.bcry.edit_render_mesh(
+            "EXEC_DEFAULT",
+            pieces=2.5,
+            is_pieces=True,
+        )
+        self.assertIn("FINISHED", result)
+        self.assertEqual(obj["pieces"], 2.5)
+
+        obj["consrtaint_maxang"] = 45.0
+        obj["other_rendermesh"] = True
+        obj["player_can_break"] = True
+        obj["gameplay_critical"] = False
+        obj["no_explosion_occlusion"] = True
+        obj["colltype_player"] = True
+        obj["entity"] = True
+        obj["dynamic"] = True
+        obj["no_hit_refinement"] = True
+        obj["notaprim"] = True
+        obj["mass"] = "1.25"
+        obj["unknown_property"] = "must-not-leak"
+
+        exporter = object.__new__(CrytekDaeExporter)
+        exporter._doc = Document()
+        extra = exporter._create_user_defined_property(obj)
+        properties = extra.getElementsByTagName("properties")[0]
+        first_child = properties.firstChild
+        self.assertIsNotNone(first_child)
+        output = first_child.data
+        self.assertIn("pieces=2.5\n", output)
+        self.assertIn("constraint_maxang=45.0\n", output)
+        self.assertNotIn("consrtaint_maxang=", output)
+        self.assertIn("other_rendermesh=1\n", output)
+        self.assertIn("player_can_break=1\n", output)
+        self.assertIn("gameplay_critical=0\n", output)
+        self.assertIn("no_explosion_occlusion=1\n", output)
+        self.assertIn("colltype_player=1\n", output)
+        self.assertIn("entity=1\n", output)
+        self.assertIn("dynamic=1\n", output)
+        self.assertIn("no_hit_refinement=1\n", output)
+        self.assertIn("notaprim=1\n", output)
+        self.assertIn("mass=1.25\n", output)
+        self.assertNotIn("unknown_property=", output)
+        for line in output.splitlines():
+            key, separator, _value = line.partition("=")
+            self.assertEqual(separator, "=")
+            self.assertTrue(key)
+            self.assertNotIn("\n", key)
+
+        obj["mass"] = "1.25"
+        obj["phys_proxy"] = "a=b c"
+        output = exporter._create_user_defined_property(obj)
+        output = output.getElementsByTagName("properties")[0].firstChild.data
+        self.assertIn("phys_proxy=a=b c\n", output)
+
+        obj["mass"] = "1.25\nnotaprim=1"
+        with self.assertRaisesRegex(ValueError, "line break"):
+            exporter._create_user_defined_property(obj)
+
     def test_b04_add_mesh_proxy_invalid_finished_replaced_with_cancelled_error(self):
         from types import SimpleNamespace
 
