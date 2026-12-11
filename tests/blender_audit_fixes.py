@@ -398,6 +398,105 @@ class AuditFixTests(unittest.TestCase):
                     pose_after[row][col], pose_before[row][col], places=4
                 )
 
+    def test_extra_twist_variants_aliases_rest_pose_scene_and_recheck(self):
+        from io_bcry_exporter.exporter.validation import (
+            _canonical_twist_bone_name,
+            _check_bones,
+            _find_twist_parent_issues,
+        )
+
+        alias_cases = {
+            "Bip01__R__ForeTwist1.001": "bip01 r foretwist1",
+            "BIP01__L__FORETWIST2.001": "bip01 l foretwist2",
+            "Bip01 R UpperTwist1": "bip01 r uppertwist1",
+            "Bip01 L Uppertwist1": "bip01 l uppertwist1",
+            "Bip01 R Up arm": "bip01 r upperarm",
+            "Bip01 L Up arm": "bip01 l upperarm",
+        }
+        for source, expected in alias_cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(_canonical_twist_bone_name(source), expected)
+
+        armature = self._armature("Rig")
+        original_active = bpy.context.view_layer.objects.active
+        original_selected = list(bpy.context.selected_objects)
+        original_mode = armature.mode
+        bpy.ops.object.mode_set(mode="EDIT")
+        edit_bones = armature.data.edit_bones
+        root = edit_bones["Root"]
+        required = (
+            ("Bip01 R Forearm", root),
+            ("Bip01 R ForeTwist", root),
+            ("Bip01 R ForeTwist1", root),
+            ("Bip01 R ForeTwist2", root),
+            ("Bip01 R UpperArm", root),
+            ("Bip01 R UpperTwist", root),
+            ("Bip01 R UpperTwist1", root),
+        )
+        for name, _parent in required:
+            bone = edit_bones.new(name)
+            bone.head = (0.1, 0, 0)
+            bone.tail = (0.1, 1, 0)
+            bone.parent = root
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        pose_bone = armature.pose.bones["Bip01 R ForeTwist"]
+        pose_bone.rotation_mode = "XYZ"
+        pose_bone.location = (0.1, 0.2, 0.3)
+        pose_bone.rotation_euler = (0.3, 0.2, 0.1)
+        pose_bone.scale = (1.05, 0.9, 1.1)
+        bpy.context.view_layer.update()
+
+        bpy.ops.object.mode_set(mode="EDIT")
+        child = armature.data.edit_bones["Bip01 R ForeTwist"]
+        bpy.ops.object.mode_set(mode="OBJECT")
+        rest_matrix_local_before = armature.data.bones[child.name].matrix_local.copy()
+        pose_before = pose_bone.matrix.copy()
+        pose_basis_mode_before = pose_bone.rotation_mode
+        original_selected_names = {obj.name for obj in original_selected}
+        original_active_bone = (
+            armature.data.bones.active.name if armature.data.bones.active else None
+        )
+
+        _check_bones(armature, [], fix_twist_parents=True)
+        bpy.context.view_layer.update()
+        remaining, _repairs = _find_twist_parent_issues(armature)
+        self.assertEqual(remaining, [])
+
+        expected_links = {
+            "Bip01 R ForeTwist": "Bip01 R Forearm",
+            "Bip01 R ForeTwist1": "Bip01 R ForeTwist",
+            "Bip01 R ForeTwist2": "Bip01 R ForeTwist1",
+            "Bip01 R UpperTwist": "Bip01 R UpperArm",
+            "Bip01 R UpperTwist1": "Bip01 R UpperTwist",
+        }
+        for child_name, wanted_name in expected_links.items():
+            bone = armature.data.bones[child_name]
+            self.assertIsNotNone(bone.parent)
+            self.assertEqual(bone.parent.name, wanted_name)
+
+        rest_matrix_local_after = armature.data.bones[child.name].matrix_local.copy()
+        for row in range(4):
+            for col in range(4):
+                self.assertAlmostEqual(
+                    rest_matrix_local_after[row][col],
+                    rest_matrix_local_before[row][col],
+                    places=4,
+                )
+                self.assertAlmostEqual(
+                    pose_bone.matrix[row][col], pose_before[row][col], places=4
+                )
+        self.assertEqual(pose_bone.rotation_mode, pose_basis_mode_before)
+        self.assertEqual(armature.mode, original_mode)
+        self.assertEqual(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selected_names
+        )
+        self.assertEqual(
+            armature.data.bones.active.name if armature.data.bones.active else None,
+            original_active_bone,
+        )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

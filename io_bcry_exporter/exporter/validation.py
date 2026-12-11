@@ -12,6 +12,7 @@ import bpy
 from mathutils import kdtree
 
 from .. import utils
+from ..utils.scene_state import _restore_step
 
 
 @dataclass(frozen=True)
@@ -31,13 +32,34 @@ class ValidationIssue:
 EXPECTED_TWIST_PARENTS = {
     "bip01 r foretwist": "bip01 r forearm",
     "bip01 l foretwist": "bip01 l forearm",
+    "bip01 r foretwist1": "bip01 r foretwist",
+    "bip01 l foretwist1": "bip01 l foretwist",
+    "bip01 r foretwist2": "bip01 r foretwist1",
+    "bip01 l foretwist2": "bip01 l foretwist1",
     "bip01 luparmtwist": "bip01 l upperarm",
     "bip01 ruparmtwist": "bip01 r upperarm",
+    "bip01 r uppertwist": "bip01 r upperarm",
+    "bip01 l uppertwist": "bip01 l upperarm",
+    "bip01 r uppertwist1": "bip01 r uppertwist",
+    "bip01 l uppertwist1": "bip01 l uppertwist",
+}
+
+
+_TWIST_NAME_ALIASES = {
+    "bip01 r up arm": "bip01 r upperarm",
+    "bip01 l up arm": "bip01 l upperarm",
+    "bip01 r upper arm": "bip01 r upperarm",
+    "bip01 l upper arm": "bip01 l upperarm",
 }
 
 
 def _normalize_bone_name(name):
     return " ".join(name.replace("_", " ").lower().split())
+
+
+def _canonical_twist_bone_name(name):
+    normalized = _normalize_bone_name(name).removesuffix(".001")
+    return _TWIST_NAME_ALIASES.get(normalized, normalized)
 
 
 def _armatures_for_export(selected_only=False):
@@ -160,6 +182,299 @@ def _check_close_vertices(obj, threshold, max_pairs, issues):
         )
 
 
+def _find_twist_parent_issues(armature):
+    """Return unmet twist-parent findings and safe repairs for present targets."""
+    issues = []
+    repairs = []
+    normalized = {}
+    for bone in armature.data.bones:
+        normalized.setdefault(_canonical_twist_bone_name(bone.name), bone)
+
+    for canonical_name, expected_parent in EXPECTED_TWIST_PARENTS.items():
+        bone = normalized.get(canonical_name)
+        if bone is None:
+            continue
+        parent = bone.parent
+        if (
+            parent is not None
+            and _canonical_twist_bone_name(parent.name) == expected_parent
+        ):
+            continue
+
+        issues.append(
+            ValidationIssue(
+                "Rig",
+                armature.name,
+                f"twist bone '{bone.name}' should be parented to '{expected_parent}'",
+            )
+        )
+        wanted = normalized.get(expected_parent)
+        if wanted is not None and bone != wanted:
+            repairs.append((bone.name, wanted.name))
+
+    return issues, repairs
+
+
+def _reparent_twist_bones(armature, repairs):
+    """Re-parent twist bones while preserving rest + current pose and scene state."""
+    if not repairs:
+        return
+
+    view_layer = bpy.context.view_layer
+    objects = view_layer.objects
+    original_active = objects.active
+    original_mode = armature.mode
+    original_selected = list(bpy.context.selected_objects)
+    original_active_bone_name = None
+    if original_mode == "EDIT":
+        if armature.data.edit_bones.active is not None:
+            original_active_bone_name = armature.data.edit_bones.active.name
+    elif armature.data.bones.active is not None:
+        original_active_bone_name = armature.data.bones.active.name
+
+    affected_names = {child_name for child_name, _wanted_name in repairs}
+    pose_states = {}
+    for name in affected_names:
+        pose_bone = armature.pose.bones.get(name)
+        if pose_bone is not None:
+            pose_states[name] = (
+                pose_bone.rotation_mode,
+                pose_bone.matrix.copy(),
+                pose_bone.select,
+            )
+
+    restoration_errors = []
+    original_exception = None
+    rest_states = {}
+
+    try:
+        if armature.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        edit_bones = armature.data.edit_bones
+
+        for child_name, wanted_name in repairs:
+            child = edit_bones.get(child_name)
+            wanted = edit_bones.get(wanted_name)
+            if child is None or wanted is None:
+                continue
+
+            rest_state = (
+                child.parent,
+                child.matrix.copy(),
+                child.head.copy(),
+                child.tail.copy(),
+                child.roll,
+                child.use_connect,
+            )
+            rest_states[child_name] = rest_state
+            child.parent = wanted
+            child.head = rest_state[2]
+            child.tail = rest_state[3]
+            child.roll = rest_state[4]
+            child.matrix = rest_state[1]
+            child.head = rest_state[2]
+            child.tail = rest_state[3]
+            child.roll = rest_state[4]
+    except BaseException as error:
+        original_exception = error
+        if armature.mode == "EDIT":
+            for child_name, rest_state in rest_states.items():
+                child = armature.data.edit_bones.get(child_name)
+                if child is None:
+                    continue
+                original_parent = rest_state[0]
+                _restore_step(
+                    f"twist '{child_name}' original parent",
+                    lambda child=child, original_parent=original_parent: setattr(
+                        child, "parent", original_parent
+                    ),
+                    restoration_errors,
+                )
+                _restore_step(
+                    f"twist '{child_name}' original rest",
+                    lambda child=child, rest_state=rest_state: _restore_edit_rest(
+                        child, rest_state
+                    ),
+                    restoration_errors,
+                )
+        raise
+    finally:
+        if any(obj == armature for obj in objects):
+            if armature.mode != "OBJECT":
+                _restore_step(
+                    "twist restoration object mode",
+                    lambda: bpy.ops.object.mode_set(mode="OBJECT"),
+                    restoration_errors,
+                )
+
+            if original_exception is None:
+                # Re-parenting changes inheritance; reapply original evaluated pose.
+                for name in affected_names:
+                    if name not in pose_states:
+                        continue
+                    pose_bone = armature.pose.bones.get(name)
+                    if pose_bone is not None:
+                        _restore_step(
+                            f"twist '{name}' preserved pose",
+                            lambda pose_bone=pose_bone, matrix=pose_states[name][1]: (
+                                setattr(pose_bone, "matrix", matrix)
+                            ),
+                            restoration_errors,
+                        )
+            else:
+                _restore_pose(armature, pose_states, restoration_errors)
+
+            _restore_scene(
+                armature=armature,
+                objects=objects,
+                original_active=original_active,
+                original_mode=original_mode,
+                original_selected=original_selected,
+                original_active_bone_name=original_active_bone_name,
+                restoration_errors=restoration_errors,
+            )
+
+    if restoration_errors:
+        print("Twist-parent restoration errors:", restoration_errors)
+
+
+def _restore_edit_rest(bone, rest_state):
+    _original_parent, rest_matrix, rest_head, rest_tail, rest_roll, use_connect = (
+        rest_state
+    )
+    bone.head = rest_head
+    bone.tail = rest_tail
+    bone.roll = rest_roll
+    bone.use_connect = use_connect
+    bone.matrix = rest_matrix
+    bone.head = rest_head
+    bone.tail = rest_tail
+    bone.roll = rest_roll
+
+
+def _restore_pose(armature, pose_states, restoration_errors):
+    for name, (rotation_mode, matrix, selected) in pose_states.items():
+        pose_bone = armature.pose.bones.get(name)
+        if pose_bone is None:
+            continue
+        _restore_step(
+            f"twist '{name}' original rotation mode",
+            lambda pose_bone=pose_bone, rotation_mode=rotation_mode: setattr(
+                pose_bone, "rotation_mode", rotation_mode
+            ),
+            restoration_errors,
+        )
+        _restore_step(
+            f"twist '{name}' original pose",
+            lambda pose_bone=pose_bone, matrix=matrix: setattr(
+                pose_bone, "matrix", matrix
+            ),
+            restoration_errors,
+        )
+        _restore_step(
+            f"twist '{name}' original selection",
+            lambda pose_bone=pose_bone, selected=selected: setattr(
+                pose_bone, "select", selected
+            ),
+            restoration_errors,
+        )
+
+
+def _restore_scene(
+    *,
+    armature,
+    objects,
+    original_active,
+    original_mode,
+    original_selected,
+    original_active_bone_name,
+    restoration_errors,
+):
+    _restore_step(
+        "scene object selection restore",
+        lambda: _restore_object_selection(objects, original_selected),
+        restoration_errors,
+    )
+    _restore_step(
+        "scene original active restore",
+        lambda: _restore_active_object(objects, original_active),
+        restoration_errors,
+    )
+
+    if original_mode != "OBJECT":
+        _restore_step(
+            "scene armature select for mode restore",
+            lambda: armature.select_set(True),
+            restoration_errors,
+        )
+        _restore_step(
+            "scene active armature for mode restore",
+            lambda: _restore_active_object(objects, armature),
+            restoration_errors,
+        )
+        _restore_step(
+            "scene original mode restore",
+            lambda: bpy.ops.object.mode_set(mode=original_mode),
+            restoration_errors,
+        )
+        _restore_step(
+            "scene original active restore after mode",
+            lambda: _restore_active_object(objects, original_active),
+            restoration_errors,
+        )
+        _restore_step(
+            "scene original selection restore after mode",
+            lambda: _restore_object_selection(objects, original_selected),
+            restoration_errors,
+        )
+
+        if original_active == armature:
+            if original_mode == "EDIT":
+                _restore_step(
+                    "original active edit bone",
+                    lambda: _restore_active_edit_bone(
+                        armature, original_active_bone_name
+                    ),
+                    restoration_errors,
+                )
+            elif original_mode == "POSE":
+                _restore_step(
+                    "original active pose bone",
+                    lambda: _restore_active_pose_bone(
+                        armature, original_active_bone_name
+                    ),
+                    restoration_errors,
+                )
+
+
+def _restore_object_selection(objects, selected):
+    for obj in objects:
+        obj.select_set(obj in selected)
+
+
+def _restore_active_object(objects, active):
+    if active is None:
+        objects.active = None
+    elif any(obj == active for obj in objects):
+        objects.active = active
+
+
+def _restore_active_edit_bone(armature, name):
+    armature.data.edit_bones.active = (
+        armature.data.edit_bones.get(name) if name is not None else None
+    )
+
+
+def _restore_active_pose_bone(armature, name):
+    armature.data.bones.active = (
+        armature.data.bones.get(name) if name is not None else None
+    )
+
+
 def _check_bones(
     armature,
     issues,
@@ -180,39 +495,11 @@ def _check_bones(
                 )
             )
 
-    edit_bones = None
+    twist_issues, repairs = _find_twist_parent_issues(armature)
     if fix_twist_parents:
-        bpy.ops.object.mode_set(mode="OBJECT")
-        bpy.ops.object.select_all(action="DESELECT")
-        armature.select_set(True)
-        bpy.context.view_layer.objects.active = armature
-        bpy.ops.object.mode_set(mode="EDIT")
-        edit_bones = armature.data.edit_bones
-
-    for bone_name, expected_parent in EXPECTED_TWIST_PARENTS.items():
-        normalized = {
-            _normalize_bone_name(bone.name): bone for bone in armature.data.bones
-        }
-        bone = normalized.get(bone_name)
-        if bone is None:
-            continue
-        parent = bone.parent
-        if parent is not None and _normalize_bone_name(parent.name) == expected_parent:
-            continue
-        issues.append(
-            ValidationIssue(
-                "Rig",
-                armature.name,
-                f"twist bone '{bone.name}' should be parented to '{expected_parent}'",
-            )
-        )
-        if edit_bones is not None:
-            wanted = normalized.get(expected_parent)
-            if wanted is not None and bone.name in edit_bones:
-                edit_bones[bone.name].parent = edit_bones[wanted.name]
-
-    if edit_bones is not None:
-        bpy.ops.object.mode_set(mode="OBJECT")
+        _reparent_twist_bones(armature, repairs)
+        twist_issues, _remaining_repairs = _find_twist_parent_issues(armature)
+    issues.extend(twist_issues)
 
     weapon_bones = [
         bone
