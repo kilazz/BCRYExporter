@@ -6957,6 +6957,35 @@ class AuditFixTests(unittest.TestCase):
             chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
             self.assertEqual(chosen.name, "scene_2.dae")
 
+    def test_d08_reparent_twist_bones_handles_aliases_and_side(self):
+        armature = self._armature("Rig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        edit_bones = armature.data.edit_bones
+        for name, head in (
+            ("Bip01 R Forearm", (0, 0, 0)),
+            ("Bip01 L Forearm", (0, 0, 0)),
+            ("Bip01 R ForeTwist1", (0, 0, 1)),
+            ("R UpperArm", (2, 0, 0)),
+            ("UpperTwist.001", (2, 0, 1)),
+            ("Bip01 R UpperArm", (2, 0, 2)),
+        ):
+            bone = edit_bones.new(name)
+            bone.head = head
+            bone.tail = (head[0], head[1] + 1, head[2])
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        result = bpy.ops.bcry.reparent_twist_bones("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        bones = armature.data.bones
+        self.assertEqual(bones["Bip01 R ForeTwist1"].parent.name, "Bip01 R Forearm")
+        self.assertIsNone(bones["Bip01 L Forearm"].parent)
+        self.assertIn(
+            bones["UpperTwist.001"].parent.name,
+            {"R UpperArm", "Bip01 R UpperArm"},
+        )
+
     def test_d07_rigging_operations_restore_selection_active_and_mode(self):
         from io_bcry_exporter.operators import rigging_ops
 

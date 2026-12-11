@@ -25,12 +25,65 @@ HELPER_TOKENS = (
     "fcl",
 )
 
-TWIST_PARENTS = {
-    "bip01 r foretwist": "bip01 r forearm",
-    "bip01 l foretwist": "bip01 l forearm",
-    "bip01 luparmtwist": "bip01 l upperarm",
-    "bip01 ruparmtwist": "bip01 r upperarm",
-}
+FORE_TWIST_TOKENS = ("foretwist",)
+UPPER_TWIST_TOKENS = (
+    "uppertwist",
+    "upper twist",
+    "upperarmtwist",
+    "upper arm twist",
+    "uparmtwist",
+    "up arm twist",
+)
+FOREARM_TOKENS = ("forearm", "fore arm")
+UPPERARM_TOKENS = ("upperarm", "upper arm", "uparm", "up arm")
+
+
+def _bone_side(normalized):
+    for token in normalized.split():
+        if token in ("l", "left"):
+            return "l"
+        if token in ("r", "right"):
+            return "r"
+    return None
+
+
+def _twist_kind(normalized):
+    if any(token in normalized for token in FORE_TWIST_TOKENS):
+        return "forearm"
+    if any(token in normalized for token in UPPER_TWIST_TOKENS):
+        return "upperarm"
+    return None
+
+
+def _find_twist_pairs(armature):
+    """Return (twist bone, source bone) pairs for known name variants."""
+    bones = {}
+    for bone in armature.data.bones:
+        normalized = re.sub(r"\.\d+$", "", _normalize(bone.name))
+        bones.setdefault(normalized, []).append(bone.name)
+
+    pairs = []
+    for bone in armature.data.bones:
+        normalized = re.sub(r"\.\d+$", "", _normalize(bone.name))
+        kind = _twist_kind(normalized)
+        if kind is None:
+            continue
+        side = _bone_side(normalized)
+        parent_tokens = FOREARM_TOKENS if kind == "forearm" else UPPERARM_TOKENS
+        candidates = []
+        for candidate_name, names in bones.items():
+            if candidate_name == normalized:
+                continue
+            if _twist_kind(candidate_name) is not None:
+                continue
+            if not any(token in candidate_name for token in parent_tokens):
+                continue
+            if side is not None and _bone_side(candidate_name) != side:
+                continue
+            candidates.extend(names)
+        if candidates:
+            pairs.append((bone.name, min(candidates)))
+    return pairs
 
 
 def _normalize(name):
@@ -335,11 +388,7 @@ class BCRY_OT_reparent_twist_bones(bpy.types.Operator):
         if armature is None:
             self.report({"ERROR"}, "Select an armature.")
             return {"CANCELLED"}
-        bones = {_normalize(bone.name): bone.name for bone in armature.data.bones}
-        pairs = []
-        for bone_name, expected in TWIST_PARENTS.items():
-            if bone_name in bones and expected in bones:
-                pairs.append((bones[bone_name], bones[expected]))
+        pairs = _find_twist_pairs(armature)
         if not pairs:
             self.report({"INFO"}, "No known twist bones found.")
             return {"FINISHED"}
