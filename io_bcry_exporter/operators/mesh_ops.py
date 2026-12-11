@@ -30,6 +30,92 @@ class BCRY_OT_apply_transforms(bpy.types.Operator):
     scale: BoolProperty(name="Scale", default=True)
 
     def execute(self, context):
+        snapshots = []
+
+        def restore_transforms():
+            restoration_errors = []
+            for object_index, (obj, saved) in enumerate(snapshots):
+
+                def restore_transform(obj=obj, saved=saved):
+                    obj.rotation_mode = saved["rotation_mode"]
+                    obj.matrix_parent_inverse = saved["matrix_parent_inverse"]
+                    obj.location = saved["location"]
+                    obj.rotation_euler = saved["rotation_euler"]
+                    obj.rotation_quaternion = saved["rotation_quaternion"]
+                    obj.rotation_axis_angle = saved["rotation_axis_angle"]
+                    obj.scale = saved["scale"]
+                    obj.matrix_basis = saved["matrix_basis"]
+
+                _restore_step(
+                    f"restore object {object_index} transform",
+                    restore_transform,
+                    restoration_errors,
+                )
+
+                mesh = saved.get("mesh")
+                if mesh is None:
+                    continue
+
+                original_vertices = saved.get("original_vertices", [])
+                _restore_step(
+                    f"restore object {object_index} rest mesh",
+                    lambda mesh=mesh, original_vertices=original_vertices: restore_mesh(
+                        mesh, original_vertices
+                    ),
+                    restoration_errors,
+                )
+
+                original_shape_keys = saved.get("original_shape_keys", [])
+                key_blocks = (
+                    list(mesh.shape_keys.key_blocks)
+                    if mesh.shape_keys is not None
+                    else []
+                )
+                for key_index, originals in enumerate(original_shape_keys):
+                    if key_index >= len(key_blocks):
+                        continue
+                    key_block = key_blocks[key_index]
+
+                    def restore_key(key_block=key_block, originals=originals):
+                        for key_vertex, original in zip(key_block.data, originals):
+                            key_vertex.co = original
+
+                    _restore_step(
+                        f"restore object {object_index} shape key {key_index}",
+                        restore_key,
+                        restoration_errors,
+                    )
+
+                _restore_step(
+                    f"restore object {object_index} mesh update",
+                    mesh.update,
+                    restoration_errors,
+                )
+
+            # Restore world transforms only after parents + local transforms are restored.
+            for object_index, (obj, saved) in enumerate(snapshots):
+                _restore_step(
+                    f"restore object {object_index} world transform",
+                    lambda obj=obj, saved=saved: setattr(
+                        obj, "matrix_world", saved["matrix_world"]
+                    ),
+                    restoration_errors,
+                )
+            return restoration_errors
+
+        def restore_mesh(mesh, original_vertices):
+            for vertex, original in zip(mesh.vertices, original_vertices):
+                vertex.co = original
+
+        def restore_on_cancelled(message):
+            restoration_errors = restore_transforms()
+            cancellation = RuntimeError(str(message))
+            _attach_restoration_errors(cancellation, restoration_errors)
+            rendered_message = "\n".join(
+                [str(message), *getattr(cancellation, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
+
         try:
             selected = list(context.selected_objects) if context is not None else []
             if not selected:
@@ -39,34 +125,62 @@ class BCRY_OT_apply_transforms(bpy.types.Operator):
                     self, "Select one or more objects in OBJECT mode."
                 )
 
+            for obj in selected:
+                if obj is None:
+                    continue
+                mesh = obj.data if obj.type == "MESH" else None
+                original_shape_keys = []
+                if mesh is not None and mesh.shape_keys is not None:
+                    original_shape_keys = [
+                        [key_vertex.co.copy() for key_vertex in key_block.data]
+                        for key_block in mesh.shape_keys.key_blocks
+                    ]
+                snapshots.append(
+                    (
+                        obj,
+                        {
+                            "matrix_world": obj.matrix_world.copy(),
+                            "matrix_basis": obj.matrix_basis.copy(),
+                            "matrix_parent_inverse": obj.matrix_parent_inverse.copy(),
+                            "location": obj.location.copy(),
+                            "rotation_mode": obj.rotation_mode,
+                            "rotation_euler": obj.rotation_euler.copy(),
+                            "rotation_quaternion": obj.rotation_quaternion.copy(),
+                            "rotation_axis_angle": list(obj.rotation_axis_angle),
+                            "scale": obj.scale.copy(),
+                            "mesh": mesh,
+                            "original_vertices": [
+                                vertex.co.copy() for vertex in mesh.vertices
+                            ]
+                            if mesh is not None
+                            else [],
+                            "original_shape_keys": original_shape_keys,
+                        },
+                    )
+                )
+
             message = "Applying object transforms."
             result = bpy.ops.object.transform_apply(
                 location=self.loc, rotation=self.rot, scale=self.scale
             )
             if result is None:
-                return _report_operator_cancelled(
-                    self, "Blender returned no result when applying transforms."
+                return restore_on_cancelled(
+                    "Blender returned no result when applying transforms."
                 )
             if not isinstance(result, (set, list, tuple, frozenset)):
-                return _report_operator_cancelled(
-                    self, "Blender returned invalid result when applying transforms."
+                return restore_on_cancelled(
+                    "Blender returned invalid result when applying transforms."
                 )
             if "CANCELLED" in result or "FINISHED" not in result:
-                return _report_operator_cancelled(
-                    self, "Blender refused to apply transforms."
-                )
+                return restore_on_cancelled("Blender refused to apply transforms.")
             self.report({"INFO"}, message)
-        except (
-            RuntimeError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            KeyError,
-            IndexError,
-            OSError,
-            OverflowError,
-        ) as exception:
-            return _report_operator_cancelled(self, exception)
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = restore_transforms()
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
 
         return {"FINISHED"}
 

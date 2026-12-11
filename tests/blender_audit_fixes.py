@@ -737,6 +737,192 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertTrue(any("injected restoration failure" in note for note in notes))
 
+    def test_b32_apply_transforms_cancelled_result_restores_mesh_keys_and_transforms(
+        self,
+    ):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        obj = self._mesh("X")
+        obj.location = (1.0, 2.0, 3.0)
+        obj.rotation_euler = (0.2, -0.3, 0.4)
+        obj.scale = (1.2, 0.8, 1.5)
+        obj.shape_key_add(name="Basis")
+        morph = obj.shape_key_add(name="Morph")
+        morph_coordinate = morph.data[0].co.copy()
+        morph_coordinate.x += 0.25
+        morph.data[0].co = morph_coordinate
+        morph.value = 0.5
+        bpy.context.view_layer.update()
+
+        obj.rotation_mode = "XYZ"
+        saved_transforms = {
+            "matrix_basis": obj.matrix_basis.copy(),
+            "matrix_world": obj.matrix_world.copy(),
+            "matrix_local": obj.matrix_local.copy(),
+            "matrix_parent_inverse": obj.matrix_parent_inverse.copy(),
+            "location": obj.location.copy(),
+            "rotation_mode": obj.rotation_mode,
+            "rotation_euler": obj.rotation_euler.copy(),
+            "rotation_quaternion": obj.rotation_quaternion.copy(),
+            "rotation_axis_angle": list(obj.rotation_axis_angle),
+            "scale": obj.scale.copy(),
+        }
+        saved_vertices = [vertex.co.copy() for vertex in obj.data.vertices]
+        saved_shape_keys = [
+            [vertex.co.copy() for vertex in key.data]
+            for key in obj.data.shape_keys.key_blocks
+        ]
+
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+        def cancel_after_partial_changes(**_kwargs):
+            obj.location.x += 1.0
+            obj.rotation_euler.x += 0.1
+            obj.scale.x += 0.1
+            obj.data.vertices[0].co.x += 0.5
+            obj.data.shape_keys.key_blocks[0].data[0].co.x += 0.5
+            obj.data.shape_keys.key_blocks[1].data[0].co.x += 0.5
+            obj.data.update()
+            return {"CANCELLED"}
+
+        class FakeOperator:
+            loc = rot = scale = True
+
+            def report(self, *_args):
+                pass
+
+        with mock.patch.object(
+            mesh_ops.bpy.ops,
+            "object",
+            SimpleNamespace(transform_apply=cancel_after_partial_changes),
+        ):
+            output = mesh_ops.BCRY_OT_apply_transforms.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        for name, original in saved_transforms.items():
+            current = getattr(obj, name)
+            if name in {
+                "matrix_basis",
+                "matrix_world",
+                "matrix_local",
+                "matrix_parent_inverse",
+            }:
+                self.assertEqual(
+                    [[round(v, 6) for v in row] for row in current],
+                    [[round(v, 6) for v in row] for row in original],
+                    name,
+                )
+            elif name in {
+                "location",
+                "rotation_euler",
+                "rotation_quaternion",
+                "rotation_axis_angle",
+                "scale",
+            }:
+                for index in range(len(original)):
+                    self.assertAlmostEqual(
+                        current[index], original[index], places=5, msg=name
+                    )
+            else:
+                self.assertEqual(current, original, name)
+
+        self.assertEqual(
+            [vertex.co for vertex in obj.data.vertices], saved_vertices, "rest mesh"
+        )
+        current_shape_keys = [
+            [vertex.co for vertex in key.data] for key in obj.data.shape_keys.key_blocks
+        ]
+        self.assertEqual(current_shape_keys, saved_shape_keys, "shape keys")
+
+    def test_b32_apply_transforms_injected_exception_restores_original_state(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        obj = self._mesh("X")
+        obj.location = (1.0, 2.0, 3.0)
+        obj.rotation_euler = (0.1, 0.2, 0.3)
+        obj.scale = (1.1, 1.2, 1.3)
+        obj.shape_key_add(name="Basis")
+        obj.shape_key_add(name="Morph")
+        bpy.context.view_layer.update()
+        original_vertices = [vertex.co.copy() for vertex in obj.data.vertices]
+        original_keys = [
+            [vertex.co.copy() for vertex in key.data]
+            for key in obj.data.shape_keys.key_blocks
+        ]
+        original_matrix_world = obj.matrix_world.copy()
+        original_matrix_basis = obj.matrix_basis.copy()
+        original_location = obj.location.copy()
+        original_rotation = obj.rotation_euler.copy()
+        original_scale = obj.scale.copy()
+        injected = BCryException("injected transform_apply failure")
+
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+        def fail_after_partial_changes(**_kwargs):
+            obj.location.x += 1.0
+            obj.scale.x += 0.1
+            obj.data.vertices[0].co.x += 0.5
+            obj.data.shape_keys.key_blocks[0].data[0].co.x += 0.5
+            obj.data.shape_keys.key_blocks[1].data[0].co.x += 0.5
+            obj.data.update()
+            raise injected
+
+        class FakeOperator:
+            loc = rot = scale = True
+
+            def report(self, *_args):
+                pass
+
+        with mock.patch.object(
+            mesh_ops.bpy.ops,
+            "object",
+            SimpleNamespace(transform_apply=fail_after_partial_changes),
+        ):
+            output = mesh_ops.BCRY_OT_apply_transforms.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        for name, original in (
+            ("matrix_world", original_matrix_world),
+            ("matrix_basis", original_matrix_basis),
+        ):
+            current = getattr(obj, name)
+            for row in range(4):
+                for column in range(4):
+                    self.assertAlmostEqual(
+                        current[row][column], original[row][column], places=5, msg=name
+                    )
+        for name, original in (
+            ("location", original_location),
+            ("rotation_euler", original_rotation),
+            ("scale", original_scale),
+        ):
+            current = getattr(obj, name)
+            for component in range(3):
+                self.assertAlmostEqual(
+                    current[component], original[component], places=5, msg=name
+                )
+        self.assertEqual([vertex.co for vertex in obj.data.vertices], original_vertices)
+        current_keys = [
+            [vertex.co for vertex in key.data] for key in obj.data.shape_keys.key_blocks
+        ]
+        self.assertEqual(current_keys, original_keys)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_b04_find_weightless_scene_failure_restores_vertex_selection(self):
         from unittest import mock
 
@@ -3508,7 +3694,10 @@ class AuditFixTests(unittest.TestCase):
             def report(self, level, message):
                 self.reports.append((level, message))
 
-        valid_context = SimpleNamespace(selected_objects=[1], mode="OBJECT")
+        apply_mesh = self._mesh("ApplyTransforms")
+        apply_mesh.select_set(True)
+        bpy.context.view_layer.objects.active = apply_mesh
+        valid_context = bpy.context
 
         def assert_cancelled(operator, output):
             self.assertEqual(output, {"CANCELLED"})
@@ -3539,7 +3728,9 @@ class AuditFixTests(unittest.TestCase):
         for invalid_result in invalid_results:
             operator = FakeOperator()
             with mock.patch.object(
-                mesh_ops.bpy.ops.object, "transform_apply", return_value=invalid_result
+                mesh_ops.bpy.ops,
+                "object",
+                SimpleNamespace(transform_apply=mock.Mock(return_value=invalid_result)),
             ):
                 output = mesh_ops.BCRY_OT_apply_transforms.execute(
                     operator, valid_context
@@ -3559,8 +3750,14 @@ class AuditFixTests(unittest.TestCase):
         )
         for exception in exceptions:
             operator = FakeOperator()
+
+            def raise_injected(_exception=exception, **_kwargs):
+                raise _exception
+
             with mock.patch.object(
-                mesh_ops.bpy.ops.object, "transform_apply", side_effect=exception
+                mesh_ops.bpy.ops,
+                "object",
+                SimpleNamespace(transform_apply=raise_injected),
             ):
                 output = mesh_ops.BCRY_OT_apply_transforms.execute(
                     operator, valid_context
