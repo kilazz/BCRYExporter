@@ -5782,6 +5782,47 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i04_material_image_cache_tracks_file_changes(self):
+        import os
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import as ci
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "Cache.png"
+            source = bpy.data.images.new("CacheSource", 4, 4)
+            source.filepath_raw = str(path)
+            source.file_format = "PNG"
+            source.save()
+            bpy.data.images.remove(source)
+
+            first = ci._load_material_image(path, "sRGB")
+            second = ci._load_material_image(path, "sRGB")
+            self.assertIs(first, second)
+            self.assertEqual(first.colorspace_settings.name, "sRGB")
+
+            first_key = ci._texture_cache_key(path, "sRGB")
+            stat = path.stat()
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+            self.assertNotEqual(first_key, ci._texture_cache_key(path, "sRGB"))
+
+            third = ci._load_material_image(path, "sRGB")
+            self.assertIsNot(third, first)
+            for image in {first, second, third}:
+                bpy.data.images.remove(image)
+
+            original_cache = dict(ci._MATERIAL_IMAGE_CACHE)
+            try:
+                ci._MATERIAL_IMAGE_CACHE.clear()
+                for index in range(ci._MATERIAL_IMAGE_CACHE_LIMIT + 5):
+                    ci._cache_material_image((index,), object())
+                self.assertLessEqual(
+                    len(ci._MATERIAL_IMAGE_CACHE), ci._MATERIAL_IMAGE_CACHE_LIMIT
+                )
+            finally:
+                ci._MATERIAL_IMAGE_CACHE.clear()
+                ci._MATERIAL_IMAGE_CACHE.update(original_cache)
+
     def test_i10_material_helpers_handle_edge_values(self):
         import tempfile
 

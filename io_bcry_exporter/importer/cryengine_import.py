@@ -121,6 +121,28 @@ MESH_IS_EMPTY = 0x0001
 TEXTURE_EXTENSIONS = (".tif", ".tiff", ".dds", ".png", ".jpg", ".jpeg", ".tga")
 
 _MATERIAL_IMAGE_CACHE = {}
+_MATERIAL_IMAGE_CACHE_LIMIT = 256
+
+
+def _texture_cache_key(texture_path, *extra):
+    """Build a cache key that changes when the file on disk changes."""
+    resolved = texture_path.resolve()
+    try:
+        stat = resolved.stat()
+        identity = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        identity = (None, None)
+    return (str(resolved), *identity, *extra)
+
+
+def _cache_material_image(cache_key, image):
+    """Store an image and drop the oldest entries beyond the cache limit."""
+    _MATERIAL_IMAGE_CACHE[cache_key] = image
+    while len(_MATERIAL_IMAGE_CACHE) > _MATERIAL_IMAGE_CACHE_LIMIT:
+        oldest_key = next(iter(_MATERIAL_IMAGE_CACHE))
+        if oldest_key == cache_key:
+            break
+        _MATERIAL_IMAGE_CACHE.pop(oldest_key, None)
 
 
 def import_cga(cga_file, asset_root=None):
@@ -387,7 +409,7 @@ def _load_normal_map_image(texture_path):
     source images are never mutated.
     """
     texture_path = Path(texture_path)
-    cache_key = (str(texture_path.resolve()), "Non-Color", "normal-map")
+    cache_key = _texture_cache_key(texture_path, "Non-Color", "normal-map")
     cached_image = _MATERIAL_IMAGE_CACHE.get(cache_key)
     if cached_image is not None:
         try:
@@ -413,13 +435,13 @@ def _load_normal_map_image(texture_path):
     inverted.colorspace_settings.name = "Non-Color"
     inverted.pixels.foreach_set(pixels)
     inverted.update()
-    _MATERIAL_IMAGE_CACHE[cache_key] = inverted
+    _cache_material_image(cache_key, inverted)
     return inverted
 
 
 def _load_material_image(texture_path, color_space):
     texture_path = Path(texture_path)
-    cache_key = (str(texture_path.resolve()), color_space)
+    cache_key = _texture_cache_key(texture_path, color_space)
     cached_image = _MATERIAL_IMAGE_CACHE.get(cache_key)
     if cached_image is not None:
         try:
@@ -484,7 +506,7 @@ def _load_material_image(texture_path, color_space):
         elif base_data[:4] == b"DDS ":
             image = bpy.data.images.load(str(source_path), check_existing=False)
         else:
-            image = bpy.data.images.load(str(source_path), check_existing=True)
+            image = bpy.data.images.load(str(source_path), check_existing=False)
             image.colorspace_settings.name = color_space
         if base_data[:4] == b"DDS ":
             pixel_count = len(image.pixels)
@@ -520,9 +542,9 @@ def _load_material_image(texture_path, color_space):
             bpy.data.images.remove(image)
             image = None
             LOGGER.info("Converted DDS '%s' to a packed TIFF image", texture_path.name)
-            _MATERIAL_IMAGE_CACHE[cache_key] = converted_image
+            _cache_material_image(cache_key, converted_image)
             return converted_image
-        _MATERIAL_IMAGE_CACHE[cache_key] = image
+        _cache_material_image(cache_key, image)
         return image
     except RuntimeError:
         if converted_image is not None:
