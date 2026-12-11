@@ -188,7 +188,7 @@ class BCRY_OT_remove_unwanted_bones(bpy.types.Operator):
         bpy.ops.object.mode_set(mode="OBJECT")
         if self.remove_groups:
             for obj in bpy.data.objects:
-                if obj.parent != armature:
+                if not _object_uses_armature(obj, armature):
                     continue
                 for name in unwanted:
                     group = obj.vertex_groups.get(name)

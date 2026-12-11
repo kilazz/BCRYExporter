@@ -790,6 +790,37 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNone(unrelated.vertex_groups.get("_Bip01Nub"))
         self.assertIs(obj.parent, original_parent)
 
+    def test_d06_remove_unwanted_bones_cleans_armature_modifier_groups(self):
+        armature = self._armature()
+        obj = self._mesh("RigMesh")
+        unrelated = self._mesh("Unrelated")
+        obj.modifiers.new("Armature", "ARMATURE").object = armature
+        for scene_object in (obj, unrelated):
+            scene_object.vertex_groups.new(name="_Nub")
+            scene_object.vertex_groups.new(name="Nub")
+            scene_object.vertex_groups.new(name="Keep")
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        for name in ("_Nub", "Nub"):
+            bone = armature.data.edit_bones.new(name)
+            bone.head = (0, 0, 0)
+            bone.tail = (0, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        result = bpy.ops.bcry.remove_unwanted_bones("EXEC_DEFAULT", remove_groups=True)
+
+        self.assertIn("FINISHED", result)
+        self.assertIsNone(obj.vertex_groups.get("_Nub"))
+        self.assertIsNone(obj.vertex_groups.get("Nub"))
+        self.assertIsNotNone(obj.vertex_groups.get("Keep"))
+        self.assertIsNotNone(unrelated.vertex_groups.get("_Nub"))
+        self.assertIsNotNone(unrelated.vertex_groups.get("Nub"))
+
     def test_d05_comment_out_nub_bones_leaves_commented_and_plain_names(self):
         armature = self._armature()
         obj = self._mesh("RigMesh")
