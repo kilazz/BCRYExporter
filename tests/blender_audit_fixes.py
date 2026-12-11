@@ -2392,6 +2392,7 @@ class AuditFixTests(unittest.TestCase):
                     original_handler.stream.closed if original_handler.stream else False
                 )
                 self.assertEqual(logger.handlers.count(original_handler), 1)
+                self.assertFalse((temp_path / "X.cdf.import.log").exists())
             finally:
                 logger.handlers[:] = initial_handlers
                 original_handler.close()
@@ -2432,9 +2433,43 @@ class AuditFixTests(unittest.TestCase):
                 self.assertEqual(logger.handlers.count(original_handler), 1)
                 self.assertEqual(logger.propagate, original_propagate)
                 self.assertEqual(getattr(injected, "__notes__", []), [])
+                self.assertFalse((Path(temp_dir) / "X.cdf.import.log").exists())
             finally:
                 logger.handlers[:] = initial_handlers
                 original_handler.close()
+
+    def test_h15_file_logging_chooses_unique_output_without_truncating_existing(self):
+        import logging
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bcry_logs = Path(temp_dir) / "bcry_logs"
+            bcry_logs.mkdir()
+            original_log = bcry_logs / "X.cdf.import.log"
+            original_log.write_bytes(b"original log bytes")
+            logger = cryengine_import.LOGGER
+            initial_handlers = list(logger.handlers)
+            try:
+                with mock.patch.object(
+                    cryengine_import.bpy.utils, "user_resource", return_value=bcry_logs
+                ):
+                    cryengine_import._configure_file_logging(Path("X.cdf"))
+
+                self.assertEqual(original_log.read_bytes(), b"original log bytes")
+                unique_log = bcry_logs / "X.cdf.1.import.log"
+                self.assertTrue(unique_log.is_file())
+                self.assertNotEqual(unique_log.read_bytes(), b"original log bytes")
+            finally:
+                for handler in list(logger.handlers):
+                    if (
+                        isinstance(handler, logging.FileHandler)
+                        and handler not in initial_handlers
+                    ):
+                        logger.removeHandler(handler)
+                        handler.close()
+                logger.handlers[:] = initial_handlers
 
     def test_h15_file_logging_restoration_errors_are_attached_to_original(self):
         import logging

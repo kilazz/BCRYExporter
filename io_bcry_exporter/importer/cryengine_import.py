@@ -11,6 +11,7 @@
 import json
 import logging
 import math
+import os
 import re
 import struct
 import sys
@@ -1766,7 +1767,28 @@ def _configure_file_logging(cdf_path):
     except OSError:
         LOGGER.exception("Could not create import log directory '%s'", log_root)
         return
-    log_path = log_root / (cdf_path.name + ".import.log")
+    base_log_path = log_root / (cdf_path.name + ".import.log")
+    log_path = None
+    candidates = [base_log_path] + [
+        log_root / f"{cdf_path.name}.{index}.import.log" for index in range(1, 1000)
+    ]
+    for candidate in candidates:
+        try:
+            output_fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            continue
+        except OSError:
+            LOGGER.exception("Could not reserve import log path '%s'", candidate)
+            return
+        os.close(output_fd)
+        log_path = candidate
+        break
+    if log_path is None:
+        LOGGER.exception(
+            "Could not find unique import log path for '%s'", base_log_path
+        )
+        return
+
     original_handlers = list(LOGGER.handlers)
     existing_file_handlers = [
         handler
@@ -1810,6 +1832,11 @@ def _configure_file_logging(cdf_path):
                 reopen_handler,
                 restoration_errors,
             )
+        _restore_step(
+            "remove created log output",
+            lambda: os.remove(log_path) if os.path.lexists(log_path) else None,
+            restoration_errors,
+        )
         return restoration_errors
 
     try:
@@ -1824,6 +1851,7 @@ def _configure_file_logging(cdf_path):
         _attach_restoration_errors(original_exception, restoration_errors)
         raise
 
+    original_exception = None
     try:
         file_handler.setLevel(logging.DEBUG)
         file_handler.setFormatter(
@@ -1836,10 +1864,13 @@ def _configure_file_logging(cdf_path):
             handler.close()
         LOGGER.addHandler(file_handler)
         LOGGER.info("Detailed import log: %s", log_path)
-    except BaseException as original_exception:
-        restoration_errors = restore_original_handlers()
-        _attach_restoration_errors(original_exception, restoration_errors)
+    except BaseException as exception:
+        original_exception = exception
         raise
+    finally:
+        if original_exception is not None:
+            restoration_errors = restore_original_handlers()
+            _attach_restoration_errors(original_exception, restoration_errors)
 
 
 def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
