@@ -7485,6 +7485,59 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_d15_prepare_biped_skeleton_renames_and_keeps_mesh(self):
+        rig_collection = bpy.data.collections.new("BipedCollection")
+        bpy.context.scene.collection.children.link(rig_collection)
+        armature = self._armature("BipedRig", collection=rig_collection)
+        bpy.ops.object.mode_set(mode="EDIT")
+        pelvis = armature.data.edit_bones["Root"]
+        pelvis.name = "Bip01 Pelvis"
+        thigh = armature.data.edit_bones.new("Bip01_L_Thigh")
+        thigh.head = (0.0, 0.0, -0.5)
+        thigh.tail = (0.0, 0.0, -1.0)
+        thigh.parent = pelvis
+        armature.data.edit_bones.new("Bip01__A__B")
+        armature.data.edit_bones.new("Bip01_A_B")
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        mesh = self._mesh("BipedBody", collection=rig_collection)
+        mesh.location = (1.0, 2.0, 3.0)
+        mesh.parent = None
+        bpy.context.view_layer.update()
+        expected_world = mesh.matrix_world.copy()
+        armature.location = (0.0, 0.0, 1.0)
+        bpy.context.view_layer.update()
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+
+        result = bpy.ops.bcry.prepare_biped_skeleton("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertIs(mesh.parent, armature)
+        self.assertEqual(mesh.parent_type, "ARMATURE")
+        modifier = next(
+            (item for item in mesh.modifiers if item.type == "ARMATURE"), None
+        )
+        self.assertIsNotNone(modifier)
+        self.assertIs(modifier.object, armature)
+        self.assertEqual(
+            tuple(round(value, 4) for value in mesh.matrix_world.translation),
+            tuple(round(value, 4) for value in expected_world.translation),
+        )
+        names = {bone.name for bone in armature.data.bones}
+        self.assertIn("Bip01 Pelvis", names)
+        self.assertIn("Bip01__L__Thigh", names)
+        self.assertEqual(
+            armature.data.bones["Bip01__L__Thigh"].parent.name, "Bip01 Pelvis"
+        )
+        self.assertEqual(len(names), 4)
+        self.assertTrue(
+            any(
+                name.startswith("Bip01__A__B") and name != "Bip01 Pelvis"
+                for name in names
+            )
+        )
+
     def test_g09_path_helpers_round_trip(self):
         import tempfile
 

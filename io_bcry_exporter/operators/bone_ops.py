@@ -1621,19 +1621,34 @@ class BCRY_OT_prepare_biped_skeleton(bpy.types.Operator):
 
         bcPrint(f"Targeting Armature for cleanup: {obj.name}")
 
-        mesh_obj = None
-        for col in obj.users_collection:
-            for item in col.objects:
-                if item.type == "MESH" and not item.name.endswith("_boneGeometry"):
-                    mesh_obj = item
-                    break
-            if mesh_obj:
-                break
+        candidates = [
+            item
+            for col in obj.users_collection
+            for item in col.objects
+            if item.type == "MESH" and not item.name.endswith("_boneGeometry")
+        ]
+        mesh_obj = next(
+            (
+                item
+                for item in candidates
+                if any(
+                    modifier.type == "ARMATURE" and modifier.object is obj
+                    for modifier in item.modifiers
+                )
+            ),
+            None,
+        )
+        if mesh_obj is None:
+            mesh_obj = next((item for item in candidates if item.parent is obj), None)
+        if mesh_obj is None and candidates:
+            mesh_obj = candidates[0]
 
         if mesh_obj:
-            mesh_obj.parent = None
+            mesh_world = mesh_obj.matrix_world.copy()
             mesh_obj.parent = obj
             mesh_obj.parent_type = "ARMATURE"
+            mesh_obj.matrix_parent_inverse = obj.matrix_world.inverted_safe()
+            mesh_obj.matrix_world = mesh_world
 
             armature_mod = None
             for mod in mesh_obj.modifiers:
@@ -1646,8 +1661,21 @@ class BCRY_OT_prepare_biped_skeleton(bpy.types.Operator):
             armature_mod.object = obj
 
         bpy.ops.object.mode_set(mode="EDIT")
-        for bone in obj.data.edit_bones:
-            bone.name = self.get_corrected_bone_name(bone.name)
+        replacements = [
+            (bone, self.get_corrected_bone_name(bone.name))
+            for bone in obj.data.edit_bones
+        ]
+        used_names = set()
+        for index, (bone, _corrected) in enumerate(replacements):
+            bone.name = f"__bcry_biped_{index}"
+        for bone, corrected in replacements:
+            candidate = corrected
+            suffix = 1
+            while candidate in used_names:
+                candidate = f"{corrected}_{suffix:03d}"
+                suffix += 1
+            used_names.add(candidate)
+            bone.name = candidate
         bpy.ops.object.mode_set(mode="OBJECT")
 
         return {"FINISHED"}
