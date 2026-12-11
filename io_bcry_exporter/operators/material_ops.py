@@ -426,6 +426,8 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
             self.game_dir = Configuration.game_dir
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         bcPrint(Configuration.rc_path, "debug")
         try:
             if self.convert_textures and not Configuration.configured():

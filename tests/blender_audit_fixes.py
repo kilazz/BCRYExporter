@@ -1906,6 +1906,26 @@ class AuditFixTests(unittest.TestCase):
             output = material_ops.BCRY_OT_generate_materials.execute(op, bpy.context)
         assert_invalid(output, op, "BCRY_OT_generate_materials")
 
+    def test_b32_generate_materials_rejects_invalid_context(self):
+        from io_bcry_exporter.operators import material_ops
+
+        class FakeOperator:
+            convert_textures = False
+            export_selected_nodes = False
+            include_material_textures = False
+            filepath = "x.dae"
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        output = material_ops.BCRY_OT_generate_materials.execute(operator, None)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
     def test_generate_materials_verifies_generated_mtl_output(self):
         from types import SimpleNamespace
 
