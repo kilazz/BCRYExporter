@@ -203,6 +203,13 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     if animation is not None:
                         libanm.appendChild(animation)
 
+                for axis in iter(AXES):
+                    animation = self._get_animation_scale(
+                        object_, bone_name, axis, anim_id
+                    )
+                    if animation is not None:
+                        libanm.appendChild(animation)
+
                 self._export_instance_animation_parameters(
                     object_, animation_clip, anim_id
                 )
@@ -211,8 +218,8 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
             libanmcl.appendChild(animation_clip)
 
     def _export_instance_animation_parameters(self, object_, animation_clip, anim_id):
-        """Binds location and rotation parameters inside the clip node."""
-        location_exists = rotation_exists = False
+        """Binds location, rotation and scale parameters inside the clip node."""
+        location_exists = rotation_exists = scale_exists = False
         for curve in _action_fcurves(object_.animation_data.action, object_):
             for axis in iter(AXES):
                 if curve.array_index == AXES[axis]:
@@ -220,7 +227,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                         location_exists = True
                     if curve.data_path == "rotation_euler":
                         rotation_exists = True
-                    if location_exists and rotation_exists:
+                    if curve.data_path == "scale":
+                        scale_exists = True
+                    if location_exists and rotation_exists and scale_exists:
                         break
 
         if location_exists:
@@ -231,6 +240,8 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
             self._export_instance_parameter(
                 object_, animation_clip, "rotation_euler", anim_id
             )
+        if scale_exists:
+            self._export_instance_parameter(object_, animation_clip, "scale", anim_id)
 
     def _export_instance_parameter(self, object_, animation_clip, parameter, anim_id):
         """Constructs <instance_animation> bindings linking f-curve parameters."""
@@ -247,6 +258,17 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         attribute_type = "location"
         multiplier = 1
         target = "{!s}{!s}{!s}".format(bone_name, "/translation.", axis)
+
+        animation_element = self._get_animation_attribute(
+            object_, axis, attribute_type, multiplier, target, anim_id
+        )
+        return animation_element
+
+    def _get_animation_scale(self, object_, bone_name, axis, anim_id):
+        """Extracts scale keys for a single coordinates axis."""
+        attribute_type = "scale"
+        multiplier = 1
+        target = "{!s}{!s}{!s}".format(bone_name, "/scale.", axis)
 
         animation_element = self._get_animation_attribute(
             object_, axis, attribute_type, multiplier, target, anim_id

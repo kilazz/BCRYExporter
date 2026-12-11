@@ -6480,6 +6480,91 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f04_animation_channels_location_euler_scale_and_time(self):
+        import math
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter.dae_animation import (
+            CrytekDaeAnimationExporter,
+        )
+        from io_bcry_exporter.utils import frame_to_time
+
+        obj = bpy.data.objects.new("MoverF04", None)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.rotation_mode = "XYZ"
+        obj.location = (1.0, 2.0, 3.0)
+        obj.keyframe_insert(data_path="location", frame=1)
+        obj.location = (4.0, 5.0, 6.0)
+        obj.keyframe_insert(data_path="location", frame=10)
+        obj.rotation_euler = (
+            math.radians(10),
+            math.radians(20),
+            math.radians(30),
+        )
+        obj.keyframe_insert(data_path="rotation_euler", frame=1)
+        obj.rotation_euler = (
+            math.radians(40),
+            math.radians(50),
+            math.radians(60),
+        )
+        obj.keyframe_insert(data_path="rotation_euler", frame=10)
+        obj.scale = (2.0, 1.0, 0.5)
+        obj.keyframe_insert(data_path="scale", frame=1)
+        obj.scale = (1.0, 1.0, 1.0)
+        obj.keyframe_insert(data_path="scale", frame=10)
+
+        exporter = object.__new__(CrytekDaeAnimationExporter)
+        exporter._doc = Document()
+        try:
+
+            def floats(element, source_suffix):
+                for src in element.getElementsByTagName("source"):
+                    if src.getAttribute("id").endswith(source_suffix):
+                        arr = src.getElementsByTagName("float_array")[0]
+                        text = "".join(
+                            n.data for n in arr.childNodes if n.nodeType == 3
+                        )
+                        return [float(v) for v in text.split()]
+                self.fail(f"source {source_suffix} not found")
+
+            def target(element):
+                return element.getElementsByTagName("channel")[0].getAttribute("target")
+
+            expected_input = [frame_to_time(1), frame_to_time(10)]
+
+            loc = exporter._get_animation_location(obj, "MoverF04", "X", 7)
+            self.assertIsNotNone(loc)
+            self.assertEqual(target(loc), "MoverF04/translation.X")
+            loc_input = floats(loc, "-input")
+            self.assertEqual(len(loc_input), len(expected_input))
+            for got, want in zip(loc_input, expected_input):
+                self.assertAlmostEqual(got, want, places=5)
+            self.assertEqual(floats(loc, "-output"), [1.0, 4.0])
+
+            rot = exporter._get_animation_rotation(obj, "MoverF04", "Z", 7)
+            self.assertIsNotNone(rot)
+            self.assertEqual(target(rot), "MoverF04/rotation_Z.ANGLE")
+            out = floats(rot, "-output")
+            self.assertAlmostEqual(out[0], 30.0, places=3)
+            self.assertAlmostEqual(out[1], 60.0, places=3)
+
+            scale_el = exporter._get_animation_scale(obj, "MoverF04", "X", 7)
+            self.assertIsNotNone(scale_el)
+            self.assertEqual(target(scale_el), "MoverF04/scale.X")
+            self.assertEqual(floats(scale_el, "-output"), [2.0, 1.0])
+            scale_z = exporter._get_animation_scale(obj, "MoverF04", "Z", 7)
+            self.assertEqual(floats(scale_z, "-output"), [0.5, 1.0])
+
+            # A keyed Y scale axis exists even at identity values.
+            obj.scale = (1.0, 1.0, 1.0)
+            self.assertIsNotNone(exporter._get_animation_scale(obj, "MoverF04", "Y", 7))
+        finally:
+            if obj.animation_data and obj.animation_data.action:
+                action = obj.animation_data.action
+                obj.animation_data.action = None
+                bpy.data.actions.remove(action)
+            bpy.data.objects.remove(obj, do_unlink=True)
+
     def test_f03_quaternion_rotation_is_converted_to_euler(self):
         import math
         from xml.dom.minidom import Document
