@@ -562,45 +562,136 @@ class BCRY_OT_remove_all_weight(bpy.types.Operator):
         return self.execute(context)
 
 
+def _restore_object_selection(context, original_selected, original_active):
+    if context is None or context.view_layer is None:
+        return
+    for object_ in context.selected_objects:
+        object_.select_set(False)
+    for object_ in original_selected:
+        if object_ is not None:
+            object_.select_set(True)
+    context.view_layer.objects.active = original_active
+
+
 class BCRY_OT_find_no_uvs(bpy.types.Operator):
-    """Find objects have no any UV."""
+    """Find selectable meshes with no UV layers + restore scene on error."""
 
     bl_label = "Find All Objects with No UV's"
     bl_idname = "bcry.find_no_uvs"
 
     def execute(self, context):
-        for object_ in bpy.data.objects:
-            object_.select_set(False)
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
+        view_layer = context.view_layer
+        original_active = view_layer.objects.active if view_layer else None
+        original_selected = list(context.selected_objects)
 
-        for object_ in context.selectable_objects:
-            if object_.type == "MESH" and not object_.data.uv_layers:
-                object_.select_set(True)
+        try:
+            for object_ in bpy.data.objects:
+                object_.select_set(False)
+
+            found = 0
+            for object_ in context.selectable_objects or []:
+                if (
+                    object_ is not None
+                    and object_.type == "MESH"
+                    and object_.data is not None
+                    and not object_.data.uv_layers
+                ):
+                    object_.select_set(True)
+                    found += 1
+
+            if found:
+                self.report({"WARNING"}, f"Found {found} object(s) with no UVs")
+            else:
+                self.report({"INFO"}, "No meshes without UVs found")
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ) as exception:
+            try:
+                _restore_object_selection(context, original_selected, original_active)
+            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
+                pass
+            return _report_operator_cancelled(self, exception)
 
         return {"FINISHED"}
 
 
 class BCRY_OT_add_uv_texture(bpy.types.Operator):
-    """Add UVs to all meshes without UVs."""
+    """Add UVs to all meshes without UVs + restore scene/context on failure."""
 
     bl_label = "Add UV's to Objects"
     bl_idname = "bcry.add_uv_texture"
 
     def execute(self, context):
-        for object_ in bpy.data.objects:
-            if object_.type == "MESH":
-                uv = False
-                for _ in object_.data.uv_layers:
-                    uv = True
-                    break
-                if not uv:
-                    utils.set_active(object_)
-                    # Blender 5.2 UV API.
-                    object_.data.uv_layers.new()
-                    message = f"Added UV map to {object_.name}"
-                    self.report({"INFO"}, message)
-                    bcPrint(message)
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
 
-        return {"FINISHED"}
+        view_layer = context.view_layer
+        original_active = view_layer.objects.active if view_layer else None
+        original_selected = list(context.selected_objects)
+        original_mode = (
+            original_active.mode if original_active is not None else "OBJECT"
+        )
+        created_uv_layers = []
+        created_count = 0
+        try:
+            if original_mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+
+            for object_ in bpy.data.objects:
+                if (
+                    object_ is None
+                    or object_.type != "MESH"
+                    or object_.data is None
+                    or object_.data.uv_layers
+                ):
+                    continue
+                uv_layer = object_.data.uv_layers.new()
+                if uv_layer is None:
+                    raise RuntimeError(f"Could not add UV map to {object_.name!r}.")
+                created_uv_layers.append((object_.data, uv_layer.name))
+                created_count += 1
+                message = f"Added UV map to {object_.name}"
+                self.report({"INFO"}, message)
+                bcPrint(message)
+
+            if created_count == 0:
+                self.report({"INFO"}, "No meshes without UVs found")
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ) as exception:
+            for mesh, layer_name in reversed(created_uv_layers):
+                try:
+                    uv_layer = mesh.uv_layers.get(layer_name)
+                    if uv_layer is not None:
+                        mesh.uv_layers.remove(uv_layer)
+                except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
+                    pass
+            try:
+                _restore_object_selection(context, original_selected, original_active)
+                if original_mode != "OBJECT" and original_active is not None:
+                    bpy.ops.object.mode_set(mode=original_mode)
+            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
+                pass
+            return _report_operator_cancelled(self, exception)
+        else:
+            _restore_object_selection(context, original_selected, original_active)
+            if original_mode != "OBJECT" and original_active is not None:
+                bpy.ops.object.mode_set(mode=original_mode)
+            return {"FINISHED"}
 
 
 class BCRY_OT_remove_unused_vertex_groups(bpy.types.Operator):
@@ -611,30 +702,68 @@ class BCRY_OT_remove_unused_vertex_groups(bpy.types.Operator):
     bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        object_ = context.active_object
-        if object_ is None or object_.type != "MESH":
-            self.report({"ERROR"}, "Select a mesh object.")
-            return {"CANCELLED"}
+        object_ = context.active_object if context is not None else None
+        if object_ is None or object_.type != "MESH" or object_.data is None:
+            return _report_operator_cancelled(self, "Select a mesh object.")
+        if object_.mode != "OBJECT" and object_.mode != "EDIT":
+            return _report_operator_cancelled(
+                self, "Select a mesh in OBJECT or EDIT mode."
+            )
 
+        original_active = (
+            context.view_layer.objects.active if context.view_layer else None
+        )
+        original_selected = list(context.selected_objects)
         old_mode = object_.mode
-        if old_mode != "OBJECT":
-            bpy.ops.object.mode_set(mode="OBJECT")
-
         try:
+            if old_mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+
             used_names = set()
+            vertex_groups = list(object_.vertex_groups)
             for vertex in object_.data.vertices:
                 for group in vertex.groups:
-                    if math.isfinite(group.weight) and abs(group.weight) > 1e-12:
-                        used_names.add(object_.vertex_groups[group.group].name)
+                    group_index = group.group
+                    if not isinstance(group_index, int):
+                        continue
+                    if group_index < 0 or group_index >= len(vertex_groups):
+                        continue
+                    if not math.isfinite(group.weight) or abs(group.weight) <= 1e-12:
+                        continue
+                    used_names.add(vertex_groups[group_index].name)
 
-            for vertex_group in list(object_.vertex_groups):
-                if vertex_group.name not in used_names:
-                    object_.vertex_groups.remove(vertex_group)
-        finally:
+            removed_count = 0
+            for vertex_group in vertex_groups:
+                if vertex_group.name in used_names:
+                    continue
+                if vertex_group.name in object_.vertex_groups:
+                    object_.vertex_groups.remove(
+                        object_.vertex_groups[vertex_group.name]
+                    )
+                    removed_count += 1
+
+            self.report({"INFO"}, f"Removed {removed_count} unused vertex group(s).")
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ) as exception:
+            try:
+                _restore_object_selection(context, original_selected, original_active)
+                if old_mode != "OBJECT":
+                    bpy.ops.object.mode_set(mode=old_mode)
+            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
+                pass
+            return _report_operator_cancelled(self, exception)
+        else:
+            _restore_object_selection(context, original_selected, original_active)
             if old_mode != "OBJECT":
                 bpy.ops.object.mode_set(mode=old_mode)
-
-        return {"FINISHED"}
+            return {"FINISHED"}
 
 
 # ------------------------------------------------------------------------------

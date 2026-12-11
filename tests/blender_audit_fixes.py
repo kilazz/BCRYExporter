@@ -1300,6 +1300,201 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn(0, selected)
         self.assertIn(1, selected)
 
+    def test_b04_find_no_uvs_output_and_restore_invalid_and_exception(self):
+        from io_bcry_exporter.operators import mesh_ops
+
+        with_uv = self._mesh("WithUV")
+        without_uv = self._mesh("WithoutUV")
+        with_uv.data.uv_layers.new()
+        for layer in list(without_uv.data.uv_layers):
+            without_uv.data.uv_layers.remove(layer)
+        unrelated = self._mesh("UnrelatedNoUV")
+        for layer in list(unrelated.data.uv_layers):
+            unrelated.data.uv_layers.remove(layer)
+
+        result = bpy.ops.bcry.find_no_uvs("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        selected = {obj.name for obj in bpy.context.selected_objects}
+        self.assertIn(without_uv.name, selected)
+        self.assertIn(unrelated.name, selected)
+        self.assertNotIn(with_uv.name, selected)
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        invalid = FakeOperator()
+        output = mesh_ops.BCRY_OT_find_no_uvs.execute(invalid, None)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(invalid.reports)
+        self.assertTrue(all(level == {"ERROR"} for level, _message in invalid.reports))
+
+        # Shared cancelled + `report(ERROR)` conversion for injected scan failure.
+        operator = FakeOperator()
+        output = mesh_ops._report_operator_cancelled(operator, BCryException("x"))
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(operator.reports)
+        self.assertTrue(all(level == {"ERROR"} for level, _message in operator.reports))
+
+    def test_b04_add_uv_texture_real_output_and_scene_restore(self):
+        without_uv = self._mesh("WithoutUV")
+        for layer in list(without_uv.data.uv_layers):
+            without_uv.data.uv_layers.remove(layer)
+        already_uv = self._mesh("AlreadyUV")
+        for layer in list(already_uv.data.uv_layers):
+            already_uv.data.uv_layers.remove(layer)
+        already_uv.data.uv_layers.new(name="Existing")
+        original_active = bpy.context.view_layer.objects.active
+        original_selected = list(bpy.context.selected_objects)
+        original_mode = (
+            original_active.mode if original_active is not None else "OBJECT"
+        )
+
+        result = bpy.ops.bcry.add_uv_texture("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertTrue(without_uv.data.uv_layers)
+        self.assertEqual(len(already_uv.data.uv_layers), 1)
+        self.assertEqual(already_uv.data.uv_layers[0].name, "Existing")
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects},
+            {obj.name for obj in original_selected},
+        )
+        self.assertEqual(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(
+            bpy.context.view_layer.objects.active.mode
+            if bpy.context.view_layer.objects.active
+            else "OBJECT",
+            original_mode,
+        )
+
+    def test_b04_remove_unused_vertex_groups_negative_nan_inf_and_unknown_synthetic(
+        self,
+    ):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeVertexGroup:
+            def __init__(self, name):
+                self.name = name
+
+        class FakeVertexGroups(list):
+            def __contains__(self, key):
+                if isinstance(key, str):
+                    return any(group.name == key for group in self)
+                return super().__contains__(key)
+
+            def __getitem__(self, key):
+                if isinstance(key, str):
+                    return next(group for group in self if group.name == key)
+                return super().__getitem__(key)
+
+        groups = FakeVertexGroups(
+            FakeVertexGroup(name)
+            for name in (
+                "Negative",
+                "NaN",
+                "Inf",
+                "Zero",
+                "Unused",
+                "Used",
+                "Unknown",
+            )
+        )
+        influences = [
+            SimpleNamespace(group=0, weight=-0.5),
+            SimpleNamespace(group=1, weight=float("nan")),
+            SimpleNamespace(group=2, weight=float("inf")),
+            SimpleNamespace(group=3, weight=0.0),
+            SimpleNamespace(group=5, weight=0.25),
+            SimpleNamespace(group=99, weight=1.0),
+            SimpleNamespace(group=-1, weight=1.0),
+            SimpleNamespace(group="x", weight=1.0),
+        ]
+        obj = SimpleNamespace(
+            type="MESH",
+            mode="OBJECT",
+            vertex_groups=groups,
+            data=SimpleNamespace(vertices=[SimpleNamespace(groups=influences)]),
+        )
+        context = SimpleNamespace(
+            active_object=obj,
+            selected_objects=[],
+            view_layer=SimpleNamespace(objects=SimpleNamespace(active=obj)),
+        )
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        with mock.patch.object(mesh_ops, "_restore_object_selection"):
+            output = mesh_ops.BCRY_OT_remove_unused_vertex_groups.execute(
+                FakeOperator(), context
+            )
+
+        self.assertEqual(output, {"FINISHED"})
+        names = {group.name for group in groups}
+        self.assertIn("Negative", names)
+        self.assertNotIn("NaN", names)
+        self.assertNotIn("Inf", names)
+        self.assertNotIn("Zero", names)
+        self.assertNotIn("Unused", names)
+        self.assertIn("Used", names)
+        self.assertNotIn("Unknown", names)
+
+    def test_b04_remove_unused_vertex_groups_extended_invalid_and_scene_restore(self):
+        obj = self._mesh("X")
+        used = obj.vertex_groups.new(name="Used")
+        used.add([0], 0.25, "REPLACE")
+        zero = obj.vertex_groups.new(name="Zero")
+        zero.add([0], 0.0, "REPLACE")
+        not_a_number = obj.vertex_groups.new(name="NotANumber")
+        not_a_number.add([0], float("nan"), "REPLACE")
+        obj.vertex_groups.new(name="Unused")
+        obj.vertex_groups.new(name="Unknown")
+
+        original_active = bpy.context.view_layer.objects.active
+        original_selected = list(bpy.context.selected_objects)
+        original_mode = obj.mode
+        result = bpy.ops.bcry.remove_unused_vertex_groups("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        names = {group.name for group in obj.vertex_groups}
+        self.assertIn("Used", names)
+        self.assertNotIn("Zero", names)
+        self.assertNotIn("NotANumber", names)
+        self.assertNotIn("Unused", names)
+        self.assertNotIn("Unknown", names)
+        self.assertEqual(obj.mode, original_mode)
+        self.assertEqual(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(
+            {item.name for item in bpy.context.selected_objects},
+            {item.name for item in original_selected},
+        )
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        invalid = FakeOperator()
+        output = mesh_ops.BCRY_OT_remove_unused_vertex_groups.execute(invalid, None)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(all(level == {"ERROR"} for level, _message in invalid.reports))
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
