@@ -318,7 +318,9 @@ def test_rc_inspect_reads_back_export(tmp_path):
                 chunk_reader.CHUNK_COMPILED_BONES,
                 0x0800,
                 4,
-                struct.pack("<i", 12) + b"\x00" * 28,
+                # 32-byte header + 12 records of 584 bytes, matching the
+                # real compiled-bone layout (see _read_bones).
+                b"\x00" * 32 + b"\x00" * (584 * 12),
             ),
         ]
     )

@@ -66,12 +66,21 @@ def _mesh_stats(parsed):
     return mesh_count, vertices, indices
 
 
+# Compiled-bone chunk layout (see importer/cryengine_import.py:
+# COMPILED_BONE_HEADER_SIZE / COMPILED_BONE_SIZE). The count is derived
+# from the record area size, not from a header field.
+_COMPILED_BONE_HEADER_SIZE = 32
+_COMPILED_BONE_SIZE = 584
+
+
 def _bone_count(parsed):
     for entry in parsed.entries(CHUNK_COMPILED_BONES):
-        if len(entry.data) >= 4:
-            count = struct.unpack_from(entry.endian + "i", entry.data, 0)[0]
-            if count >= 0:
-                return count
+        record_area = len(entry.data) - _COMPILED_BONE_HEADER_SIZE
+        if (
+            record_area >= _COMPILED_BONE_SIZE
+            and record_area % _COMPILED_BONE_SIZE == 0
+        ):
+            return record_area // _COMPILED_BONE_SIZE
     return 0
 
 

@@ -1461,7 +1461,8 @@ def _choose_anatomical_child(edit_bone):
         )
         alignment = axis.dot(direction.normalized())
         # Preferred chain > nearest child > current-axis alignment.
-        key = (1 if preferred else 0, distance, -alignment)
+        # The smallest key wins, so a preferred chain must come first (0).
+        key = (0 if preferred else 1, distance, -alignment)
         if best_key is None or key < best_key:
             best_key = key
             best_child = child
