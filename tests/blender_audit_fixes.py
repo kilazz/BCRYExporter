@@ -1926,6 +1926,13 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(output, {"CANCELLED"})
         self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
 
+        invoke_operator = FakeOperator()
+        output = material_ops.BCRY_OT_generate_materials.invoke(
+            invoke_operator, None, None
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _ in invoke_operator.reports))
+
     def test_generate_materials_verifies_generated_mtl_output(self):
         from types import SimpleNamespace
 

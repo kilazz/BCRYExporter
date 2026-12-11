@@ -456,6 +456,8 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
     def invoke(self, context, event):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         if self.convert_textures and not Configuration.configured():
             return _report_operator_cancelled(self, "Resource Compiler path not set.")
         if not utils.get_export_nodes(self.export_selected_nodes):
