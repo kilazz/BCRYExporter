@@ -325,7 +325,8 @@ def _check_shape_keys(obj, issues):
             ValidationIssue(
                 "Morph",
                 obj.name,
-                f"non-zero shape keys are not exported: {', '.join(nonzero[:10])}",
+                "non-zero shape keys are not exported by the DAE exporter; "
+                "bake them with Morph Tools first: " + ", ".join(nonzero[:10]),
             )
         )
 

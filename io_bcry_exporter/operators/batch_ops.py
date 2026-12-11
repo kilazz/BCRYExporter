@@ -112,7 +112,9 @@ class BCRY_OT_batch_export(bpy.types.Operator):
 
     bl_label = "Batch Export"
     bl_idname = "bcry.batch_export"
-    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+    # No UNDO: batch opens other .blend files and writes to disk, which
+    # Blender's undo stack cannot reverse.
+    bl_options: ClassVar[set[str]] = {"REGISTER"}
 
     source_dir: StringProperty(name="Source Folder", default="", subtype="DIR_PATH")
     output_dir: StringProperty(name="Output Folder", default="", subtype="DIR_PATH")

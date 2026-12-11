@@ -88,7 +88,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [ ] **C13** Original `Pose Driven Morphs`: head `Look_*`, `Tilt_*`, shoulder + eye shapes; `CreateBindPoseMorph`, keyframes, pose save/restore, extraction, morpher insertion.
 - [ ] **C14** Original `Bake Deformation to Morphs`: timeline range + interval + `bakeName`; `#` sanitization; sequence output.
 - [ ] **C15** `_make_target_object`, morph tools no `cry_export_nodes` output registration; user cannot immediately export morphs.
-- [ ] **C16** `_check_shape_keys`, Morph Tools `_check` warning says non-zero keys aren't exported; clarify separate Morph Tools path.
+- [x] **C16** *(warning now states the DAE exporter skips non-zero keys and points to Morph Tools baking)* `_check_shape_keys`, Morph Tools `_check` warning says non-zero keys aren't exported; clarify separate Morph Tools path.
 
 ---
 
@@ -131,7 +131,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [ ] **E10** Batch `check_only` doesn't run `validate_scene` after original scene restore? per-file validation enough; `check_only` no output; `check_only` no pre-export script.
 - [ ] **E11** Batch output naming `.dae` vs requested CryEngine type; `_LODx`; `.chr`, `.skin`, `.cga`, `.anm`, `.i_caf`, `.morph`, `.morphs`; group node scanning.
 - [ ] **E12** `restore_original` output generated in source `.import.log`, `.blend1`, `.dae`, `.rcdone`; only original scene restored not scene source directory artifacts; output cleanup.
-- [ ] **E13** Batch `bl_options UNDO` can't undo `bpy.ops.wm.open_mainfile` + disk side effects; safety.
+- [x] **E13** *(batch operator no longer registers `UNDO`, since file loads and disk writes cannot be undone; comment documents why)* Batch `bl_options UNDO` can't undo `bpy.ops.wm.open_mainfile` + disk side effects; safety.
 
 ---
 
