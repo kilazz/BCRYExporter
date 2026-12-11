@@ -123,34 +123,35 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                 frame_start, frame_end = utils.get_animation_node_range(
                     object_, node_name, initial_frame_start, initial_frame_end
                 )
-                bpy.context.scene.frame_start = frame_start
-                bpy.context.scene.frame_end = frame_end
-
-                bcPrint(f"Processing animation node: {group.name}")
-                bcPrint(f"Export frame range: [{frame_start} - {frame_end}]")
-
-                if node_type == "i_caf":
-                    utils.add_fakebones(group)
                 try:
-                    self._export_library_animation_clips_and_animations(
-                        libanmcl, libanm, group
-                    )
-                    # Inherited visual scene writer parses the node cleanly
-                    self._export_library_visual_scenes(visual_scene)
-                except RuntimeError:
-                    bcPrint("Skeletal animation compilation failed.", "error")
-                    raise
-                finally:
+                    bpy.context.scene.frame_start = frame_start
+                    bpy.context.scene.frame_end = frame_end
+
+                    bcPrint(f"Processing animation node: {group.name}")
+                    bcPrint(f"Export frame range: [{frame_start} - {frame_end}]")
+
                     if node_type == "i_caf":
-                        utils.remove_fakebones()
-                        utils.recover_bone_layers(object_, layers)
+                        utils.add_fakebones(group)
+                    try:
+                        self._export_library_animation_clips_and_animations(
+                            libanmcl, libanm, group
+                        )
+                        # Inherited visual scene writer parses the node cleanly
+                        self._export_library_visual_scenes(visual_scene)
+                    except RuntimeError:
+                        bcPrint("Skeletal animation compilation failed.", "error")
+                        raise
+                    finally:
+                        if node_type == "i_caf":
+                            utils.remove_fakebones()
+                            utils.recover_bone_layers(object_, layers)
 
-                    bcPrint("Animation track generated.")
-
-        # Restore original workspace frames
-        bpy.context.scene.frame_set(initial_frame_active)
-        bpy.context.scene.frame_start = initial_frame_start
-        bpy.context.scene.frame_end = initial_frame_end
+                        bcPrint("Animation track generated.")
+                finally:
+                    # A failed track must not leave the timeline changed.
+                    bpy.context.scene.frame_set(initial_frame_active)
+                    bpy.context.scene.frame_start = initial_frame_start
+                    bpy.context.scene.frame_end = initial_frame_end
 
         self._export_scene(root_element)
 

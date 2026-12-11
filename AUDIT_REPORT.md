@@ -6,7 +6,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **56** `[x]`, **47** `[~]`, **50** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **56** `[x]`, **48** `[~]`, **49** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
 Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 198 tests). Commands are in `README.md`.
 
@@ -152,7 +152,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] *(Blender interpolation names are mapped to COLLADA `STEP`/`LINEAR`, so `BEZIER` no longer reaches RC; sampling step and tangent conversion still pending)* Sampling only existing keyframes per axis; output every frame where required; `step`; tangent conversion; interpolation `CONSTANT`, `LINEAR`, `BEZIER`; in/out slopes + infinities; `extrapolation`; keyframe `handle`, `handle_type`; time vs value; FPS.
 - [ ] **F06** `_export_library_animation_clips_and_animations`, clips + `Node_Start`, `Node_End`, `Node_Motion`, markers; custom range + scene range; `.anm`, `.i_caf`, `.caf`, `.cryasset`; `Motion` + `CAF` + `ANM`.
 - [ ] **F07** `_export_library_animation_clips_and_animations` + `_export_instance_animation_parameters`, `_export_instance_parameter`, `scene_frame_rate`, `use_custom_fps`, FPS; `scene.frame_start`, `scene.frame_end`, `frame_step`; restore `frame_current`, `frame_subframe`, `frame_start`, `frame_end`, `frame_current`; `scene.frame_set`; event + marker restoration.
-- [ ] **F08** Animation scene restoration incomplete; no `try/finally` inside animation `export`, `add_fakebones`, `process_animation`, `apply_animation_scale`; `remove_fakebones`; generated helpers; action keys; selection + mode + active; pose + armature scale + constraints; name + shape changes.
+- [~] *(each animation node restores frame, start and end in `finally`, so a failed track no longer leaves the timeline changed; full scene rollback and pose checks still pending)* Animation scene restoration incomplete; no `try/finally` inside animation `export`, `add_fakebones`, `process_animation`, `apply_animation_scale`; `remove_fakebones`; generated helpers; action keys; selection + mode + active; pose + armature scale + constraints; name + shape changes.
 - [ ] **F09** Animation `_prepare_for_export`, `clean_file`, `add_fakebones`, `remove_fakebones`, `remove_unused_actions`, `remove_unused_meshes`, `fakebone`; `get_animation_export_nodes`, `get_export_nodes`, `just_selected`; no `export_selected_nodes` in animation operator.
 - [ ] **F10** Animation output test `.i_caf`, `.anm`, `.caf`, `.cryasset`, `.chrparams`, `.cdf`, CryEngine RC + actual animation playback + reimport + curve duration + keys.
 - [ ] **F11** `get_keyframes`, `set_keyframes`, `process_animation`, `apply_animation_scale`, `fakebones`, `set_keyframe`, `get_fakebone`, `remove_unused_actions` correctness + slotted Action support + collisions + output name + root + child + frame order.
