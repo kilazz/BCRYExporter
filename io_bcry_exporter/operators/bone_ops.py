@@ -478,25 +478,47 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
         col.prop(self, "z_axis")
 
     def invoke(self, context, event):
-        armature = context.active_object
-        if not armature or armature.type != "ARMATURE":
+        if context is None or context.active_object is None:
             self.report({"ERROR"}, "Please select an armature object!")
             return {"CANCELLED"}
-        elif armature.pose.bones.find("Locator_Locomotion") != -1:
+        armature = context.active_object
+        if armature.type != "ARMATURE":
+            self.report({"ERROR"}, "Please select an armature object!")
+            return {"CANCELLED"}
+        if armature.pose.bones.find("Locator_Locomotion") != -1:
             message = f"{armature.name} armature already has a Locator Locomotion bone!"
             self.report({"ERROR"}, message)
             return {"CANCELLED"}
 
         root_bone = utils.get_root_bone(armature)
+        if root_bone is None or not root_bone.children:
+            self.report({"ERROR"}, "Root bone has no child movement bone.")
+            return {"CANCELLED"}
         self.root_bone = root_bone.name
         self.movement_bone = root_bone.children[0].name
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        armature = context.active_object
-        if not armature or armature.type != "ARMATURE":
+        if context is None or context.active_object is None:
             self.report({"ERROR"}, "Please select an armature object!")
-            return {"FINISHED"}
+            return {"CANCELLED"}
+        armature = context.active_object
+        if armature.type != "ARMATURE":
+            self.report({"ERROR"}, "Please select an armature object!")
+            return {"CANCELLED"}
+        if armature.pose.bones.find("Locator_Locomotion") != -1:
+            self.report({"ERROR"}, "Locator Locomotion bone already exists.")
+            return {"CANCELLED"}
+        missing_bones = [
+            name
+            for name in (self.root_bone, self.movement_bone)
+            if armature.data.bones.get(name) is None
+        ]
+        if missing_bones:
+            self.report(
+                {"ERROR"}, f"Missing reference bone(s): {', '.join(missing_bones)}."
+            )
+            return {"CANCELLED"}
 
         bpy.ops.object.mode_set(mode="EDIT")
 

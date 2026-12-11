@@ -5456,6 +5456,48 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_b35_add_locator_locomotion_invalid_invocations_are_cancelled(self):
+        from io_bcry_exporter.operators import bone_ops
+
+        class FakeOperator:
+            root_bone = "Root"
+            movement_bone = "Bip01__Pelvis"
+            forward_direction = "y"
+            bone_length = 0.5
+            x_axis = False
+            y_axis = True
+            z_axis = False
+
+            def report(self, level, message):
+                pass
+
+        for context in (
+            None,
+            SimpleNamespace(active_object=None),
+            SimpleNamespace(
+                active_object=SimpleNamespace(
+                    type="MESH", pose=SimpleNamespace(bones=[])
+                )
+            ),
+        ):
+            with self.subTest(context=context):
+                output = bone_ops.BCRY_OT_add_locator_locomotion.invoke(
+                    FakeOperator(), context, None
+                )
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+
+        armature = self._armature("Rig")
+        context = SimpleNamespace(active_object=armature)
+        output = bone_ops.BCRY_OT_add_locator_locomotion.invoke(
+            FakeOperator(), context, None
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        output = bone_ops.BCRY_OT_add_locator_locomotion.execute(
+            FakeOperator(), context
+        )
+        self.assertEqual(output, {"CANCELLED"})
+
     def test_b35_add_root_bone_invalid_context_and_mode_restoration(self):
         from io_bcry_exporter.operators import bone_ops
 
