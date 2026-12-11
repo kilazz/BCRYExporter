@@ -467,6 +467,22 @@ def _evaluated_mesh_findings(obj, threshold, max_pairs):
                     )
                 )
 
+            evaluated_mesh.calc_loop_triangles()
+            collapsed_triangles = [
+                triangle.index
+                for triangle in evaluated_mesh.loop_triangles
+                if triangle.area <= 1e-12
+            ]
+            if collapsed_triangles:
+                findings.append(
+                    ValidationIssue(
+                        "Geometry",
+                        obj.name,
+                        "evaluated mesh has collapsed triangulated faces: "
+                        + ", ".join(str(index) for index in collapsed_triangles[:8]),
+                    )
+                )
+
             uv_layer = evaluated_mesh.uv_layers.active
             if uv_layer is not None:
                 nonfinite_uvs = []

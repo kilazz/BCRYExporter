@@ -783,6 +783,23 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertEqual(utils.replace_invalid_rc_characters("  "), "")
 
+    def test_b20_check_close_vertices_checks_triangulation(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("Triangulated")
+        mesh = obj.data
+        mesh.clear_geometry()
+        mesh.from_pydata(
+            [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0)], [], [(0, 1, 2, 3)]
+        )
+        mesh.update()
+
+        issues = []
+        _check_close_vertices(obj, 0.1, 32, issues)
+        self.assertTrue(
+            any("collapsed triangulated" in issue.message for issue in issues)
+        )
+
     def test_b20_check_close_vertices_rejects_invalid_max_pairs(self):
         from io_bcry_exporter.exporter.validation import _check_close_vertices
 
