@@ -1603,7 +1603,7 @@ def _parent_cdf_attachment(attachment_object, armature, record):
             return
 
     attachment_object.parent = armature
-    attachment_object.matrix_parent_inverse = armature.matrix_world.inverted()
+    attachment_object.matrix_parent_inverse = armature.matrix_world.inverted_safe()
     attachment_object.matrix_world = target_matrix
 
 

@@ -5859,6 +5859,60 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_h12_cdf_attachment_parents_to_bone_or_falls_back(self):
+        from io_bcry_exporter.importer import cryengine_import
+
+        armature = self._armature("AttachRig")
+        armature.location = (1.0, 2.0, 3.0)
+        bpy.context.view_layer.update()
+
+        def record(bone_name):
+            return {
+                "name": "Attach",
+                "binding": "",
+                "type": "CA_BONE",
+                "bone_name": bone_name,
+                "position": (0.0, 1.0, 0.0),
+                "rotation": (1.0, 0.0, 0.0, 0.0),
+                "rel_position": (0.0, 1.0, 0.0),
+                "rel_rotation": (1.0, 0.0, 0.0, 0.0),
+                "has_rel_position": True,
+                "has_rel_rotation": True,
+                "flags": 0,
+                "material": "",
+                "material_lods": {},
+                "sim_binding": "",
+                "proxy_params": "",
+                "proxy_purpose": "",
+                "raw": {"AName": "Attach"},
+            }
+
+        empty = bpy.data.objects.new("AttachEmpty", None)
+        bpy.context.scene.collection.objects.link(empty)
+        cryengine_import._apply_cdf_attachment(empty, armature, {}, record("Root"))
+        self.assertIs(empty.parent, armature)
+        self.assertEqual(empty.parent_type, "BONE")
+        self.assertEqual(empty["cryengine_attachment_type"], "CA_BONE")
+        self.assertEqual(empty["cryengine_bone_name"], "Root")
+        expected = armature.matrix_world @ cryengine_import._cry_transform(
+            (0.0, 1.0, 0.0), (1.0, 0.0, 0.0, 0.0)
+        )
+        for axis in range(3):
+            self.assertAlmostEqual(
+                empty.matrix_world.translation[axis],
+                expected.translation[axis],
+                places=4,
+            )
+
+        missing = bpy.data.objects.new("AttachMissing", None)
+        bpy.context.scene.collection.objects.link(missing)
+        cryengine_import._apply_cdf_attachment(
+            missing, armature, {}, record("NoSuchBone")
+        )
+        self.assertIs(missing.parent, armature)
+        self.assertEqual(missing.parent_type, "OBJECT")
+        self.assertEqual(missing["cryengine_bone_name"], "NoSuchBone")
+
     def test_h17_cdf_parser_handles_bad_values(self):
         import tempfile
 
