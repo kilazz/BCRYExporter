@@ -88,6 +88,31 @@ def restore_scene_state(function):
         subframe = scene.frame_subframe
         frame_start = scene.frame_start
         frame_end = scene.frame_end
+
+        def _capture_object_state(object_):
+            try:
+                return (
+                    object_,
+                    tuple(object_.location),
+                    tuple(object_.rotation_euler),
+                    tuple(object_.rotation_quaternion),
+                    tuple(object_.rotation_axis_angle),
+                    object_.rotation_mode,
+                    tuple(object_.scale),
+                    object_.hide_viewport,
+                    object_.hide_render,
+                    object_.hide_get(),
+                    tuple(object_.users_collection),
+                )
+            except AttributeError:
+                # Test doubles and unusual RNA objects may lack these fields.
+                return None
+
+        object_states = [
+            state
+            for state in (_capture_object_state(object_) for object_ in objects)
+            if state is not None
+        ]
         armatures = [
             (
                 data,
@@ -145,6 +170,71 @@ def restore_scene_state(function):
                 lambda: scene.frame_set(frame, subframe=subframe),
                 restoration_errors,
             )
+            for object_index, state in enumerate(object_states):
+                (
+                    object_,
+                    location,
+                    rotation_euler,
+                    rotation_quaternion,
+                    rotation_axis_angle,
+                    rotation_mode,
+                    scale,
+                    hide_viewport,
+                    hide_render,
+                    hide_get,
+                    collections,
+                ) = state
+
+                def restore_transform(
+                    object_=object_,
+                    location=location,
+                    rotation_euler=rotation_euler,
+                    rotation_quaternion=rotation_quaternion,
+                    rotation_axis_angle=rotation_axis_angle,
+                    rotation_mode=rotation_mode,
+                    scale=scale,
+                ):
+                    object_.location = location
+                    object_.rotation_mode = rotation_mode
+                    object_.rotation_euler = rotation_euler
+                    object_.rotation_quaternion = rotation_quaternion
+                    object_.rotation_axis_angle = rotation_axis_angle
+                    object_.scale = scale
+
+                def restore_visibility(
+                    object_=object_,
+                    hide_viewport=hide_viewport,
+                    hide_render=hide_render,
+                    hide_get=hide_get,
+                ):
+                    object_.hide_viewport = hide_viewport
+                    object_.hide_render = hide_render
+                    object_.hide_set(hide_get)
+
+                def restore_collections(object_=object_, collections=collections):
+                    current = set(object_.users_collection)
+                    wanted = set(collections)
+                    for collection in current - wanted:
+                        collection.objects.unlink(object_)
+                    for collection in wanted - current:
+                        collection.objects.link(object_)
+
+                _restore_step(
+                    f"object {object_index} collections",
+                    restore_collections,
+                    restoration_errors,
+                )
+                _restore_step(
+                    f"object {object_index} transform",
+                    restore_transform,
+                    restoration_errors,
+                )
+                _restore_step(
+                    f"object {object_index} visibility",
+                    restore_visibility,
+                    restoration_errors,
+                )
+
             _restore_step(
                 "active layer collection",
                 lambda: setattr(

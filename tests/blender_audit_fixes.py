@@ -5549,6 +5549,85 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertEqual(getattr(injected, "__notes__", []), [])
 
+    def test_a02_scene_restore_handles_transform_visibility_and_collections(self):
+        import tempfile
+
+        from io_bcry_exporter.utils.scene_state import restore_scene_state
+
+        with tempfile.TemporaryDirectory():
+            obj = self._mesh("X")
+            original_collection = obj.users_collection[0]
+            extra_collection = bpy.data.collections.new("Extra")
+            obj.location = (1.0, 2.0, 3.0)
+            obj.rotation_mode = "XYZ"
+            obj.rotation_euler = (0.1, 0.2, 0.3)
+            obj.scale = (2.0, 3.0, 4.0)
+            obj.hide_render = True
+            obj.hide_viewport = True
+            original_collections = set(obj.users_collection)
+
+            @restore_scene_state
+            def mutate_and_fail():
+                obj.location = (9.0, 9.0, 9.0)
+                obj.rotation_euler = (1.0, 1.0, 1.0)
+                obj.scale = (0.1, 0.1, 0.1)
+                obj.hide_render = False
+                obj.hide_viewport = False
+                for collection in list(obj.users_collection):
+                    collection.objects.unlink(obj)
+                extra_collection.objects.link(obj)
+                raise RuntimeError("injected export failure")
+
+            with self.assertRaises(RuntimeError):
+                mutate_and_fail()
+
+            self.assertAlmostEqual(obj.location.x, 1.0)
+            self.assertAlmostEqual(obj.location.y, 2.0)
+            self.assertAlmostEqual(obj.location.z, 3.0)
+            self.assertAlmostEqual(obj.rotation_euler.x, 0.1)
+            self.assertAlmostEqual(obj.scale.z, 4.0)
+            self.assertTrue(obj.hide_render)
+            self.assertTrue(obj.hide_viewport)
+            self.assertEqual(set(obj.users_collection), original_collections)
+            self.assertIn(original_collection, obj.users_collection)
+            self.assertNotIn(extra_collection, obj.users_collection)
+
+    def test_b41_failed_export_removes_created_generated_outputs(self):
+        import tempfile
+
+        from io_bcry_exporter.engine.compiler import _DAEConverter
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir)
+            filepath = str(output / "X.dae")
+            keep = output / "Keep.cgf"
+            keep.write_text("keep", encoding="utf-8")
+            unrelated = output / "Other.cgf"
+            unrelated.write_text("other", encoding="utf-8")
+            config = SimpleNamespace(
+                filepath=filepath, make_layer=False, disable_rc=True
+            )
+            converter = _DAEConverter(config, None, filepath, filepath)
+
+            def fake_run(_converter):
+                (output / "X.cgf").write_text("generated", encoding="utf-8")
+                (output / "X.mtl").write_text("generated", encoding="utf-8")
+                (output / "Other.cgf").write_text("changed", encoding="utf-8")
+                (output / "X.log").write_text("log", encoding="utf-8")
+                raise RuntimeError("injected RC failure")
+
+            with (
+                mock.patch.object(_DAEConverter, "_run", fake_run),
+                self.assertRaises(RuntimeError),
+            ):
+                converter()
+
+            self.assertFalse((output / "X.cgf").exists())
+            self.assertFalse((output / "X.mtl").exists())
+            self.assertFalse((output / "X.log").exists())
+            self.assertTrue(keep.is_file())
+            self.assertEqual(unrelated.read_text(encoding="utf-8"), "changed")
+
     def test_h16_import_operator_cancels_invalid_requests(self):
         from io_bcry_exporter.operators import import_ops
 

@@ -255,6 +255,13 @@ class _DAEConverter:
             with open(filepath, "rb") as output_file:
                 original_outputs[filepath] = output_file.read()
 
+        output_directory = os.path.dirname(os.path.abspath(self.__filepath))
+        output_stem = os.path.splitext(os.path.basename(self.__filepath))[0]
+        try:
+            original_entries = set(os.listdir(output_directory))
+        except OSError:
+            original_entries = set()
+
         try:
             return self._run()
         except BaseException as original_exception:
@@ -277,6 +284,50 @@ class _DAEConverter:
                     remove_created if original_output is None else restore_original,
                     restoration_errors,
                 )
+            generated_extensions = {
+                ".dae",
+                ".rcdone",
+                ".lyr",
+                ".caf",
+                ".anm",
+                ".cryasset",
+                ".cdf",
+                ".chrparams",
+                ".chr",
+                ".skin",
+                ".cgf",
+                ".cga",
+                ".mtl",
+                ".animsettings",
+                ".$animsettings",
+                ".tif",
+                ".dds",
+                ".log",
+            }
+            try:
+                created_entries = set(os.listdir(output_directory)) - original_entries
+            except OSError:
+                created_entries = set()
+            for entry_index, entry in enumerate(sorted(created_entries)):
+                entry_stem, extension = os.path.splitext(entry)
+                if extension.casefold() not in generated_extensions:
+                    continue
+                if entry_stem != output_stem and not entry.startswith(
+                    output_stem + "."
+                ):
+                    continue
+                entry_path = os.path.join(output_directory, entry)
+
+                def remove_generated_output(entry_path=entry_path):
+                    if os.path.isfile(entry_path) and not os.path.islink(entry_path):
+                        os.remove(entry_path)
+
+                _restore_step(
+                    f"remove generated output {entry_index} {entry}",
+                    remove_generated_output,
+                    restoration_errors,
+                )
+
             _attach_restoration_errors(original_exception, restoration_errors)
             raise
 
