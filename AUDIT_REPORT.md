@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **56** `[x]`, **46** `[~]`, **51** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **56** `[x]`, **47** `[~]`, **50** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 197 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 198 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -149,7 +149,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [x] **F02** **BLOCKER** Blender 5.2 `Action.fcurves` removed; slotted `Action.slots`, `layers`, channel bags; `_get_animation_attribute`, `_create_animation_node`, `_create_sampler`, `_export...` must read correct slot/channel. Both `.i_caf`, `.anm`, pose + object + armature + root + child.
 - [~] *(quaternion curves are sampled and written as Euler degrees when no Euler curve exists, so default quaternion bone animation is no longer empty; axis-angle keys, non-XYZ Euler order and visual keying still pending)* `_get_animation_rotation` raw `rotation_euler`; `rotation_mode`, quaternion + axis-angle + euler order; visual keying; sampled evaluation; `Fix Bone Orientations`; parent-space + armature-space + world-space + pivot + scale + rest conversion.
 - [ ] **F04** `_get_animation_location`, `_get_animation_scale`, transforms; output axis remapping + units; fakebones + process_animation + CryEngine expectations.
-- [ ] **F05** Sampling only existing keyframes per axis; output every frame where required; `step`; tangent conversion; interpolation `CONSTANT`, `LINEAR`, `BEZIER`; in/out slopes + infinities; `extrapolation`; keyframe `handle`, `handle_type`; time vs value; FPS.
+- [~] *(Blender interpolation names are mapped to COLLADA `STEP`/`LINEAR`, so `BEZIER` no longer reaches RC; sampling step and tangent conversion still pending)* Sampling only existing keyframes per axis; output every frame where required; `step`; tangent conversion; interpolation `CONSTANT`, `LINEAR`, `BEZIER`; in/out slopes + infinities; `extrapolation`; keyframe `handle`, `handle_type`; time vs value; FPS.
 - [ ] **F06** `_export_library_animation_clips_and_animations`, clips + `Node_Start`, `Node_End`, `Node_Motion`, markers; custom range + scene range; `.anm`, `.i_caf`, `.caf`, `.cryasset`; `Motion` + `CAF` + `ANM`.
 - [ ] **F07** `_export_library_animation_clips_and_animations` + `_export_instance_animation_parameters`, `_export_instance_parameter`, `scene_frame_rate`, `use_custom_fps`, FPS; `scene.frame_start`, `scene.frame_end`, `frame_step`; restore `frame_current`, `frame_subframe`, `frame_start`, `frame_end`, `frame_current`; `scene.frame_set`; event + marker restoration.
 - [ ] **F08** Animation scene restoration incomplete; no `try/finally` inside animation `export`, `add_fakebones`, `process_animation`, `apply_animation_scale`; `remove_fakebones`; generated helpers; action keys; selection + mode + active; pose + armature scale + constraints; name + shape changes.

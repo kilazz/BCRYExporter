@@ -5859,6 +5859,17 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_f05_interpolation_names_are_collada_safe(self):
+        from io_bcry_exporter.exporter.dae_animation import (
+            _collada_interpolation,
+        )
+
+        self.assertEqual(_collada_interpolation("CONSTANT"), "STEP")
+        self.assertEqual(_collada_interpolation("LINEAR"), "LINEAR")
+        self.assertEqual(_collada_interpolation("BEZIER"), "LINEAR")
+        self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
+        self.assertEqual(_collada_interpolation(None), "LINEAR")
+
     def test_f03_quaternion_rotation_is_converted_to_euler(self):
         import math
         from xml.dom.minidom import Document

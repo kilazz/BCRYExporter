@@ -9,6 +9,18 @@ import os
 import bpy
 from mathutils import Quaternion
 
+_COLLADA_INTERPOLATION = {
+    "CONSTANT": "STEP",
+    "LINEAR": "LINEAR",
+    "BEZIER": "LINEAR",
+}
+
+
+def _collada_interpolation(value):
+    """Map Blender interpolation names to the COLLADA set RC understands."""
+    return _COLLADA_INTERPOLATION.get(str(value).upper(), "LINEAR")
+
+
 from .. import utils
 from ..core import exceptions
 
@@ -281,7 +293,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 
                     sources["input"].append(utils.frame_to_time(frame))
                     sources["output"].append(value * multiplier)
-                    sources["interpolation"].append(keyframe_point.interpolation)
+                    sources["interpolation"].append(
+                        _collada_interpolation(keyframe_point.interpolation)
+                    )
                     sources["intangent"].extend([utils.frame_to_time(khlx), khly])
                     sources["outangent"].extend([utils.frame_to_time(khrx), khry])
 
