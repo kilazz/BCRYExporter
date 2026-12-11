@@ -14,7 +14,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [ ] **A04** `_prepare_for_export()` `clean_file()` renames collection/object/mesh/bone names; `.001`, case, reserved-name, accented-name, `^`, `$`, `.`, `_`, space collisions need safe generated-name mapping/rollback.
 - [x] **A05** `_export_library_geometries()` only calls `clear_bmesh()` on success; exception leaks BMesh, temp mesh, `_export_meshes`, `BCRY_EDGE_SPLIT`, removed modifier. Other `get_bmesh()` callers need audit.
 - [x] **A06** `Smooth by Angle` replacement loses original name/index/order/enabled/sockets/settings; restoration calls `modifier_add_node_group`, doesn't check `CANCELLED`; `apply_modifiers` doesn't prevent mutation. Prefer temporary evaluated mesh.
-- [ ] **A07** `restore_scene_state` restoration errors can replace original exception; restoration incomplete; no per-item rollback.
+- [x] **A07** `restore_scene_state` restoration errors can replace original exception; restoration incomplete; no per-item rollback. *(original exception preserved; every snapshotted item + scene step restored independently; restoration errors attached to original or raised when no original; broader snapshot coverage remains **A02**)*
 - [ ] **A08** `add_fakebones()` changes pose position/frame/selection/active/collection; `remove_fakebones()` can use global delete; full restore needed.
 - [ ] **A09** `apply_animation_scale()` incomplete rollback + global action deletion + original selection/mode/frame/pose/constraints/action/NLA restoration.
 - [ ] **A10** `get_bmesh()` active-object changes + nested cache + exception restoration.

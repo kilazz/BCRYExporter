@@ -512,6 +512,89 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(ratios, [0.5, 0.25, 0.125])
         self.assertNotIn("X_LOD1.001", bpy.data.objects)
 
+    def test_restore_scene_state_preserves_original_and_restores_independently(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.utils import scene_state
+
+        class FakeObject:
+            def __init__(self, name, *, selected=False, fail_restore=False):
+                self.name = name
+                self.selected = selected
+                self.fail_restore = fail_restore
+                self.mode = "OBJECT"
+
+            def select_set(self, selected):
+                if self.fail_restore:
+                    raise RuntimeError("injected selection restoration")
+                self.selected = selected
+
+        class FakeObjects(list):
+            def __init__(self, objects):
+                super().__init__(objects)
+                self.active = None
+
+        failing = FakeObject("Failing", fail_restore=True)
+        restored = FakeObject("Restored", selected=True)
+        other = FakeObject("Other")
+        objects = FakeObjects([failing, restored, other])
+        scene = SimpleNamespace(
+            frame_current=10,
+            frame_subframe=0.25,
+            frame_start=1,
+            frame_end=100,
+            frame_set=None,
+        )
+
+        def fail_frame_restore(frame, subframe=0.0):
+            raise RuntimeError("injected frame restoration")
+
+        scene.frame_set = fail_frame_restore
+        view_layer = SimpleNamespace(
+            objects=objects,
+            active_layer_collection="original_collection",
+        )
+        fake_bpy = SimpleNamespace(
+            context=SimpleNamespace(
+                scene=scene,
+                view_layer=view_layer,
+                selected_objects=[restored],
+            ),
+            data=SimpleNamespace(armatures=[]),
+            ops=SimpleNamespace(object=SimpleNamespace(mode_set=lambda **kwargs: None)),
+        )
+
+        original_bpy = scene_state.bpy
+        scene_state.bpy = fake_bpy
+        try:
+
+            @scene_state.restore_scene_state
+            def fail_export():
+                scene.frame_start = 5
+                scene.frame_end = 20
+                restored.selected = False
+                other.selected = True
+                raise ValueError("original export failure")
+
+            with self.assertRaises(ValueError) as caught:
+                fail_export()
+        finally:
+            scene_state.bpy = original_bpy
+
+        self.assertEqual(str(caught.exception), "original export failure")
+        notes = list(getattr(caught.exception, "__notes__", []))
+        self.assertTrue(any("object 0 selection" in note for note in notes), notes)
+        self.assertTrue(
+            any("scene frame and subframe" in note for note in notes), notes
+        )
+        self.assertTrue(any("injected selection restoration" in note for note in notes))
+        self.assertTrue(any("injected frame restoration" in note for note in notes))
+        self.assertTrue(restored.selected)
+        self.assertFalse(other.selected)
+        self.assertEqual(scene.frame_start, 1)
+        self.assertEqual(scene.frame_end, 100)
+        self.assertEqual(view_layer.active_layer_collection, "original_collection")
+
     def test_quick_export_name_is_explicit_and_collision_safe(self):
         with __import__("tempfile").TemporaryDirectory() as temp_dir:
             output = Path(temp_dir) / "scene.dae"
