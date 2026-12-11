@@ -818,12 +818,11 @@ def set_material_physic(self, context, phys_name):
     if not phys_name.startswith("__"):
         phys_name = f"__{phys_name}"
 
-    me = context.active_object
-    if me and me.active_material:
-        me.active_material.name = replace_phys_material(
-            me.active_material.name, phys_name
-        )
+    me = getattr(context, "active_object", None) if context is not None else None
+    if me is None or me.active_material is None:
+        return {"CANCELLED"}
 
+    me.active_material.name = replace_phys_material(me.active_material.name, phys_name)
     return {"FINISHED"}
 
 

@@ -5859,6 +5859,94 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_i07_material_name_parsing_and_physics_suffixes(self):
+        from io_bcry_exporter.exporter import materials as material_module
+
+        full = material_module.extract_bcry_properties("Body__12__Skin__physNone")
+        self.assertEqual(
+            full,
+            {
+                "ExportNode": "Body",
+                "Number": 12,
+                "Name": "Skin",
+                "Physics": "physNone",
+            },
+        )
+        suffixed = material_module.extract_bcry_properties(
+            "Body__12__Skin__physFlesh.001"
+        )
+        self.assertEqual(suffixed["Number"], 12)
+        self.assertEqual(suffixed["Physics"], "physFlesh")
+
+        numbered = material_module.extract_bcry_properties("12__Skin")
+        self.assertEqual(numbered, {"Number": 12, "Name": "Skin"})
+        physics_only = material_module.extract_bcry_properties("Skin__physGlass")
+        self.assertEqual(physics_only, {"Name": "Skin", "Physics": "physGlass"})
+        self.assertIsNone(material_module.extract_bcry_properties("Skin"))
+
+        self.assertEqual(
+            material_module.remove_bcry_properties("Body__12__Skin__physNone"), "Skin"
+        )
+        self.assertEqual(material_module.remove_bcry_properties("Skin"), "Skin")
+        self.assertTrue(material_module.is_bcry_material("Body__0__Skin__physNone"))
+        self.assertFalse(material_module.is_bcry_material("Skin__physNone"))
+        self.assertTrue(material_module.is_bcry_material_with_numbers("3__Skin"))
+        self.assertFalse(material_module.is_bcry_material_with_numbers("Skin"))
+        self.assertTrue(material_module.is_bcry_material_with_phys("Skin__physFlesh"))
+        self.assertEqual(
+            material_module.get_material_name("Body__12__Skin__physNone"), "Skin"
+        )
+        with self.assertRaises(material_module.exceptions.BCryException):
+            material_module.get_material_name("Skin__physNone")
+        self.assertEqual(
+            material_module.get_material_physic("Body__1__Skin__physFlesh"),
+            "physFlesh",
+        )
+        self.assertEqual(material_module.get_material_physic("Skin"), "physNone")
+
+        self.assertEqual(
+            material_module.replace_phys_material("Skin__physFlesh", "__physNone"),
+            "Skin__physNone",
+        )
+        self.assertEqual(
+            material_module.replace_phys_material("Skin", "__physGlass"),
+            "Skin__physGlass",
+        )
+        self.assertEqual(utils.replace_invalid_rc_characters("Grüße"), "Gruesse")
+        self.assertEqual(
+            material_module.set_material_physic(None, None, "physNone"),
+            {"CANCELLED"},
+        )
+
+        mesh = bpy.data.meshes.new("PhysMesh")
+        material = bpy.data.materials.new("Body__0__Skin__physNone")
+        mesh.materials.append(material)
+        object_ = bpy.data.objects.new("PhysObject", mesh)
+        object_.active_material_index = 0
+        bpy.context.scene.collection.objects.link(object_)
+        try:
+            self.assertEqual(
+                material_module.set_material_physic(None, bpy.context, "physFlesh"),
+                {"CANCELLED"},
+            )
+            view_layer = bpy.context.view_layer
+            previous_active = view_layer.objects.active
+            view_layer.objects.active = object_
+            try:
+                self.assertEqual(
+                    material_module.set_material_physic(None, bpy.context, "physFlesh"),
+                    {"FINISHED"},
+                )
+            finally:
+                view_layer.objects.active = previous_active
+            self.assertEqual(material.name, "Body__0__Skin__physFlesh")
+        finally:
+            bpy.data.objects.remove(object_, do_unlink=True)
+            if mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+            if material.users == 0:
+                bpy.data.materials.remove(material)
+
     def test_h10_import_cgf_reports_bad_inputs(self):
         import struct
         import tempfile
