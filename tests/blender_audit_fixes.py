@@ -2467,6 +2467,47 @@ class AuditFixTests(unittest.TestCase):
                     set(bpy.data.materials.keys()), original_material_names
                 )
 
+    def test_b31_add_material_slots_full_rolls_back(self):
+        from io_bcry_exporter.operators import material_ops
+
+        injected = RuntimeError("material slots full")
+
+        class FullMaterials(list):
+            def __init__(self, values):
+                super().__init__(values)
+                self.fail_append = True
+
+            def append(self, value):
+                if self.fail_append:
+                    self.fail_append = False
+                    raise injected
+                super().append(value)
+
+        first = SimpleNamespace(name="First")
+        second = SimpleNamespace(name="Second")
+        slots = FullMaterials([first, second])
+        mesh = SimpleNamespace(
+            name="X", type="MESH", data=SimpleNamespace(materials=slots)
+        )
+        original_names = set(bpy.data.materials.keys())
+        original_slots = list(slots)
+
+        class FakeOperator:
+            material_name = "X"
+            physics_type = "physDefault"
+            exportNode = SimpleNamespace(name="X.cgf", objects=[mesh])
+
+            def report(self, *_args):
+                pass
+
+        output = material_ops.BCRY_OT_add_material.execute(
+            FakeOperator(), SimpleNamespace(selected_objects=[mesh])
+        )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(list(slots), original_slots)
+        self.assertEqual(set(bpy.data.materials.keys()), original_names)
+
     def test_b31_add_material_mixed_invalid_nonmesh_and_shared_mesh_selection(self):
         from io_bcry_exporter.operators import material_ops
 
