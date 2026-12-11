@@ -5782,6 +5782,34 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j09_abnormals_converts_legacy_uv_and_color(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalLegacy")
+        mesh = obj.data
+        uv = mesh.uv_layers.new(name="LegacyUV")
+        legacy = abnormals.LEGACY_GROUP_COLORS[0]
+        for data in uv.data:
+            data.uv = (legacy[0], legacy[1])
+        # Channel 1 is the default UVMap, so the new layer is channel 2.
+        abnormals._convert_legacy_colors(mesh, "UV", uv_channel=2)
+        for data in uv.data:
+            self.assertAlmostEqual(data.uv[0], 0.1, places=5)
+            self.assertAlmostEqual(data.uv[1], 0.1, places=5)
+
+        for existing in list(mesh.color_attributes):
+            mesh.color_attributes.remove(existing)
+        attr = mesh.color_attributes.new(
+            name=abnormals.ABNORMALS_LAYER, type="BYTE_COLOR", domain="CORNER"
+        )
+        for data in attr.data:
+            data.color_srgb = (*legacy, 1.0)
+        abnormals._convert_legacy_colors(mesh, "VERTEX_COLOR")
+        value = abnormals._read_group_value(
+            mesh, mesh.polygons[0], "VERTEX_COLOR", uv_channel=3
+        )
+        self.assertAlmostEqual(value, 0.1, places=3)
+
     def test_j10_abnormals_round_trip_point_and_corner_colors(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 

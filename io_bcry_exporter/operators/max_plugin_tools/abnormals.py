@@ -254,6 +254,18 @@ def _match_legacy_color(rgb):
     return None
 
 
+def _match_legacy_uv(u, v):
+    """Match a legacy UV pair against the red/green legacy palette entries."""
+    best_value = None
+    best_distance = float("inf")
+    for group_index, legacy_rgb in enumerate(LEGACY_GROUP_COLORS):
+        distance = max(abs(u - legacy_rgb[0]), abs(v - legacy_rgb[1]))
+        if distance <= COLOR_VALUE_TOLERANCE and distance < best_distance:
+            best_distance = distance
+            best_value = ABNORMALS_GROUPS[str(group_index + 1)]
+    return best_value
+
+
 def _convert_legacy_colors(mesh, channel, uv_channel=3):
     if channel == "UV":
         uv = _get_uv_layer(mesh, uv_channel, create=False)
@@ -264,8 +276,7 @@ def _convert_legacy_colors(mesh, channel, uv_channel=3):
                 if loop_index >= len(uv.data):
                     continue
                 uv_value = uv.data[loop_index].uv
-                rgb = (uv_value[0], uv_value[1], uv_value[1])
-                group_value = _match_legacy_color(rgb)
+                group_value = _match_legacy_uv(uv_value[0], uv_value[1])
                 if group_value is not None:
                     uv.data[loop_index].uv = (group_value, group_value)
         return
@@ -279,14 +290,17 @@ def _convert_legacy_colors(mesh, channel, uv_channel=3):
     attr = get_color_attribute(mesh, layer_name)
     if attr is None:
         return
+    seen = set()
     for poly in mesh.polygons:
         for loop_index in poly.loop_indices:
-            if loop_index >= len(attr.data):
+            data_index = _color_data_index(mesh, attr, loop_index)
+            if data_index >= len(attr.data) or data_index in seen:
                 continue
-            color_srgb = attr.data[loop_index].color_srgb
+            seen.add(data_index)
+            color_srgb = attr.data[data_index].color_srgb
             group_value = _match_legacy_color(tuple(color_srgb[:3]))
             if group_value is not None:
-                attr.data[loop_index].color = (
+                attr.data[data_index].color = (
                     group_value,
                     group_value,
                     group_value,
