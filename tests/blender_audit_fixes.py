@@ -3907,6 +3907,80 @@ class AuditFixTests(unittest.TestCase):
                 self.assertGreater(counts[index], 0)
                 self.assertLess(counts[index], counts[index - 1])
 
+    def test_generate_lods_preserves_mesh_modifier_and_object_data(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        base = self._mesh(collection=node)
+        base.name = "X"
+        mesh = base.data
+
+        original_material = bpy.data.materials.new("OriginalMaterial")
+        if mesh.materials:
+            mesh.materials[0] = original_material
+        else:
+            mesh.materials.append(original_material)
+        uv_layer = mesh.uv_layers.active or mesh.uv_layers.new(name="CustomUV")
+        uv_layer.name = "CustomUV"
+        original_uv = []
+        for index, uv in enumerate(uv_layer.data):
+            value = ((index % 4) / 4.0, (index % 7) / 7.0)
+            uv.uv = value
+            original_uv.append(value)
+        custom_attribute = mesh.attributes.new(
+            name="CustomWeight", type="FLOAT", domain="POINT"
+        )
+        original_attribute_values = [
+            float(index + 1) for index in range(len(mesh.vertices))
+        ]
+        custom_attribute.data.foreach_set("value", original_attribute_values)
+
+        base.shape_key_add(name="Basis")
+        morph = base.shape_key_add(name="Morph")
+        morph_coordinate = morph.data[0].co.copy()
+        morph_coordinate.x += 0.25
+        morph.data[0].co = morph_coordinate
+        morph.value = 0.5
+        base["CustomObjectProperty"] = "preserve"
+
+        existing = base.modifiers.new("Existing", type="EDGE_SPLIT")
+        existing.split_angle = 0.3
+        existing.use_edge_angle = True
+        existing.use_edge_sharp = False
+
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        result = bpy.ops.bcry.generate_lod_meshes(
+            "EXEC_DEFAULT", lod_count=1, decimate_ratio=0.5, view_offset=0.0
+        )
+        self.assertIn("FINISHED", result)
+        lod = bpy.data.objects["X_LOD1"]
+        lod_mesh = lod.data
+
+        self.assertEqual(list(lod_mesh.materials), list(mesh.materials))
+        self.assertIn("CustomUV", lod_mesh.uv_layers)
+        restored_uv = [tuple(uv.uv) for uv in lod_mesh.uv_layers["CustomUV"].data]
+        for restored, original in zip(restored_uv, original_uv):
+            for component in range(2):
+                self.assertAlmostEqual(
+                    restored[component], original[component], places=5
+                )
+
+        restored_attribute = lod_mesh.attributes["CustomWeight"]
+        restored_attribute_values = [0.0] * len(restored_attribute.data)
+        restored_attribute.data.foreach_get("value", restored_attribute_values)
+        self.assertEqual(restored_attribute_values, original_attribute_values)
+        self.assertEqual(lod["CustomObjectProperty"], "preserve")
+
+        restored_morph = lod_mesh.shape_keys.key_blocks["Morph"]
+        self.assertAlmostEqual(restored_morph.value, morph.value)
+        self.assertEqual(restored_morph.data[0].co, morph.data[0].co)
+        restored_existing = lod.modifiers["Existing"]
+        self.assertAlmostEqual(restored_existing.split_angle, existing.split_angle)
+        self.assertEqual(restored_existing.use_edge_angle, existing.use_edge_angle)
+        self.assertEqual(restored_existing.use_edge_sharp, existing.use_edge_sharp)
+
     def test_add_remove_fakebones_restores_scene_and_preserves_preexisting(self):
         from io_bcry_exporter.utils.armature import add_fakebones, remove_fakebones
 
