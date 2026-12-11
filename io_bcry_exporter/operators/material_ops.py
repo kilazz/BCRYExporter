@@ -538,40 +538,56 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
 
 def _apply_material_physic(operator, context, phys_name, display_name):
     """Apply + verify active-material physic tag with explicit invalid/error reporting."""
-    active_object = context.active_object if context is not None else None
-    if active_object is None:
-        return _report_operator_cancelled(operator, "No active object selected.")
-    active_mat = active_object.active_material
-    if active_mat is None:
-        return _report_operator_cancelled(
-            operator, "No active material slot found on object."
-        )
-    if not active_mat.name:
-        return _report_operator_cancelled(operator, "Active material has no name.")
+    active_mat = None
+    original_name = None
 
-    material_name = active_mat.name
-    message = f"{material_name} material physic has been set to {display_name}"
+    def restore_original_name():
+        restoration_errors = []
+        if active_mat is not None and original_name is not None:
+            _restore_step(
+                "restore active material name",
+                lambda: setattr(active_mat, "name", original_name),
+                restoration_errors,
+            )
+        return restoration_errors
+
+    def cancelled(message):
+        restoration_errors = restore_original_name()
+        cancellation = RuntimeError(str(message))
+        _attach_restoration_errors(cancellation, restoration_errors)
+        rendered_message = "\n".join(
+            [str(message), *getattr(cancellation, "__notes__", [])]
+        )
+        return _report_operator_cancelled(operator, rendered_message)
+
     try:
+        active_object = context.active_object if context is not None else None
+        if active_object is None:
+            return cancelled("No active object selected.")
+        active_mat = active_object.active_material
+        if active_mat is None:
+            return cancelled("No active material slot found on object.")
+        if not isinstance(active_mat.name, str) or not active_mat.name:
+            return cancelled("Active material has no name.")
+
+        original_name = active_mat.name
+        material_name = original_name
+        message = f"{material_name} material physic has been set to {display_name}"
         result = material_utils.set_material_physic(operator, context, phys_name)
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        IndexError,
-        OverflowError,
-    ) as exception:
-        return _report_operator_cancelled(operator, exception)
 
-    if result != {"FINISHED"}:
-        return _report_operator_cancelled(
-            operator, "Material physic update did not report success."
+        if result != {"FINISHED"}:
+            return cancelled("Material physic update did not report success.")
+
+        operator.report({"INFO"}, message)
+        bcPrint(message)
+    except BaseException as exception:  # noqa: BLE001 - preserve original
+        restoration_errors = restore_original_name()
+        _attach_restoration_errors(exception, restoration_errors)
+        rendered_message = "\n".join(
+            [str(exception), *getattr(exception, "__notes__", [])]
         )
+        return _report_operator_cancelled(operator, rendered_message)
 
-    operator.report({"INFO"}, message)
-    bcPrint(message)
     return {"FINISHED"}
 
 

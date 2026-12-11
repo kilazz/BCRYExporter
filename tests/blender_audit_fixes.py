@@ -3098,6 +3098,72 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("X__01__X__physDefault", material.name)
         self.assertEqual(material.name, "X")
 
+    def test_b32_material_physic_setter_exception_restores_name(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X__01__X__physDefault")
+        mesh.data.materials.append(material)
+        mesh.active_material_index = len(mesh.data.materials) - 1
+        bpy.context.view_layer.objects.active = mesh
+        original_name = material.name
+        injected = RuntimeError("injected output failure")
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        operator.bl_label = "__physProxyNoDraw"
+        with mock.patch.object(material_ops, "bcPrint", side_effect=injected):
+            output = material_ops.BCRY_OT_set_material_phys_proxy_no_draw.execute(
+                operator, bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertEqual(material.name, original_name)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
+    def test_b32_material_physic_setter_cancelled_result_restores_name(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X__01__X__physDefault")
+        mesh.data.materials.append(material)
+        mesh.active_material_index = len(mesh.data.materials) - 1
+        bpy.context.view_layer.objects.active = mesh
+        original_name = material.name
+
+        class FakeOperator:
+            bl_label = "__physNone"
+
+            def report(self, *_args):
+                pass
+
+        def cancel_after_partial_rename(_operator, context, _phys_name):
+            context.active_object.active_material.name = original_name + "_partial"
+            return {"CANCELLED"}
+
+        with mock.patch.object(
+            material_ops.material_utils,
+            "set_material_physic",
+            side_effect=cancel_after_partial_rename,
+        ):
+            output = material_ops.BCRY_OT_set_material_phys_none.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(material.name, original_name)
+
     def test_b32_discard_material_properties_exception_restores_name(self):
         from unittest import mock
 
