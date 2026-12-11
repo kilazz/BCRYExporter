@@ -76,7 +76,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [x] **C01** `_transfer_coords(nearest=False)` must transfer source morph **delta**, not return absolute source shape coordinates. *(regression test added)*
 - [x] **C02** `_check_shape_keys` Basis **actual key vs name**; morph_ops `_basis_key`; renamed Basis; keyed `Basis` + `Smile`; `.value`; `relative_key` references/identity over name; `_key_blocks` + validation output; verified Blender 5.2 regressions.
 - [ ] **C03** Nearest transfer coordinate-space correctness; source/target world + local + rest; scale + rotation + translation + origin; local vs world modes; no UV/projection matching; generated LOD; rest alignment.
-- [ ] **C04** `nearest` `mode`; `same count + nearest=false` index mode; shorter target truncation; source ordering; vertex correspondence.
+- [x] **C04** `nearest` `mode`; `same count + nearest=false` index mode; shorter target output length + correspondence; source ordering; per-source deltas; renamed Basis; output count + truncation safety; verified Blender 5.2 regressions.
 - [ ] **C05** Existing output key `skip` vs `overwrite` vs `merge`; counts; names; `existing` snapshot; Blender `.001`; name collisions; `morph_filter`.
 - [ ] **C06** `mirror_morphs(create_new=false)` `replace` / `augment` / `swap`; reset Basis; source + target pre-populated; uncovered target; create_new name; repeated mirror; morph_filter; shape-key `relative_key`.
 - [ ] **C07** `mirror_morphs` source/target matching; asymmetric base; axis; direction; local scale/rotation; KD tree query; centerline; no matching counterpart.

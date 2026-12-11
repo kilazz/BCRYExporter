@@ -192,6 +192,65 @@ class AuditFixTests(unittest.TestCase):
             any("non-zero shape keys" in issue.message for issue in issues)
         )
 
+    def test_c04_transfer_coords_index_nearest_shorter_and_source_order(self):
+        from io_bcry_exporter.operators.morph_ops import _transfer_coords
+
+        def mesh_with_vertices(name, vertices):
+            mesh = bpy.data.meshes.new(name + "Mesh")
+            mesh.from_pydata([tuple(vertex) for vertex in vertices], [], [])
+            obj = bpy.data.objects.new(name, mesh)
+            bpy.context.scene.collection.objects.link(obj)
+            return obj
+
+        source_vertices = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (3.0, 0.0, 0.0)]
+        source = mesh_with_vertices("Source", source_vertices)
+        renamed_basis = source.shape_key_add(name="Basis", from_mix=False)
+        renamed_basis.name = "Rest"
+        shifted = source.shape_key_add(name="Shift", from_mix=False)
+        deltas = [(0.0, 1.0, 0.0), (0.0, 2.0, 0.0), (0.0, 4.0, 0.0)]
+        for index, (vertex, delta) in enumerate(zip(source_vertices, deltas)):
+            shifted.data[index].co = (
+                vertex[0] + delta[0],
+                vertex[1] + delta[1],
+                vertex[2] + delta[2],
+            )
+
+        reordered_target = mesh_with_vertices(
+            "ReorderedTarget",
+            [source_vertices[2], source_vertices[0], source_vertices[1]],
+        )
+        reordered_rest = [source_vertices[2], source_vertices[0], source_vertices[1]]
+
+        index_coords = _transfer_coords(source, reordered_target, nearest=False)[
+            "Shift"
+        ]
+        # nearest=false preserves source/target indices, even when rest order differs.
+        self.assertEqual(len(index_coords), len(reordered_target.data.vertices))
+        self.assertEqual(index_coords[0].x, reordered_rest[0][0])
+        self.assertEqual(index_coords[0].y, deltas[0][1])
+        self.assertEqual(index_coords[1].y, deltas[1][1])
+        self.assertEqual(index_coords[2].y, deltas[2][1])
+
+        nearest_coords = _transfer_coords(source, reordered_target, nearest=True)[
+            "Shift"
+        ]
+        for target_index, target_rest in enumerate(reordered_rest):
+            source_index = source_vertices.index(target_rest)
+            expected = target_rest
+            self.assertEqual(nearest_coords[target_index].x, expected[0])
+            self.assertEqual(nearest_coords[target_index].y, deltas[source_index][1])
+
+        shorter_target = mesh_with_vertices(
+            "ShorterTarget", source_vertices[:1] + source_vertices[1:2]
+        )
+        shorter_coords = _transfer_coords(source, shorter_target, nearest=False)[
+            "Shift"
+        ]
+        self.assertEqual(len(shorter_coords), len(shorter_target.data.vertices))
+        self.assertEqual(len(shorter_coords), 2)
+        self.assertEqual(shorter_coords[0].y, deltas[0][1])
+        self.assertEqual(shorter_coords[1].y, deltas[1][1])
+
     def test_c02_basis_uses_relative_key_not_name_and_keyed_basis_name(self):
         from io_bcry_exporter.operators.morph_ops import _basis_key, _key_blocks
 
