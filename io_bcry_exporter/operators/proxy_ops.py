@@ -17,6 +17,7 @@ from .. import utils
 # Modular package imports
 from ..core.logger import bcPrint
 from ..engine import constants, udp
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 from .export_ops import _report_operator_cancelled
 
 # ------------------------------------------------------------------------------
@@ -64,6 +65,13 @@ def name_branch(is_new_branch):
 # ------------------------------------------------------------------------------
 # Operators
 # ------------------------------------------------------------------------------
+
+
+def _restore_udp_key(object_, key, existed, value):
+    if existed:
+        object_[key] = value
+    elif key in object_:
+        del object_[key]
 
 
 class BCRY_OT_add_proxy(bpy.types.Operator):
@@ -654,34 +662,76 @@ class BCRY_OT_edit_render_mesh(bpy.types.Operator):
     object_ = None
 
     def execute(self, context):
-        if self.object_ is None:
-            self.report({"ERROR"}, "No active object selected.")
-            return {"CANCELLED"}
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
 
-        udp.edit_udp(self.object_, "entity", "entity", self.is_entity)
-        udp.edit_udp(self.object_, "mass", self.mass, self.is_mass)
-        udp.edit_udp(self.object_, "density", self.density, self.is_density)
-        udp.edit_udp(self.object_, "pieces", self.pieces, self.is_pieces)
-        udp.edit_udp(self.object_, "dynamic", "dynamic", self.is_dynamic)
-        udp.edit_udp(
-            self.object_,
+        object_ = getattr(self, "object_", None)
+        if object_ is None:
+            return _report_operator_cancelled(self, "No active object selected.")
+        if getattr(object_, "type", None) not in ("MESH", "EMPTY"):
+            return _report_operator_cancelled(
+                self, "Please select a valid mesh or Empty helper object."
+            )
+
+        keys = (
+            "entity",
+            "mass",
+            "density",
+            "pieces",
+            "dynamic",
             "no_hit_refinement",
-            "no_hit_refinement",
-            self.no_hit_refinement,
+            "other_rendermesh",
+            "hull",
+            "wheel",
         )
-        udp.edit_udp(
-            self.object_, "other_rendermesh", "other_rendermesh", self.other_rendermesh
-        )
-        udp.edit_udp(self.object_, "hull", "hull", self.hull)
-        udp.edit_udp(self.object_, "wheel", "wheel", self.wheel)
+        original_values = {}
+        try:
+            for key in keys:
+                existed = key in object_
+                original_values[key] = (existed, object_[key] if existed else None)
+
+            udp.edit_udp(object_, "entity", "entity", self.is_entity)
+            udp.edit_udp(object_, "mass", self.mass, self.is_mass)
+            udp.edit_udp(object_, "density", self.density, self.is_density)
+            udp.edit_udp(object_, "pieces", self.pieces, self.is_pieces)
+            udp.edit_udp(object_, "dynamic", "dynamic", self.is_dynamic)
+            udp.edit_udp(
+                object_,
+                "no_hit_refinement",
+                "no_hit_refinement",
+                self.no_hit_refinement,
+            )
+            udp.edit_udp(
+                object_, "other_rendermesh", "other_rendermesh", self.other_rendermesh
+            )
+            udp.edit_udp(object_, "hull", "hull", self.hull)
+            udp.edit_udp(object_, "wheel", "wheel", self.wheel)
+        except Exception as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            for key in reversed(keys):
+                if key not in original_values:
+                    continue
+                existed, value = original_values[key]
+                _restore_step(
+                    f"restore UDP property {key!r}",
+                    lambda key=key, existed=existed, value=value: _restore_udp_key(
+                        object_, key, existed, value
+                    ),
+                    restoration_errors,
+                )
+            _attach_restoration_errors(exception, restoration_errors)
+            return _report_operator_cancelled(self, exception)
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         self.object_ = context.active_object
         if self.object_ is None or self.object_.type not in ("MESH", "EMPTY"):
-            self.report({"ERROR"}, "Please select a valid mesh or Empty helper object.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(
+                self, "Please select a valid mesh or Empty helper object."
+            )
 
         self.mass, self.is_mass = udp.get_udp(
             self.object_, "mass", self.mass, self.is_mass

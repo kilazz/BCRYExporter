@@ -2991,6 +2991,97 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(result, {"CANCELLED"})
         self.assertTrue(any(level == {"ERROR"} for level, _message in empty_reported))
 
+    def test_b32_edit_render_mesh_invalid_exception_and_udp_rollback(self):
+        from io_bcry_exporter.operators import proxy_ops
+
+        keys = (
+            "entity",
+            "mass",
+            "density",
+            "pieces",
+            "dynamic",
+            "no_hit_refinement",
+            "other_rendermesh",
+            "hull",
+            "wheel",
+        )
+        obj = self._mesh("RenderMeshRollback")
+        obj["mass"] = 1.0
+        obj["density"] = 2.0
+        obj["keep"] = "original"
+        original_values = {key: (key in obj, obj.get(key, None)) for key in keys}
+
+        def fake_operator():
+            return SimpleNamespace(
+                is_entity=True,
+                mass=3.0,
+                is_mass=True,
+                density=4.0,
+                is_density=True,
+                pieces=2.5,
+                is_pieces=True,
+                is_dynamic=True,
+                no_hit_refinement=True,
+                other_rendermesh=True,
+                hull=True,
+                wheel=True,
+                report=lambda _kind, _message: None,
+            )
+
+        context = SimpleNamespace(active_object=obj)
+        operator = fake_operator()
+        reports = []
+        operator.report = lambda kind, message: reports.append((kind, message))
+        for invalid_context in (None, SimpleNamespace(active_object=None)):
+            invalid_result = proxy_ops.BCRY_OT_edit_render_mesh.execute(
+                operator, invalid_context
+            )
+            self.assertEqual(invalid_result, {"CANCELLED"})
+            self.assertNotIn("FINISHED", invalid_result)
+            self.assertTrue(any(kind == {"ERROR"} for kind, _ in reports))
+
+        operator_for_invalid_object = fake_operator()
+        operator_for_invalid_object.report = operator.report
+        operator_for_invalid_object.object_ = None
+        result = proxy_ops.BCRY_OT_edit_render_mesh.execute(
+            operator_for_invalid_object, context
+        )
+        self.assertEqual(result, {"CANCELLED"})
+
+        invalid_type = fake_operator()
+        invalid_type.report = operator.report
+        invalid_type.object_ = SimpleNamespace(type="ARMATURE")
+        result = proxy_ops.BCRY_OT_edit_render_mesh.execute(invalid_type, context)
+        self.assertEqual(result, {"CANCELLED"})
+
+        rollback_operator = fake_operator()
+        rollback_operator.object_ = obj
+        rollback_operator.report = operator.report
+        real_edit_udp = proxy_ops.udp.edit_udp
+        injected = BCryException("injected after partial UDP changes")
+
+        def fail_after_pieces(obj_, key, value, checked=True):
+            real_edit_udp(obj_, key, value, checked)
+            if key == "pieces":
+                raise injected
+
+        with mock.patch.object(
+            proxy_ops.udp, "edit_udp", side_effect=fail_after_pieces
+        ):
+            result = proxy_ops.BCRY_OT_edit_render_mesh.execute(
+                rollback_operator, context
+            )
+
+        self.assertEqual(result, {"CANCELLED"})
+        self.assertNotIn("FINISHED", result)
+        self.assertTrue(any(kind == {"ERROR"} for kind, _ in reports))
+        for key, (existed, value) in original_values.items():
+            self.assertEqual(key in obj, existed, key)
+            if existed:
+                self.assertEqual(obj[key], value, key)
+        self.assertEqual(obj["keep"], "original")
+        self.assertTrue(any(kind == {"ERROR"} for kind, _ in reports))
+
     def test_b34_render_mesh_pieces_float_alias_boolean_and_raw_udp(self):
         from xml.dom.minidom import Document
 
