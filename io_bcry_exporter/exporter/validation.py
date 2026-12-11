@@ -127,7 +127,8 @@ def _check_object_transform(obj, issues):
 
 
 def _check_materials(obj, issues):
-    if not obj.material_slots:
+    material_slots = list(obj.material_slots or [])
+    if not material_slots:
         issues.append(
             ValidationIssue(
                 "Material",
@@ -137,13 +138,59 @@ def _check_materials(obj, issues):
             )
         )
         return
-    for index, slot in enumerate(obj.material_slots):
+    for index, slot in enumerate(material_slots):
         if slot.material is None:
             issues.append(
                 ValidationIssue(
                     "Material",
                     obj.name,
                     f"material slot {index} is empty",
+                    blocking=True,
+                )
+            )
+            continue
+
+        material_name = getattr(slot.material, "name", None)
+        if not isinstance(material_name, str) or not material_name.strip():
+            issues.append(
+                ValidationIssue(
+                    "Material",
+                    obj.name,
+                    f"material slot {index} has an invalid material name",
+                    blocking=True,
+                )
+            )
+
+    mesh_data = getattr(obj, "data", None)
+    polygons = getattr(mesh_data, "polygons", None) or []
+    slot_count = len(material_slots)
+    for face_index, face in enumerate(polygons):
+        material_index = getattr(face, "material_index", None)
+        if isinstance(material_index, bool) or not isinstance(material_index, int):
+            issues.append(
+                ValidationIssue(
+                    "Material",
+                    obj.name,
+                    f"face {face_index} has invalid material index {material_index!r}",
+                    blocking=True,
+                )
+            )
+            continue
+        if material_index < 0 or material_index >= slot_count:
+            issues.append(
+                ValidationIssue(
+                    "Material",
+                    obj.name,
+                    f"face {face_index} material index {material_index} is out of range",
+                    blocking=True,
+                )
+            )
+        elif material_slots[material_index].material is None:
+            issues.append(
+                ValidationIssue(
+                    "Material",
+                    obj.name,
+                    f"face {face_index} uses empty material slot {material_index}",
                     blocking=True,
                 )
             )

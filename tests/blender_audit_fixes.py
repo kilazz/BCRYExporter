@@ -1934,6 +1934,41 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertEqual(len(shared_mesh.materials), 1)
 
+    def test_b16_check_materials_checks_material_index_and_name(self):
+        from io_bcry_exporter.exporter.validation import _check_materials
+
+        material = SimpleNamespace(name="Material")
+        mesh = SimpleNamespace(
+            name="X",
+            material_slots=[SimpleNamespace(material=material)],
+            data=SimpleNamespace(polygons=[SimpleNamespace(material_index=0)]),
+        )
+        issues = []
+        _check_materials(mesh, issues)
+        self.assertEqual(issues, [])
+
+        for material_index in (-1, 1, None, True, 0.5, "0"):
+            with self.subTest(material_index=material_index):
+                mesh.data.polygons[0].material_index = material_index
+                issues = []
+                _check_materials(mesh, issues)
+                self.assertTrue(issues)
+                self.assertTrue(all(issue.blocking for issue in issues))
+                self.assertTrue(
+                    any("material index" in issue.message for issue in issues)
+                )
+
+        mesh.data.polygons[0].material_index = 0
+        for material_name in (None, "", "   ", 123):
+            with self.subTest(material_name=material_name):
+                material.name = material_name
+                issues = []
+                _check_materials(mesh, issues)
+                self.assertTrue(
+                    any("material name" in issue.message for issue in issues)
+                )
+                self.assertTrue(all(issue.blocking for issue in issues))
+
     def test_b31_add_material_rejects_invalid_material_names_without_changes(self):
         from io_bcry_exporter.operators import material_ops
 
