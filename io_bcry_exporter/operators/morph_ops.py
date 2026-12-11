@@ -228,6 +228,11 @@ class BCRY_OT_transfer_morphs(bpy.types.Operator):
     bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     nearest: BoolProperty(name="Nearest Vertex Fallback", default=True)
+    overwrite_existing: BoolProperty(
+        name="Overwrite Existing Keys",
+        description="Replace target shape keys that already have the same name",
+        default=False,
+    )
 
     def execute(self, context):
         source = context.active_object
@@ -251,7 +256,7 @@ class BCRY_OT_transfer_morphs(bpy.types.Operator):
                 key = keys.key_blocks.get(name)
                 if key is None:
                     key = target.shape_key_add(name=name, from_mix=False)
-                elif name in existing:
+                elif name in existing and not self.overwrite_existing:
                     continue
                 for index, co in enumerate(coords):
                     if index < len(key.data):

@@ -169,6 +169,12 @@ class BCRY_OT_batch_export(bpy.types.Operator):
         if not has_file_list and not source.is_dir():
             self.report({"ERROR"}, "Source folder does not exist.")
             return {"CANCELLED"}
+        if output is not None and not self.check_only and output == source:
+            self.report(
+                {"ERROR"},
+                "Output folder must differ from the source folder.",
+            )
+            return {"CANCELLED"}
 
         pattern = self.file_pattern.strip()
         if not pattern and not has_file_list:
@@ -217,7 +223,13 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     source_dir=source if self.source_dir.strip() else None,
                 )
             else:
-                files = sorted(path for path in source.rglob(pattern) if path.is_file())
+                files = sorted(
+                    path
+                    for path in source.rglob(pattern)
+                    if path.is_file()
+                    and path.suffix.casefold() != ".blend1"
+                    and (output is None or not path.resolve().is_relative_to(output))
+                )
             total = len(files)
             if not files:
                 self.report({"WARNING"}, "No files matched the pattern.")

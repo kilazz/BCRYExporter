@@ -219,6 +219,44 @@ class AuditFixTests(unittest.TestCase):
             for actual_value, expected_value in zip(actual_delta, expected_delta):
                 self.assertAlmostEqual(actual_value, expected_value, places=5)
 
+    def test_c05_transfer_morphs_skips_or_overwrites_existing_keys(self):
+        source = self._mesh("Source")
+        source.shape_key_add(name="Basis")
+        source_key = source.shape_key_add(name="Smile")
+        source_point = source_key.data[0].co.copy()
+        source_point.x += 0.25
+        source_key.data[0].co = source_point
+
+        target = self._mesh("Target")
+        target.shape_key_add(name="Basis")
+        existing_key = target.shape_key_add(name="Smile")
+        existing_point = existing_key.data[0].co.copy()
+        existing_point.y += 0.5
+        existing_key.data[0].co = existing_point
+        expected_existing = existing_key.data[0].co.copy()
+
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        target.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        result = bpy.ops.bcry.transfer_morphs("EXEC_DEFAULT", nearest=False)
+        self.assertIn("FINISHED", result)
+        for actual, expected in zip(
+            target.data.shape_keys.key_blocks["Smile"].data[0].co,
+            expected_existing,
+        ):
+            self.assertAlmostEqual(actual, expected, places=5)
+
+        result = bpy.ops.bcry.transfer_morphs(
+            "EXEC_DEFAULT", nearest=False, overwrite_existing=True
+        )
+        self.assertIn("FINISHED", result)
+        target_key = target.data.shape_keys.key_blocks["Smile"]
+        expected = target.data.vertices[0].co.copy()
+        expected.x += 0.25
+        for actual, expected_value in zip(target_key.data[0].co, expected):
+            self.assertAlmostEqual(actual, expected_value, places=5)
+
     def test_renamed_basis_shape_key_is_not_morph(self):
         obj = self._mesh()
         basis = obj.shape_key_add(name="Basis")
