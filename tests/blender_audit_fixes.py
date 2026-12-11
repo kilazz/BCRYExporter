@@ -450,6 +450,103 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(pose_bone.matrix_basis, original_matrix_basis)
         self.assertEqual(pose_bone.matrix, original_matrix)
 
+    def test_d05_comment_out_nub_bones_matching_and_armature_modifier_groups(self):
+        armature = self._armature()
+        obj = self._mesh("RigMesh")
+        original_parent = self._mesh("OriginalParent")
+        unrelated = self._mesh("Unrelated")
+        obj.parent = original_parent
+        modifier = obj.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+
+        matching_names = [
+            "Bip01Nub",
+            "Bip01_Nub.001",
+            "Bip01__Nub",
+            "Bip01Nub.001",
+            "Bip01 ToeHelper",
+            "Bip01_ToeHelper.001",
+            "Bip01LToeHelper",
+            "Bip01 ToeHelper.001",
+            "Bip01 Heel",
+            "Bip01_Heel.001",
+            "Bip01Heel",
+            "Bip01 Heel.001",
+            "nub",
+            "ToeHelper",
+            "Heel",
+        ]
+        unchanged_names = [
+            "Bip01",
+            "Bip01__",
+            "Bip01.001",
+            "Bip01__.001",
+            "Original",
+        ]
+        for name in matching_names + unchanged_names:
+            obj.vertex_groups.new(name=name)
+        unrelated.vertex_groups.new(name="Bip01Nub")
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        for name in matching_names + unchanged_names:
+            bone = armature.data.edit_bones.new(name)
+            bone.head = (0, 0, 0)
+            bone.tail = (0, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        result = bpy.ops.bcry.comment_out_nub_bones("EXEC_DEFAULT", rename_groups=True)
+
+        self.assertIn("FINISHED", result)
+        for name in matching_names:
+            self.assertIsNotNone(obj.vertex_groups.get("_" + name), name)
+            self.assertIsNone(obj.vertex_groups.get(name), name)
+        for name in unchanged_names:
+            self.assertIsNotNone(obj.vertex_groups.get(name), name)
+        self.assertIsNotNone(unrelated.vertex_groups.get("Bip01Nub"))
+        self.assertIsNone(unrelated.vertex_groups.get("_Bip01Nub"))
+        self.assertIs(obj.parent, original_parent)
+
+    def test_d05_comment_out_nub_bones_leaves_commented_and_plain_names(self):
+        armature = self._armature()
+        obj = self._mesh("RigMesh")
+        obj.modifiers.new("Armature", "ARMATURE").object = armature
+        obj.vertex_groups.new(name="_Bip01Nub")
+        obj.vertex_groups.new(name="Bip01")
+        obj.vertex_groups.new(name="Bip01__")
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        for name in ("_Bip01Nub", "Bip01", "Bip01__"):
+            bone = armature.data.edit_bones.new(name)
+            bone.head = (0, 0, 0)
+            bone.tail = (0, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        result = bpy.ops.bcry.comment_out_nub_bones("EXEC_DEFAULT", rename_groups=True)
+
+        self.assertIn("FINISHED", result)
+        self.assertIsNotNone(obj.vertex_groups.get("_Bip01Nub"))
+        self.assertIsNone(obj.vertex_groups.get("__Bip01Nub"))
+        self.assertIsNotNone(obj.vertex_groups.get("Bip01"))
+        self.assertIsNotNone(obj.vertex_groups.get("Bip01__"))
+
     def test_clear_skeleton_physics_does_not_remove_unrelated_selection(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

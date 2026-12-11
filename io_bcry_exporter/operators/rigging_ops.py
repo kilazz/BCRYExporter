@@ -3,6 +3,7 @@
 # Purpose:     CryRiggingTools port for Blender armatures
 # ------------------------------------------------------------------------------
 
+import re
 from typing import ClassVar
 
 import bmesh
@@ -55,6 +56,15 @@ def _enter_edit(armature):
     armature.select_set(True)
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.mode_set(mode="EDIT")
+
+
+def _object_uses_armature(object_, armature):
+    if object_.parent == armature:
+        return True
+    for modifier in object_.modifiers or []:
+        if modifier.type == "ARMATURE" and modifier.object == armature:
+            return True
+    return False
 
 
 class BCRY_OT_helper_bones(bpy.types.Operator):
@@ -118,12 +128,13 @@ class BCRY_OT_comment_out_nub_bones(bpy.types.Operator):
         for bone in armature.data.edit_bones:
             name = bone.name
             normalized = _normalize(name)
+            match_name = re.sub(r"\.[0-9]+$", "", normalized)
             if name.startswith("_"):
                 continue
             if not (
-                "nub" in normalized
-                or "toehelper" in normalized
-                or normalized.endswith("heel")
+                "nub" in match_name
+                or "toehelper" in match_name
+                or match_name.endswith("heel")
             ):
                 continue
             new_name = "_" + name
@@ -132,7 +143,7 @@ class BCRY_OT_comment_out_nub_bones(bpy.types.Operator):
         bpy.ops.object.mode_set(mode="OBJECT")
         if self.rename_groups:
             for obj in bpy.data.objects:
-                if obj.parent != armature:
+                if not _object_uses_armature(obj, armature):
                     continue
                 for old, new in renamed.items():
                     group = obj.vertex_groups.get(old)
