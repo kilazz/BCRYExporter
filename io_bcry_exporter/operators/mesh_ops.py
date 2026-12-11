@@ -333,18 +333,43 @@ class BCRY_OT_generate_lods(bpy.types.Operator):
             KeyError,
             IndexError,
             OSError,
-        ):
-            for lod in created:
-                data = lod.data
-                bpy.data.objects.remove(lod, do_unlink=True)
-                if data is not None and data.users == 0:
-                    bpy.data.meshes.remove(data)
-            object_.location = original_location
-            for obj in original_selected:
-                if obj.name in bpy.data.objects:
-                    obj.select_set(True)
-            context.view_layer.objects.active = original_active
-            raise
+            OverflowError,
+        ) as original_exception:
+            restoration_errors = []
+            for lod_index, lod in enumerate(list(created)):
+
+                def remove_created_lod(lod=lod):
+                    data = lod.data
+                    bpy.data.objects.remove(lod, do_unlink=True)
+                    if data is not None and data.users == 0:
+                        bpy.data.meshes.remove(data)
+
+                _restore_step(
+                    f"remove created LOD {lod_index}",
+                    remove_created_lod,
+                    restoration_errors,
+                )
+            _restore_step(
+                "original object location",
+                lambda: setattr(object_, "location", original_location),
+                restoration_errors,
+            )
+            _restore_step(
+                "original scene selection + active",
+                lambda: _restore_object_selection(
+                    context, original_selected, original_active
+                ),
+                restoration_errors,
+            )
+            for label, restoration_error in restoration_errors:
+                try:
+                    original_exception.add_note(
+                        f"Restoration failed for {label}: "
+                        f"{type(restoration_error).__name__}: {restoration_error}"
+                    )
+                except Exception:  # noqa: BLE001,S110 - preserve original
+                    pass
+            return _report_operator_cancelled(self, original_exception)
 
         for obj in original_selected:
             if obj.name in bpy.data.objects:

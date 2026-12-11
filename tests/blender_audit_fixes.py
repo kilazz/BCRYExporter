@@ -2007,6 +2007,36 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(operator.material_index, 3)
         self.assertTrue(valid_context.active_object.type == "MESH")
 
+    def test_b04_generate_lods_exception_reports_cancelled_not_finished(self):
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        for exception in (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OSError("x"),
+            OverflowError("x"),
+        ):
+            operator = FakeOperator()
+            output = mesh_ops._report_operator_cancelled(operator, exception)
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
