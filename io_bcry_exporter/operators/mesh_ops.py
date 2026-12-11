@@ -817,6 +817,14 @@ def _require_blender_success(result, message):
         raise RuntimeError(message)
 
 
+def _check_wrapper_result(operator, result, label):
+    if result is None or not isinstance(result, (set, list, tuple, frozenset)):
+        return _report_operator_cancelled(operator, f"{label} returned invalid result.")
+    if "CANCELLED" in result or "FINISHED" not in result:
+        return _report_operator_cancelled(operator, f"{label} was cancelled.")
+    return {"FINISHED"}
+
+
 def _restore_object_selection(context, original_selected, original_active):
     if context is None or context.view_layer is None:
         return
@@ -1102,21 +1110,39 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
         name="Strength", default=0.5, min=0.01, max=1.0
     )
 
+    def execute(self, context):
+        active_object = context.active_object if context is not None else None
+        if active_object is None or active_object.type != "MESH":
+            return _report_operator_cancelled(self, "Please select a mesh object.")
+
+        try:
+            result = bpy.ops.bcry.flow_paint_full(
+                brush_size=self.brush_size,
+                brush_strength=self.brush_strength,
+                falloff="CONSTANT",
+                display_length=0.0,
+                overlay_opacity=1.0,
+                mirror_x=False,
+                mirror_y=False,
+                mirror_z=False,
+                legacy_mode=True,
+            )
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
+        return _check_wrapper_result(self, result, "Flow paint")
+
     def invoke(self, context, event):
-        if context.active_object is None or context.active_object.type != "MESH":
-            self.report({"ERROR"}, "Please select a mesh object.")
-            return {"CANCELLED"}
-        return bpy.ops.bcry.flow_paint_full(
-            brush_size=self.brush_size,
-            brush_strength=self.brush_strength,
-            falloff="CONSTANT",
-            display_length=0.0,
-            overlay_opacity=1.0,
-            mirror_x=False,
-            mirror_y=False,
-            mirror_z=False,
-            legacy_mode=True,
-        )
+        return self.execute(context)
 
 
 class BCRY_OT_bake_abnormals(bpy.types.Operator):
@@ -1139,16 +1165,34 @@ class BCRY_OT_bake_abnormals(bpy.types.Operator):
 
     def execute(self, context):
         """Compatibility wrapper around the full Abnormals operator."""
-        return bpy.ops.bcry.abnormals(
-            group_type=self.group_type,
-            save_to="VERTEX_COLOR",
-            load_from="NONE",
-            save_auto=False,
-            load_auto=False,
-            clear_smoothing=False,
-            auto_chamfer=False,
-            show_normals=False,
-        )
+        active_object = context.active_object if context is not None else None
+        if active_object is None or active_object.type != "MESH":
+            return _report_operator_cancelled(self, "Select a mesh object.")
+
+        try:
+            result = bpy.ops.bcry.abnormals(
+                group_type=self.group_type,
+                save_to="VERTEX_COLOR",
+                load_from="NONE",
+                save_auto=False,
+                load_auto=False,
+                clear_smoothing=False,
+                auto_chamfer=False,
+                show_normals=False,
+            )
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
+        return _check_wrapper_result(self, result, "Abnormals")
 
 
 # Expose classes to operators/__init__.py dynamically

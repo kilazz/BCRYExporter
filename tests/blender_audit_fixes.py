@@ -1852,6 +1852,81 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertEqual(mesh.mode, original_mode)
 
+    def test_b04_flow_paint_and_bake_abnormals_wrappers_verify_results(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            brush_size = 0.2
+            brush_strength = 0.5
+            group_type = "4"
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        invalid_results = (
+            None,
+            {},
+            {"CANCELLED"},
+            {"FINISHED", "CANCELLED"},
+            "FINISHED",
+            123,
+            {"OTHER"},
+        )
+
+        for operator_type, target in (
+            (mesh_ops.BCRY_OT_flow_paint, "flow_paint_full"),
+            (mesh_ops.BCRY_OT_bake_abnormals, "abnormals"),
+        ):
+            operator_name = operator_type.bl_idname
+            _ = operator_name
+            for invalid_context in (
+                None,
+                SimpleNamespace(active_object=None),
+                SimpleNamespace(active_object=SimpleNamespace(type="EMPTY")),
+            ):
+                operator = FakeOperator()
+                output = operator_type.execute(operator, invalid_context)
+                assert_cancelled(operator, output)
+
+            for invalid_result in invalid_results:
+                operator = FakeOperator()
+                output = mesh_ops._check_wrapper_result(
+                    operator, invalid_result, target
+                )
+                assert_cancelled(operator, output)
+
+            for exception in (
+                BCryException("x"),
+                RuntimeError("x"),
+                ValueError("x"),
+                TypeError("x"),
+                KeyError("x"),
+                AttributeError("x"),
+                IndexError("x"),
+                OSError("x"),
+                OverflowError("x"),
+            ):
+                operator = FakeOperator()
+                output = mesh_ops._report_operator_cancelled(operator, exception)
+                assert_cancelled(operator, output)
+
+            operator = FakeOperator()
+            output = mesh_ops._check_wrapper_result(operator, {"FINISHED"}, target)
+            self.assertEqual(output, {"FINISHED"})
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
