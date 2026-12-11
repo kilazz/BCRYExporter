@@ -2037,6 +2037,56 @@ class AuditFixTests(unittest.TestCase):
                 all(level == {"ERROR"} for level, _message in operator.reports)
             )
 
+    def test_b04_add_mesh_proxy_invalid_finished_replaced_with_cancelled_error(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        for context in (
+            None,
+            SimpleNamespace(
+                object=None, active_object=None, selected_objects=[], mode="OBJECT"
+            ),
+            SimpleNamespace(
+                object=SimpleNamespace(type="EMPTY", mode="OBJECT"),
+                active_object=None,
+                selected_objects=[],
+                mode="OBJECT",
+            ),
+            SimpleNamespace(
+                object=SimpleNamespace(type="MESH", mode="POSE"),
+                active_object=None,
+                selected_objects=[],
+                mode="POSE",
+            ),
+        ):
+            operator = FakeOperator()
+            output = proxy_ops.BCRY_OT_add_mesh_proxy.invoke(operator, context, None)
+            assert_cancelled(operator, output)
+
+        for context in (
+            None,
+            SimpleNamespace(active_object=None, selected_objects=[], mode="OBJECT"),
+        ):
+            operator = FakeOperator()
+            output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
+            assert_cancelled(operator, output)
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

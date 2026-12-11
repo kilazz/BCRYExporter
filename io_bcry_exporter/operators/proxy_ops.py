@@ -18,6 +18,7 @@ from .. import utils
 # Modular package imports
 from ..core.logger import bcPrint
 from ..engine import constants, udp
+from .export_ops import _report_operator_cancelled
 
 # ------------------------------------------------------------------------------
 # Branching Helpers (Local to Proxy Context)
@@ -184,22 +185,38 @@ class BCRY_OT_add_mesh_proxy(bpy.types.Operator):
     separate_: BoolProperty()
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
+
+        active_check = context.active_object
+        if active_check is None or active_check.type != "MESH":
+            return _report_operator_cancelled(self, "Select a mesh object.")
+        if context.mode not in ("OBJECT", "EDIT", "EDIT_MESH"):
+            return _report_operator_cancelled(
+                self, "Select a mesh in OBJECT or EDIT mode."
+            )
+
+        selected_objects = list(context.selected_objects)
+        if not selected_objects:
+            return _report_operator_cancelled(self, "No objects selected.")
+
         save_objs = []
         active_object = bpy.context.active_object
         save_mode = "OBJECT"
         if context.mode == "EDIT_MESH":
-            for obj in context.selected_objects:
+            for obj in selected_objects:
                 self.__add_separate_proxy(obj)
                 save_objs.append(obj)
             save_mode = "EDIT"
         else:
-            for obj in context.selected_objects:
+            for obj in selected_objects:
                 self.__add_object_proxy(obj)
                 save_objs.append(obj)
 
         for obj in save_objs:
             obj.select_set(True)
-        utils.set_active(active_object)
+        if active_object is not None:
+            utils.set_active(active_object)
         bpy.ops.object.mode_set(mode=save_mode)
 
         message = "Adding mesh proxy to active object"
@@ -293,12 +310,14 @@ class BCRY_OT_add_mesh_proxy(bpy.types.Operator):
 
     def invoke(self, context, event):
         if (
-            context.object is None
+            context is None
+            or context.object is None
             or context.object.type != "MESH"
             or context.object.mode not in ["OBJECT", "EDIT"]
         ):
-            self.report({"ERROR"}, "Select a mesh in OBJECT or EDIT mode.")
-            return {"FINISHED"}
+            return _report_operator_cancelled(
+                self, "Select a mesh in OBJECT or EDIT mode."
+            )
         return self.execute(context)
 
 
