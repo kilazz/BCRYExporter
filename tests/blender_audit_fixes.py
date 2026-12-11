@@ -223,6 +223,37 @@ class AuditFixTests(unittest.TestCase):
         self.assertIs(bpy.context.view_layer.objects.active, original)
         self.assertNotIn(other, _export_meshes)
 
+    def test_a10_clear_bmesh_cleanup_failure_does_not_replace_original(self):
+        from io_bcry_exporter.utils.mesh import clear_bmesh
+
+        class FailingBMesh:
+            def free(self):
+                raise RuntimeError("injected BMesh free failure")
+
+        obj = self._mesh("ClearBMeshFailure")
+        original = RuntimeError("original caller failure")
+        restoration_error = RuntimeError("injected temporary mesh restoration")
+
+        with (
+            mock.patch(
+                "io_bcry_exporter.utils.mesh._pop_and_clear_cache_entry",
+                side_effect=restoration_error,
+            ),
+            self.assertRaises(RuntimeError) as caught_context,
+        ):
+            try:
+                raise original
+            finally:
+                clear_bmesh(obj, FailingBMesh())
+
+        caught = caught_context.exception
+        self.assertIs(caught, original)
+        notes = "\n".join(getattr(caught, "__notes__", []))
+        self.assertIn("BMesh cleanup", notes)
+        self.assertIn("injected BMesh free failure", notes)
+        self.assertIn("temporary mesh cleanup", notes)
+        self.assertIn("injected temporary mesh restoration", notes)
+
     def test_a10_get_bmesh_nested_cache_restores_outer(self):
         from io_bcry_exporter.utils.mesh import (
             _export_meshes,

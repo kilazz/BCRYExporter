@@ -3,6 +3,8 @@
 # Purpose:     Mesh evaluations, BMesh helpers, normal arrays, and cleanups
 # ------------------------------------------------------------------------------
 
+import sys
+
 import bmesh
 import bpy
 
@@ -96,18 +98,30 @@ def get_bmesh(object_, apply_modifiers=False):
 
 def clear_bmesh(object_, bmesh_):
     """Disposes of allocated BMesh + temporary mesh; source modifiers stay intact."""
+    caller_exception = sys.exc_info()[1]
+    restoration_errors = []
+    bmesh_error = None
     try:
         bmesh_.free()
-    except BaseException as exception:
-        restoration_errors = []
-        _restore_step(
-            "temporary mesh cleanup",
-            lambda: _pop_and_clear_cache_entry(object_),
-            restoration_errors,
-        )
-        _attach_restoration_errors(exception, restoration_errors)
-        raise
-    _pop_and_clear_cache_entry(object_)
+    except BaseException as exception:  # noqa: BLE001 - preserve original
+        bmesh_error = exception
+
+    _restore_step(
+        "temporary mesh cleanup",
+        lambda: _pop_and_clear_cache_entry(object_),
+        restoration_errors,
+    )
+
+    if caller_exception is not None:
+        if bmesh_error is not None:
+            restoration_errors.insert(0, ("BMesh cleanup", bmesh_error))
+        _attach_restoration_errors(caller_exception, restoration_errors)
+        return
+    if bmesh_error is not None:
+        _attach_restoration_errors(bmesh_error, restoration_errors)
+        raise bmesh_error
+    if restoration_errors:
+        raise restoration_errors[0][1]
 
 
 def get_export_mesh(object_):
