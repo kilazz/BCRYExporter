@@ -5782,6 +5782,30 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i09_tessfaces_are_grouped_per_face(self):
+        from io_bcry_exporter.utils.mesh import (
+            clear_bmesh,
+            get_bmesh,
+            get_tessfaces,
+        )
+
+        obj = self._mesh("Tess")
+        bmesh_ = get_bmesh(obj)
+        try:
+            tessfaces = get_tessfaces(bmesh_)
+        finally:
+            clear_bmesh(obj, bmesh_)
+
+        self.assertEqual(len(tessfaces), 6)
+        self.assertTrue(all(len(triangles) == 2 for triangles in tessfaces))
+        self.assertTrue(
+            all(
+                len(triangle) == 3 and all(isinstance(index, int) for index in triangle)
+                for triangles in tessfaces
+                for triangle in triangles
+            )
+        )
+
     def test_i02_logger_handles_levels_and_unprintable_values(self):
         import contextlib
         import io

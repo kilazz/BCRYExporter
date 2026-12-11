@@ -183,19 +183,18 @@ def remove_bcry_split_modifier(object_):
 
 
 def get_tessfaces(bmesh_):
-    """Calculates loop triangles and maps them to face-index-aligned arrays."""
-    tessfaces = []
-    tfs = bmesh_.calc_loop_triangles()
+    """Calculate loop triangles and map them to face-index-aligned arrays."""
+    bmesh_.faces.ensure_lookup_table()
+    # Blender 5.2 returns the triangle list; older builds store it on BMesh.
+    triangles = bmesh_.calc_loop_triangles()
+    if triangles is None:
+        triangles = getattr(bmesh_, "loop_triangles", ())
 
-    for face in bmesh_.faces:
-        tessfaces.append([])
-
-    for tf in tfs:
-        vert_list = []
-        for loop in tf:
-            vert_list.append(loop.vert.index)
-
-        tessfaces[tf[0].face.index].append(vert_list)
+    tessfaces = [[] for _face in bmesh_.faces]
+    for triangle in triangles:
+        face_index = triangle[0].face.index
+        if 0 <= face_index < len(tessfaces):
+            tessfaces[face_index].append([loop.vert.index for loop in triangle])
 
     return tessfaces
 
