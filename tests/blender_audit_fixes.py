@@ -6480,6 +6480,78 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f06_animation_node_range_validates_custom_and_marker_ranges(self):
+        from io_bcry_exporter.utils.export_node import get_animation_node_range
+
+        obj = self._mesh("HeroRigF06")
+        scene = bpy.context.scene
+        saved_start, saved_end = scene.frame_start, scene.frame_end
+        scene.frame_start, scene.frame_end = 1, 250
+        markers = scene.timeline_markers
+        for marker in list(markers):
+            markers.remove(marker)
+        markers.new(name="Walk_S", frame=10)
+        markers.new(name="Walk_E", frame=40)
+        markers.new(name="Rev_S", frame=40)
+        markers.new(name="Rev_E", frame=10)
+        try:
+
+            def rng():
+                return get_animation_node_range(obj, "HeroRigF06", 1, 250)
+
+            # No custom props -> scene range.
+            self.assertEqual(rng(), (1, 250))
+
+            # Numeric custom range.
+            obj["HeroRigF06_Start"] = 5
+            obj["HeroRigF06_End"] = 20
+            self.assertEqual(rng(), (5, 20))
+
+            # Inverted numeric range falls back instead of propagating.
+            obj["HeroRigF06_Start"] = 30
+            self.assertEqual(rng(), (1, 250))
+
+            # Floats round to ints.
+            obj["HeroRigF06_Start"] = 5.7
+            obj["HeroRigF06_End"] = 20.2
+            self.assertEqual(rng(), (6, 20))
+
+            # Marker-name range.
+            obj["HeroRigF06_Start"] = "Walk_S"
+            obj["HeroRigF06_End"] = "Walk_E"
+            self.assertEqual(rng(), (10, 40))
+
+            # Missing marker and inverted markers fall back.
+            obj["HeroRigF06_End"] = "NoSuch"
+            self.assertEqual(rng(), (1, 250))
+            obj["HeroRigF06_Start"] = "Rev_S"
+            obj["HeroRigF06_End"] = "Rev_E"
+            self.assertEqual(rng(), (1, 250))
+
+            # Mixed / bool / non-finite never reach the clip.
+            obj["HeroRigF06_Start"] = 5
+            obj["HeroRigF06_End"] = "Walk_E"
+            self.assertEqual(rng(), (1, 250))
+            obj["HeroRigF06_Start"] = True
+            obj["HeroRigF06_End"] = 20
+            self.assertEqual(rng(), (1, 250))
+            obj["HeroRigF06_Start"] = float("inf")
+            self.assertEqual(rng(), (1, 250))
+
+            # Clip start/end come from the validated range via frame_to_time.
+            from io_bcry_exporter.utils import frame_to_time
+
+            obj["HeroRigF06_Start"] = 10
+            obj["HeroRigF06_End"] = 40
+            start, end = rng()
+            self.assertAlmostEqual(
+                frame_to_time(end) - frame_to_time(start), 30 / 24, places=4
+            )
+        finally:
+            scene.frame_start, scene.frame_end = saved_start, saved_end
+            for marker in list(markers):
+                markers.remove(marker)
+
     def test_f07_frame_rate_validation_and_subframe_restore(self):
         from io_bcry_exporter import utils as bcry_utils
 

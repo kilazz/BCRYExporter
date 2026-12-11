@@ -3,6 +3,7 @@
 # Purpose:     Export node resolution, COLLADA XML generators, and scene filters
 # ------------------------------------------------------------------------------
 
+import math
 import os
 import random
 import re
@@ -199,8 +200,7 @@ def get_chr_object_from_skeleton(armature):
         child
         for child in armature.children
         if any(
-            collection.name.endswith(".chr")
-            for collection in child.users_collection
+            collection.name.endswith(".chr") for collection in child.users_collection
         )
     ]
     for child in candidates:
@@ -582,32 +582,62 @@ def is_in_list(str_val, list_):
     return False
 
 
+def _coerce_animation_frame(value):
+    """Coerce a frame value to int; reject bools/non-numbers."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        return round(value)
+    return int(value)
+
+
 def get_animation_node_range(object_, node_name, initial_start, initial_end):
-    """Extracts frame limit parameters from custom properties with timeline marker fallback."""
+    """Extracts frame limit parameters from custom properties with timeline marker fallback.
+
+    Supports numeric `"<node>_Start"/"<node>_End"` props and marker-name
+    props. Invalid combinations (inverted range, mixed types, bools,
+    non-finite values) fall back to the scene range with a warning
+    instead of propagating garbage frames into the clip.
+    """
+    fallback = (initial_start, initial_end)
+
+    def warn(reason):
+        bcPrint(
+            f"Range lookup failed for '{node_name}': {reason}. Using timeline default.",
+            "warning",
+        )
+        return fallback
+
     try:
         start_frame = object_[f"{node_name}_Start"]
         end_frame = object_[f"{node_name}_End"]
+    except (KeyError, TypeError, AttributeError) as e:
+        return warn(e)
 
-        if isinstance(start_frame, str) and isinstance(end_frame, str):
-            tm = bpy.context.scene.timeline_markers
-            if tm.find(start_frame) != -1 and tm.find(end_frame) != -1:
-                return tm[start_frame].frame, tm[end_frame].frame
-            else:
-                raise exceptions.MarkersNotFound()
-        else:
-            return start_frame, end_frame
-    except (
-        KeyError,
-        ValueError,
-        TypeError,
-        AttributeError,
-        exceptions.MarkersNotFound,
-    ) as e:
-        bcPrint(
-            f"Range lookup failed for '{node_name}': {e}. Using timeline default.",
-            "warning",
-        )
-        return initial_start, initial_end
+    # Marker-name form: both strings naming timeline markers.
+    if isinstance(start_frame, str) and isinstance(end_frame, str):
+        tm = bpy.context.scene.timeline_markers
+        if tm.find(start_frame) != -1 and tm.find(end_frame) != -1:
+            start_value = tm[start_frame].frame
+            end_value = tm[end_frame].frame
+            if start_value > end_value:
+                return warn(
+                    f"marker range {start_frame!r}..{end_frame!r} is inverted "
+                    f"({start_value} > {end_value})"
+                )
+            return start_value, end_value
+        return warn(f"markers {start_frame!r}/{end_frame!r} not found")
+
+    # Numeric form: both must coerce to ints in order.
+    start_value = _coerce_animation_frame(start_frame)
+    end_value = _coerce_animation_frame(end_frame)
+    if start_value is None or end_value is None:
+        return warn(f"range values {start_frame!r}/{end_frame!r} are not valid frames")
+    if start_value > end_value:
+        return warn(f"range {start_value}..{end_value} is inverted")
+    return start_value, end_value
 
 
 def get_object_children(parent):
