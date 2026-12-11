@@ -1756,6 +1756,25 @@ def _legacy_chunk_contains_header(chunk_type, chunk_version):
 
 
 def _configure_file_logging(cdf_path):
+    original_exception = None
+    original_propagate = LOGGER.propagate
+    try:
+        return _configure_file_logging_impl(cdf_path)
+    except BaseException as exception:
+        original_exception = exception
+        raise
+    finally:
+        if original_exception is not None:
+            restoration_errors = []
+            _restore_step(
+                "restore original propagate",
+                lambda: setattr(LOGGER, "propagate", original_propagate),
+                restoration_errors,
+            )
+            _attach_restoration_errors(original_exception, restoration_errors)
+
+
+def _configure_file_logging_impl(cdf_path):
     try:
         log_root = Path(
             bpy.utils.user_resource("DATAFILES", path="bcry_logs", create=True)

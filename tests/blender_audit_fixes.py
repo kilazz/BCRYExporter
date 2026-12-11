@@ -2514,6 +2514,36 @@ class AuditFixTests(unittest.TestCase):
             finally:
                 logger.handlers[:] = initial_handlers
 
+    def test_h15_file_logging_outer_finally_restores_propagate_on_failure(self):
+        from io_bcry_exporter.importer import cryengine_import
+
+        logger = cryengine_import.LOGGER
+        original_propagate = logger.propagate
+        original_handlers = list(logger.handlers)
+        injected = RuntimeError("injected full-function failure")
+
+        def fail_after_propagate_change(_cdf_path):
+            logger.propagate = not original_propagate
+            raise injected
+
+        try:
+            with (
+                mock.patch.object(
+                    cryengine_import,
+                    "_configure_file_logging_impl",
+                    side_effect=fail_after_propagate_change,
+                ),
+                self.assertRaises(RuntimeError) as caught,
+            ):
+                cryengine_import._configure_file_logging(Path("X.cdf"))
+
+            self.assertIs(caught.exception, injected)
+            self.assertEqual(logger.propagate, original_propagate)
+            self.assertEqual(getattr(injected, "__notes__", []), [])
+        finally:
+            logger.propagate = original_propagate
+            logger.handlers[:] = original_handlers
+
     def test_h15_file_logging_restoration_errors_are_attached_to_original(self):
         import logging
         import tempfile
