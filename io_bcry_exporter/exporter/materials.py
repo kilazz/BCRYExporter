@@ -232,7 +232,7 @@ class CrytekMaterialExporter:
 
 
 def generate_mtl_files(config, materials=None):
-    """Generates the actual custom XML files representing CryEngine material templates (.mtl)."""
+    """Generates verified CryEngine material templates (.mtl)."""
     include_textures = getattr(config, "include_material_textures", True)
     if materials is None:
         materials = get_materials(
@@ -240,6 +240,7 @@ def generate_mtl_files(config, materials=None):
             include_textures=include_textures,
         )
 
+    generated_files = []
     for node in get_material_groups(materials):
         doc = Document()
         parent_material = doc.createElement("Material")
@@ -276,9 +277,27 @@ def generate_mtl_files(config, materials=None):
         filepath = os.path.join(os.path.dirname(config.filepath), filename)
         utils.generate_xml(filepath, doc, overwrite=True, ind=1)
         utils.clear_xml_header(filepath)
+        generated_files.append(filepath)
 
         print()
         bcPrint(f"'{filename}' material file has been generated.")
+
+    if not generated_files:
+        raise exceptions.BCryException("No material files were generated.")
+
+    for filepath in generated_files:
+        if not os.path.isfile(filepath) or os.path.getsize(filepath) == 0:
+            raise exceptions.BCryException(
+                f"Generated material file is missing or empty: {filepath!r}."
+            )
+        with open(filepath, encoding="utf-8") as material_file:
+            contents = material_file.read()
+        if "<Material" not in contents or "<SubMaterials" not in contents:
+            raise exceptions.BCryException(
+                f"Generated material file has no CryEngine material data: {filepath!r}."
+            )
+
+    return generated_files
 
 
 def write_material_information(material_name):

@@ -97,11 +97,16 @@ class ExportCheckTests(unittest.TestCase):
     def test_quick_export_is_cancelled_by_blocking_issue(self):
         obj = self._make_export_object()
         obj.rotation_euler = (0.5, 0.0, 0.0)
-        result = bpy.ops.bcry.export_to_game_quick(
-            "EXEC_DEFAULT",
-            export_check=True,
-        )
-        self.assertIn("CANCELLED", result)
+        try:
+            result = bpy.ops.bcry.export_to_game_quick(
+                "EXEC_DEFAULT",
+                export_check=True,
+            )
+        except RuntimeError as error:
+            # Blender wraps operator `report({"ERROR"})` as RuntimeError.
+            self.assertIn("Export Check found 1 blocking issue(s)", str(error))
+        else:
+            self.assertIn("CANCELLED", result)
 
 
 def main():

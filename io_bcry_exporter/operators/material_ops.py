@@ -17,6 +17,7 @@ from ..engine import constants
 
 # Import our compiled material utility functions from the exporter module
 from ..exporter import materials as material_utils
+from .export_ops import _report_operator_cancelled
 
 
 class BCRY_OT_add_material(bpy.types.Operator):
@@ -282,6 +283,15 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug")
         try:
+            if self.convert_textures and not Configuration.configured():
+                return _report_operator_cancelled(
+                    self, "Resource Compiler path not set."
+                )
+            if not utils.get_export_nodes(self.export_selected_nodes):
+                return _report_operator_cancelled(
+                    self, "No active CryExportNode groups found in scene."
+                )
+
             config = BCRY_OT_generate_materials.Config(config=self)
             material_utils.generate_mtl_files(config)
         except (
@@ -294,24 +304,17 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
             IndexError,
             OverflowError,
         ) as exception:
-            message = str(exception)
-            bcPrint(message, "error")
-            self.report({"ERROR"}, message)
-            try:
-                bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=message)
-            except RuntimeError:
-                pass
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, exception)
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
         if self.convert_textures and not Configuration.configured():
-            self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"CANCELLED"}
-        if not utils.get_export_nodes():
-            self.report({"ERROR"}, "No active CryExportNode groups found in scene.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, "Resource Compiler path not set.")
+        if not utils.get_export_nodes(self.export_selected_nodes):
+            return _report_operator_cancelled(
+                self, "No active CryExportNode groups found in scene."
+            )
 
         return ExportHelper.invoke(self, context, event)
 

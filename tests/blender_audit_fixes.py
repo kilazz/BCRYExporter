@@ -448,9 +448,11 @@ class AuditFixTests(unittest.TestCase):
         bpy.context.view_layer.update()
 
         bpy.ops.object.mode_set(mode="EDIT")
-        child = armature.data.edit_bones["Bip01 R ForeTwist"]
+        rest_child_name = "Bip01 R ForeTwist"
         bpy.ops.object.mode_set(mode="OBJECT")
-        rest_matrix_local_before = armature.data.bones[child.name].matrix_local.copy()
+        rest_matrix_local_before = armature.data.bones[
+            rest_child_name
+        ].matrix_local.copy()
         pose_before = pose_bone.matrix.copy()
         pose_basis_mode_before = pose_bone.rotation_mode
         original_selected_names = {obj.name for obj in original_selected}
@@ -475,7 +477,9 @@ class AuditFixTests(unittest.TestCase):
             self.assertIsNotNone(bone.parent)
             self.assertEqual(bone.parent.name, wanted_name)
 
-        rest_matrix_local_after = armature.data.bones[child.name].matrix_local.copy()
+        rest_matrix_local_after = armature.data.bones[
+            rest_child_name
+        ].matrix_local.copy()
         for row in range(4):
             for col in range(4):
                 self.assertAlmostEqual(
@@ -496,6 +500,205 @@ class AuditFixTests(unittest.TestCase):
             armature.data.bones.active.name if armature.data.bones.active else None,
             original_active_bone,
         )
+
+    def test_b02_named_exports_cancel_bcry_exception_and_report_error(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.core.exceptions import BCryException
+        from io_bcry_exporter.operators import export_ops, material_ops
+
+        class FakeOperator(SimpleNamespace):
+            def __init__(self, **kwargs):
+                super().__init__(reports=[], **kwargs)
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        base_attrs = {
+            name: False
+            for name in (
+                "apply_modifiers",
+                "export_check",
+                "merge_all_nodes",
+                "export_selected_nodes",
+                "custom_normals",
+                "use_f32_vertex_format",
+                "eight_weights_per_vertex",
+                "vcloth_pre_process",
+                "generate_materials",
+                "include_material_textures",
+                "convert_textures",
+                "make_chrparams",
+                "make_cdf",
+                "fix_weights",
+                "export_for_lumberyard",
+                "legacy_rc",
+                "make_layer",
+                "disable_rc",
+                "save_dae",
+                "save_tiffs",
+                "run_in_profiler",
+                "is_animation_process",
+            )
+        }
+
+        # Actual shared Blender `report({"ERROR"}, ...)` + `CANCELLED` + no `FINISHED`.
+        reported = FakeOperator()
+        result = export_ops._report_operator_cancelled(reported, BCryException("x"))
+        self.assertEqual(result, {"CANCELLED"})
+        self.assertEqual(reported.reports, [({"ERROR"}, "x")])
+
+        def assert_injected_bcry_exception(name, output, report):
+            self.assertEqual(output, {"CANCELLED"}, name)
+            self.assertNotIn("FINISHED", output, name)
+            self.assertTrue(report.called, name)
+            messages = [
+                str(call.args[1])
+                for call in report.call_args_list
+                if len(call.args) >= 2
+            ]
+            self.assertTrue(
+                any("injected BCryException" in message for message in messages),
+                (name, messages, report.call_args_list),
+            )
+
+        injected = BCryException("injected BCryException")
+
+        export_fake = FakeOperator(
+            **{**base_attrs, "disable_rc": True}, filepath="x.dae"
+        )
+        with (
+            mock.patch.object(export_ops.Configuration, "save"),
+            mock.patch.object(export_ops.utils, "get_export_nodes", return_value=[1]),
+            mock.patch.object(export_ops.export, "save", side_effect=injected),
+            mock.patch.object(export_ops, "_report_operator_error") as report,
+        ):
+            output = export_ops.BCRY_OT_export.execute(export_fake, bpy.context)
+        assert_injected_bcry_exception("BCRY_OT_export", output, report)
+
+        animation_fake = FakeOperator(
+            **{**base_attrs, "disable_rc": True}, filepath="x.dae"
+        )
+        with (
+            mock.patch.object(export_ops.Configuration, "save"),
+            mock.patch.object(
+                export_ops.utils, "get_animation_export_nodes", return_value=[1]
+            ),
+            mock.patch.object(
+                export_ops.export_animations, "save", side_effect=injected
+            ),
+            mock.patch.object(export_ops, "_report_operator_error") as report,
+        ):
+            output = export_ops.BCRY_OT_export_animations.execute(
+                animation_fake, bpy.context
+            )
+        assert_injected_bcry_exception("BCRY_OT_export_animations", output, report)
+
+        quick_fake = FakeOperator(
+            **{**base_attrs, "disable_rc": True}, filepath="x.dae"
+        )
+        with (
+            mock.patch.object(export_ops.Configuration, "save"),
+            mock.patch.object(export_ops.utils, "get_export_nodes", return_value=[1]),
+            mock.patch.object(export_ops.os, "makedirs"),
+            mock.patch.object(export_ops.export, "save", side_effect=injected),
+            mock.patch.object(export_ops, "_report_operator_error") as report,
+        ):
+            output = export_ops.BCRY_OT_quick_export.execute(quick_fake, bpy.context)
+        assert_injected_bcry_exception("BCRY_OT_quick_export", output, report)
+
+        materials_fake = FakeOperator(
+            filepath="x.dae",
+            export_selected_nodes=False,
+            include_material_textures=False,
+            convert_textures=False,
+        )
+        with (
+            mock.patch.object(material_ops.utils, "get_export_nodes", return_value=[1]),
+            mock.patch.object(
+                material_ops.material_utils, "generate_mtl_files", side_effect=injected
+            ),
+            mock.patch.object(
+                material_ops, "_report_operator_cancelled", return_value={"CANCELLED"}
+            ) as report,
+        ):
+            output = material_ops.BCRY_OT_generate_materials.execute(
+                materials_fake, bpy.context
+            )
+        assert_injected_bcry_exception("BCRY_OT_generate_materials", output, report)
+
+    def test_b02_invalid_preconditions_are_cancelled_with_error(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import export_ops, material_ops
+
+        class FakeOperator:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        base = {
+            "disable_rc": True,
+            "export_selected_nodes": False,
+            "convert_textures": False,
+        }
+
+        def assert_invalid(output, op, name):
+            self.assertEqual(output, {"CANCELLED"}, name)
+            self.assertNotIn("FINISHED", output, name)
+            self.assertTrue(op.reports, name)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in op.reports), name
+            )
+
+        op = FakeOperator(**base, filepath="x")
+        with mock.patch.object(export_ops.utils, "get_export_nodes", return_value=[]):
+            output = export_ops.BCRY_OT_export.execute(op, bpy.context)
+        assert_invalid(output, op, "BCRY_OT_export")
+
+        op = FakeOperator(**base, filepath="x")
+        with mock.patch.object(
+            export_ops.utils, "get_animation_export_nodes", return_value=[]
+        ):
+            output = export_ops.BCRY_OT_export_animations.execute(op, bpy.context)
+        assert_invalid(output, op, "BCRY_OT_export_animations")
+
+        op = FakeOperator(**base, filepath="x")
+        with mock.patch.object(export_ops.utils, "get_export_nodes", return_value=[]):
+            output = export_ops.BCRY_OT_quick_export.execute(op, bpy.context)
+        assert_invalid(output, op, "BCRY_OT_quick_export")
+
+        op = FakeOperator(**base, filepath="x")
+        with mock.patch.object(material_ops.utils, "get_export_nodes", return_value=[]):
+            output = material_ops.BCRY_OT_generate_materials.execute(op, bpy.context)
+        assert_invalid(output, op, "BCRY_OT_generate_materials")
+
+    def test_generate_materials_verifies_generated_mtl_output(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.exporter import materials as material_utils
+
+        with __import__("tempfile").TemporaryDirectory() as temp_dir:
+            material = bpy.data.materials.new("X__01__X__physDefault")
+            config = SimpleNamespace(
+                filepath=str(Path(temp_dir) / "X.dae"),
+                include_material_textures=False,
+                convert_textures=False,
+            )
+            generated = material_utils.generate_mtl_files(
+                config, materials={"X__01__X__physDefault": material}
+            )
+            self.assertTrue(generated)
+            for output in generated:
+                self.assertTrue(Path(output).is_file())
+                self.assertGreater(Path(output).stat().st_size, 0)
+                contents = Path(output).read_text(encoding="utf-8")
+                self.assertIn("<Material", contents)
+                self.assertIn("<SubMaterials", contents)
 
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")

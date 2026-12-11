@@ -32,6 +32,11 @@ def _report_operator_error(operator, message):
         pass
 
 
+def _report_operator_cancelled(operator, message):
+    _report_operator_error(operator, message)
+    return {"CANCELLED"}
+
+
 def _unique_quick_export_output(output_dir, stem):
     """Return a collision-free scene output path in output_dir."""
     stem = utils.replace_invalid_rc_characters(stem or "untitled") or "untitled"
@@ -79,7 +84,8 @@ def _run_export_check(operator):
         f"Export Check found {len(blocking)} blocking issue(s) and "
         f"{len(issues) - len(blocking)} warning(s). See console for details."
     )
-    operator.report({"WARNING"}, message)
+    bcPrint(message, "error")
+    operator.report({"ERROR"}, message)
     return True
 
 
@@ -657,33 +663,41 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
 
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug", True)
-        if _run_export_check(self):
-            return {"CANCELLED"}
-
-        Configuration.apply_modifiers = self.apply_modifiers
-        Configuration.export_check = self.export_check
-        Configuration.merge_all_nodes = self.merge_all_nodes
-        Configuration.export_selected_nodes = self.export_selected_nodes
-        Configuration.custom_normals = self.custom_normals
-        Configuration.use_f32_vertex_format = self.use_f32_vertex_format
-        Configuration.eight_weights_per_vertex = self.eight_weights_per_vertex
-        Configuration.vcloth_pre_process = self.vcloth_pre_process
-        Configuration.generate_materials = self.generate_materials
-        Configuration.include_material_textures = self.include_material_textures
-        Configuration.convert_textures = self.convert_textures
-        Configuration.make_chrparams = self.make_chrparams
-        Configuration.make_cdf = self.make_cdf
-        Configuration.fix_weights = self.fix_weights
-        Configuration.export_for_lumberyard = self.export_for_lumberyard
-        Configuration.legacy_rc = self.legacy_rc
-        Configuration.make_layer = self.make_layer
-        Configuration.disable_rc = self.disable_rc
-        Configuration.save_dae = self.save_dae
-        Configuration.save_tiffs = self.save_tiffs
-        Configuration.run_in_profiler = self.run_in_profiler
-        Configuration.save()
-
         try:
+            if _run_export_check(self):
+                return {"CANCELLED"}
+            if not self.disable_rc and not Configuration.configured():
+                return _report_operator_cancelled(
+                    self, "Resource Compiler path not set."
+                )
+            if not utils.get_export_nodes(self.export_selected_nodes):
+                return _report_operator_cancelled(
+                    self, "No CryExportNode groups found in scene."
+                )
+
+            Configuration.apply_modifiers = self.apply_modifiers
+            Configuration.export_check = self.export_check
+            Configuration.merge_all_nodes = self.merge_all_nodes
+            Configuration.export_selected_nodes = self.export_selected_nodes
+            Configuration.custom_normals = self.custom_normals
+            Configuration.use_f32_vertex_format = self.use_f32_vertex_format
+            Configuration.eight_weights_per_vertex = self.eight_weights_per_vertex
+            Configuration.vcloth_pre_process = self.vcloth_pre_process
+            Configuration.generate_materials = self.generate_materials
+            Configuration.include_material_textures = self.include_material_textures
+            Configuration.convert_textures = self.convert_textures
+            Configuration.make_chrparams = self.make_chrparams
+            Configuration.make_cdf = self.make_cdf
+            Configuration.fix_weights = self.fix_weights
+            Configuration.export_for_lumberyard = self.export_for_lumberyard
+            Configuration.legacy_rc = self.legacy_rc
+            Configuration.make_layer = self.make_layer
+            Configuration.disable_rc = self.disable_rc
+            Configuration.save_dae = self.save_dae
+            Configuration.save_tiffs = self.save_tiffs
+            Configuration.run_in_profiler = self.run_in_profiler
+            Configuration.save()
+
             config = BCRY_OT_export.Config(config=self)
             if self.run_in_profiler:
                 import cProfile
@@ -710,11 +724,11 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
 
     def invoke(self, context, event):
         if not self.disable_rc and not Configuration.configured():
-            self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"CANCELLED"}
-        if not utils.get_export_nodes():
-            self.report({"ERROR"}, "No CryExportNode groups found in scene.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, "Resource Compiler path not set.")
+        if not utils.get_export_nodes(self.export_selected_nodes):
+            return _report_operator_cancelled(
+                self, "No CryExportNode groups found in scene."
+            )
 
         self.apply_modifiers = Configuration.apply_modifiers
         self.export_check = Configuration.export_check
@@ -868,6 +882,17 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug")
         try:
+            if not self.disable_rc and not Configuration.configured():
+                return _report_operator_cancelled(
+                    self, "Resource Compiler path not set."
+                )
+            if not utils.get_animation_export_nodes(
+                just_selected=self.export_selected_nodes
+            ):
+                return _report_operator_cancelled(
+                    self, "No animation CryExportNode groups found in scene."
+                )
+
             config = BCRY_OT_export_animations.Config(config=self)
             if self.run_in_profiler:
                 import cProfile
@@ -896,11 +921,13 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
 
     def invoke(self, context, event):
         if not self.disable_rc and not Configuration.configured():
-            self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"CANCELLED"}
-        if not utils.get_export_nodes():
-            self.report({"ERROR"}, "No CryExportNode groups found in scene.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, "Resource Compiler path not set.")
+        if not utils.get_animation_export_nodes(
+            just_selected=self.export_selected_nodes
+        ):
+            return _report_operator_cancelled(
+                self, "No animation CryExportNode groups found in scene."
+            )
 
         return ExportHelper.invoke(self, context, event)
 
@@ -1073,43 +1100,51 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
 
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug", True)
-        if _run_export_check(self):
-            return {"CANCELLED"}
-
-        output_dir = os.path.abspath(bpy.path.abspath("//"))
-        if bpy.data.filepath:
-            source_path = os.path.abspath(bpy.data.filepath)
-            output_dir = os.path.dirname(source_path)
-            output_stem = os.path.splitext(os.path.basename(source_path))[0]
-        else:
-            output_stem = "untitled"
-        os.makedirs(output_dir, exist_ok=True)
-        self.filepath = _unique_quick_export_output(output_dir, output_stem)
-
-        Configuration.apply_modifiers = self.apply_modifiers
-        Configuration.export_check = self.export_check
-        Configuration.merge_all_nodes = self.merge_all_nodes
-        Configuration.export_selected_nodes = self.export_selected_nodes
-        Configuration.custom_normals = self.custom_normals
-        Configuration.use_f32_vertex_format = self.use_f32_vertex_format
-        Configuration.eight_weights_per_vertex = self.eight_weights_per_vertex
-        Configuration.vcloth_pre_process = self.vcloth_pre_process
-        Configuration.generate_materials = self.generate_materials
-        Configuration.include_material_textures = self.include_material_textures
-        Configuration.convert_textures = self.convert_textures
-        Configuration.make_chrparams = self.make_chrparams
-        Configuration.make_cdf = self.make_cdf
-        Configuration.fix_weights = self.fix_weights
-        Configuration.export_for_lumberyard = self.export_for_lumberyard
-        Configuration.legacy_rc = self.legacy_rc
-        Configuration.make_layer = self.make_layer
-        Configuration.disable_rc = self.disable_rc
-        Configuration.save_dae = self.save_dae
-        Configuration.save_tiffs = self.save_tiffs
-        Configuration.run_in_profiler = self.run_in_profiler
-        Configuration.save()
-
         try:
+            if _run_export_check(self):
+                return {"CANCELLED"}
+            if not self.disable_rc and not Configuration.configured():
+                return _report_operator_cancelled(
+                    self, "Resource Compiler path not set."
+                )
+            if not utils.get_export_nodes(self.export_selected_nodes):
+                return _report_operator_cancelled(
+                    self, "No CryExportNode groups found in scene."
+                )
+
+            output_dir = os.path.abspath(bpy.path.abspath("//"))
+            if bpy.data.filepath:
+                source_path = os.path.abspath(bpy.data.filepath)
+                output_dir = os.path.dirname(source_path)
+                output_stem = os.path.splitext(os.path.basename(source_path))[0]
+            else:
+                output_stem = "untitled"
+            os.makedirs(output_dir, exist_ok=True)
+            self.filepath = _unique_quick_export_output(output_dir, output_stem)
+
+            Configuration.apply_modifiers = self.apply_modifiers
+            Configuration.export_check = self.export_check
+            Configuration.merge_all_nodes = self.merge_all_nodes
+            Configuration.export_selected_nodes = self.export_selected_nodes
+            Configuration.custom_normals = self.custom_normals
+            Configuration.use_f32_vertex_format = self.use_f32_vertex_format
+            Configuration.eight_weights_per_vertex = self.eight_weights_per_vertex
+            Configuration.vcloth_pre_process = self.vcloth_pre_process
+            Configuration.generate_materials = self.generate_materials
+            Configuration.include_material_textures = self.include_material_textures
+            Configuration.convert_textures = self.convert_textures
+            Configuration.make_chrparams = self.make_chrparams
+            Configuration.make_cdf = self.make_cdf
+            Configuration.fix_weights = self.fix_weights
+            Configuration.export_for_lumberyard = self.export_for_lumberyard
+            Configuration.legacy_rc = self.legacy_rc
+            Configuration.make_layer = self.make_layer
+            Configuration.disable_rc = self.disable_rc
+            Configuration.save_dae = self.save_dae
+            Configuration.save_tiffs = self.save_tiffs
+            Configuration.run_in_profiler = self.run_in_profiler
+            Configuration.save()
+
             config = BCRY_OT_quick_export.Config(config=self)
             if self.run_in_profiler:
                 import cProfile
@@ -1136,11 +1171,11 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
 
     def invoke(self, context, event):
         if not self.disable_rc and not Configuration.configured():
-            self.report({"ERROR"}, "Resource Compiler path not set.")
-            return {"CANCELLED"}
-        if not utils.get_export_nodes():
-            self.report({"ERROR"}, "No CryExportNode groups found in scene.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, "Resource Compiler path not set.")
+        if not utils.get_export_nodes(self.export_selected_nodes):
+            return _report_operator_cancelled(
+                self, "No CryExportNode groups found in scene."
+            )
 
         self.apply_modifiers = Configuration.apply_modifiers
         self.export_check = Configuration.export_check
