@@ -4984,6 +4984,72 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b36_add_proxy_exception_restores_original_object_and_scene(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        obj = self._mesh("X", collection=node)
+        obj.location = (1.0, 2.0, 3.0)
+        bpy.context.view_layer.update()
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        bpy.context.scene.cursor.location = (0.25, 0.5, 0.75)
+        original_objects = {o.name for o in bpy.data.objects}
+        original_materials = {m.name for m in bpy.data.materials}
+        original_location = obj.location.copy()
+        original_vertices = [v.co.copy() for v in obj.data.vertices]
+        original_cursor = bpy.context.scene.cursor.location.copy()
+        original_selection = {o.name for o in bpy.context.selected_objects}
+        original_active = bpy.context.view_layer.objects.active
+        injected = RuntimeError("injected proxy origin failure")
+
+        real_object_ops = bpy.ops.object
+
+        class ObjectOpsProxy:
+            def __getattr__(self, name):
+                return getattr(real_object_ops, name)
+
+            def origin_set(self, **_kwargs):
+                obj.location.x += 1.0
+                obj.data.vertices[0].co.x += 0.5
+                bpy.context.scene.cursor.location.x += 2.0
+                raise injected
+
+        class FakeOperator:
+            type_ = "phys"
+            child_ = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(bpy.ops, "object", ObjectOpsProxy()):
+            output = proxy_ops.BCRY_OT_add_proxy.execute(operator, bpy.context)
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertEqual(obj.location, original_location)
+        self.assertEqual([v.co for v in obj.data.vertices], original_vertices)
+        self.assertEqual(bpy.context.scene.cursor.location, original_cursor)
+        self.assertEqual(
+            {o.name for o in bpy.context.selected_objects}, original_selection
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual({o.name for o in bpy.data.objects}, original_objects)
+        self.assertEqual({m.name for m in bpy.data.materials}, original_materials)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_b32_add_proxy_invoke_rejects_missing_context(self):
         from io_bcry_exporter.operators import proxy_ops
 

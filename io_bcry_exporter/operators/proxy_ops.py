@@ -94,19 +94,128 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
 
         save_objs = []
         active_object = bpy.context.active_object
+        original_objects = list(bpy.data.objects)
+        original_materials = list(bpy.data.materials)
+        original_selected = list(context.selected_objects)
+        original_cursor = bpy.context.scene.cursor.location.copy()
+        original_mode = getattr(context, "mode", "OBJECT")
+        object_snapshots = []
+        original_exception = None
+
+        def snapshot_object(obj):
+            snapshot = {
+                "matrix_world": obj.matrix_world.copy(),
+                "matrix_basis": obj.matrix_basis.copy(),
+                "matrix_parent_inverse": obj.matrix_parent_inverse.copy(),
+                "location": obj.location.copy(),
+                "rotation_mode": obj.rotation_mode,
+                "rotation_euler": obj.rotation_euler.copy(),
+                "rotation_quaternion": obj.rotation_quaternion.copy(),
+                "rotation_axis_angle": list(obj.rotation_axis_angle),
+                "scale": obj.scale.copy(),
+                "vertices": [vertex.co.copy() for vertex in obj.data.vertices],
+                "shape_keys": [],
+            }
+            if obj.data.shape_keys is not None:
+                snapshot["shape_keys"] = [
+                    [key_vertex.co.copy() for key_vertex in key_block.data]
+                    for key_block in obj.data.shape_keys.key_blocks
+                ]
+            object_snapshots.append((obj, snapshot))
+
+        def restore_created_state():
+            restoration_errors = []
+
+            def restore_object(obj, saved):
+                obj.rotation_mode = saved["rotation_mode"]
+                obj.matrix_parent_inverse = saved["matrix_parent_inverse"]
+                obj.location = saved["location"]
+                obj.rotation_euler = saved["rotation_euler"]
+                obj.rotation_quaternion = saved["rotation_quaternion"]
+                obj.rotation_axis_angle = saved["rotation_axis_angle"]
+                obj.scale = saved["scale"]
+                obj.matrix_basis = saved["matrix_basis"]
+                for vertex, original in zip(obj.data.vertices, saved["vertices"]):
+                    vertex.co = original
+                key_blocks = (
+                    list(obj.data.shape_keys.key_blocks)
+                    if obj.data.shape_keys is not None
+                    else []
+                )
+                for key_block, originals in zip(key_blocks, saved["shape_keys"]):
+                    for key_vertex, original in zip(key_block.data, originals):
+                        key_vertex.co = original
+                obj.data.update()
+                obj.matrix_world = saved["matrix_world"]
+
+            for obj, saved in object_snapshots:
+                _restore_step(
+                    f"restore object {obj.name!r} origin + mesh",
+                    lambda obj=obj, saved=saved: restore_object(obj, saved),
+                    restoration_errors,
+                )
+
+            def remove_created_objects():
+                for obj in list(bpy.data.objects):
+                    if obj in original_objects:
+                        continue
+                    bpy.data.objects.remove(obj, do_unlink=True)
+
+            _restore_step(
+                "remove created proxy objects",
+                remove_created_objects,
+                restoration_errors,
+            )
+
+            def remove_created_materials():
+                for material in list(bpy.data.materials):
+                    if material in original_materials:
+                        continue
+                    bpy.data.materials.remove(material)
+
+            _restore_step(
+                "remove created proxy materials",
+                remove_created_materials,
+                restoration_errors,
+            )
+
+            def restore_scene_state():
+                bpy.context.scene.cursor.location = original_cursor
+                if context.mode != original_mode:
+                    bpy.ops.object.mode_set(mode=original_mode)
+                for obj in bpy.data.objects:
+                    obj.select_set(False)
+                for obj in original_selected:
+                    if obj is not None and obj.name in bpy.data.objects:
+                        obj.select_set(True)
+                utils.set_active(active_object)
+
+            _restore_step(
+                "restore cursor + selection + active + mode",
+                restore_scene_state,
+                restoration_errors,
+            )
+            return restoration_errors
+
+        def cancelled(message, error=None):
+            restoration_errors = restore_created_state()
+            cancellation = error if error is not None else RuntimeError(str(message))
+            _attach_restoration_errors(cancellation, restoration_errors)
+            rendered_message = "\n".join(
+                [str(message), *getattr(cancellation, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
+
         try:
             for obj in selected_objects:
                 if obj is None or obj.type != "MESH":
-                    return _report_operator_cancelled(
-                        self, "Only mesh objects can receive proxies."
-                    )
+                    return cancelled("Only mesh objects can receive proxies.")
+                snapshot_object(obj)
                 result = self.__add_proxy(obj)
                 if result == {"CANCELLED"}:
-                    return {"CANCELLED"}
+                    return cancelled("Add proxy was cancelled.")
                 if result is not None and result != {"FINISHED"}:
-                    return _report_operator_cancelled(
-                        self, "Add proxy did not report success."
-                    )
+                    return cancelled("Add proxy did not report success.")
                 save_objs.append(obj)
 
             for obj in save_objs:
@@ -116,17 +225,14 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
 
             message = f"Adding {self.type_} proxy to active object"
             self.report({"INFO"}, message)
-        except (
-            RuntimeError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            KeyError,
-            IndexError,
-            OSError,
-            OverflowError,
-        ) as exception:
-            return _report_operator_cancelled(self, exception)
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            original_exception = exception
+            restoration_errors = restore_created_state()
+            _attach_restoration_errors(original_exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
 
         return {"FINISHED"}
 
