@@ -7485,6 +7485,40 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_g13_normal_map_detection_and_green_inversion(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.engine import compiler
+
+        for name in ("Rock_ddn", "Rock_ddna", "Rock_normal_map", "Rock_Bumpmap"):
+            self.assertTrue(
+                compiler._is_normal_map_image(SimpleNamespace(name=name, filepath="")),
+                name,
+            )
+        for name in ("Rock_diffuse", "Rock_spec"):
+            self.assertFalse(
+                compiler._is_normal_map_image(SimpleNamespace(name=name, filepath="")),
+                name,
+            )
+        self.assertTrue(
+            compiler._is_normal_map_image(
+                SimpleNamespace(name="Tex", filepath="/tex/Hero_ddna.tif")
+            )
+        )
+
+        converter = compiler.RCInstance(
+            SimpleNamespace(filepath="X.dae", make_layer=False, disable_rc=True)
+        )
+        image = bpy.data.images.new("Pixels_ddna", width=1, height=1, alpha=True)
+        image.pixels = (0.1, 0.2, 0.3, 1.0)
+        converter._invert_green_channel_safe(image)
+        pixels = tuple(image.pixels)
+        self.assertAlmostEqual(pixels[0], 0.1, places=2)
+        self.assertAlmostEqual(pixels[1], 0.8, places=2)
+        self.assertAlmostEqual(pixels[2], 0.3, places=2)
+        self.assertAlmostEqual(pixels[3], 1.0, places=2)
+        bpy.data.images.remove(image)
+
     def test_g15_resource_compiler_errors_are_reported(self):
         import shutil
         import tempfile

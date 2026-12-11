@@ -22,6 +22,22 @@ from ..core.logger import bcPrint
 from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
 
+def _is_normal_map_image(image):
+    """Detect normal-map images by their Blender name or source path."""
+    candidates = (
+        str(getattr(image, "name", "") or ""),
+        str(getattr(image, "filepath", "") or ""),
+    )
+    for candidate in candidates:
+        lowered = candidate.casefold()
+        if any(
+            token in lowered
+            for token in ("_ddn", "_ddna", "normalmap", "normal_map", "bumpmap")
+        ):
+            return True
+    return False
+
+
 class RCInstance:
     """Manages background threads for compiling TIF textures and DAE geometries."""
 
@@ -59,7 +75,7 @@ class RCInstance:
                 tiff_image_absolute_path = utils.get_absolute_path(tiff_image_path)
 
                 # Check if green channel inversion is required (Normal maps)
-                is_normal_map = "_ddn" in image.name
+                is_normal_map = _is_normal_map_image(image)
                 temporary_image = image.copy()
                 try:
                     if is_normal_map:
