@@ -5456,6 +5456,61 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_b35_add_root_bone_invalid_context_and_mode_restoration(self):
+        from io_bcry_exporter.operators import bone_ops
+
+        class FakeOperator:
+            root_name = "NewRoot"
+            hips_bone = "Root"
+            forward_direction = "y"
+            bone_length = 0.18
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        for context in (None, SimpleNamespace(active_object=None)):
+            with self.subTest(context=context):
+                output = bone_ops.BCRY_OT_add_root_bone.invoke(operator, context, None)
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertTrue(
+                    any(level == {"ERROR"} for level, _ in operator.reports)
+                )
+
+        armature = self._armature("Rig")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.context.view_layer.update()
+        original_mode = armature.mode
+
+        output = bone_ops.BCRY_OT_add_root_bone.execute(
+            FakeOperator(), SimpleNamespace(active_object=armature)
+        )
+        self.assertIn("FINISHED", output)
+        self.assertEqual(armature.mode, original_mode)
+        self.assertIn("NewRoot", [bone.name for bone in armature.data.bones])
+        root = armature.data.bones.get("NewRoot")
+        self.assertIsNotNone(root)
+        self.assertAlmostEqual(root.head.length, 0.0, places=5)
+        self.assertAlmostEqual(root.tail.y, 0.18, places=5)
+
+        duplicate = FakeOperator()
+        output = bone_ops.BCRY_OT_add_root_bone.invoke(
+            duplicate,
+            SimpleNamespace(
+                active_object=armature,
+                window_manager=SimpleNamespace(
+                    invoke_props_dialog=lambda _op: {"FINISHED"}
+                ),
+            ),
+            None,
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(armature.mode, original_mode)
+
     def test_b32_edit_inverse_kinematics_invalid_context_and_exception_rollback(self):
         from unittest import mock
 

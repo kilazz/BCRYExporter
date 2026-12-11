@@ -301,41 +301,54 @@ class BCRY_OT_add_root_bone(bpy.types.Operator):
     hips_bone: StringProperty(name="Hips Bone", default="hips")
 
     def invoke(self, context, event):
-        bones = [bone for bone in context.active_object.pose.bones]
-        search_words = ["hips", "pelvis"]
-
-        for bone in bones:
-            for word in search_words:
-                if word in bone.name.lower():
-                    self.hips_bone = bone.name
-        armature = context.active_object
-
-        if not armature or armature.type != "ARMATURE":
+        if context is None or context.active_object is None:
             self.report({"ERROR"}, "Please select an armature object!")
             return {"CANCELLED"}
-        elif armature.pose.bones.find(self.root_name) != -1:
+        armature = context.active_object
+        if armature.type != "ARMATURE":
+            self.report({"ERROR"}, "Please select an armature object!")
+            return {"CANCELLED"}
+        if armature.pose.bones.find(self.root_name) != -1:
             message = (
                 f"{armature.name} armature already has a Root ({self.root_name}) bone!"
             )
             self.report({"INFO"}, message)
             return {"CANCELLED"}
 
-        bpy.ops.object.mode_set(mode="EDIT")
-        root_bone = utils.get_root_bone(armature)
-        loc = root_bone.head
-        if loc.x == 0 and loc.y == 0 and loc.z == 0:
-            message = (
-                "Armature seems to already have a root/center bone at ZERO location!"
-            )
-            self.report({"INFO"}, message)
-            return {"CANCELLED"}
-        else:
+        bones = [bone for bone in armature.pose.bones]
+        search_words = ["hips", "pelvis"]
+        for bone in bones:
+            for word in search_words:
+                if word in bone.name.lower():
+                    self.hips_bone = bone.name
+
+        original_mode = armature.mode
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+            root_bone = utils.get_root_bone(armature)
+            loc = root_bone.head
+            if loc.x == 0 and loc.y == 0 and loc.z == 0:
+                message = "Armature seems to already have a root/center bone at ZERO location!"
+                self.report({"INFO"}, message)
+                return {"CANCELLED"}
             self.hips_bone = root_bone.name
+        finally:
+            if armature.mode != original_mode:
+                bpy.ops.object.mode_set(mode=original_mode)
 
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
+        if context is None or context.active_object is None:
+            self.report({"ERROR"}, "Please select an armature object!")
+            return {"CANCELLED"}
         armature = context.active_object
+        if armature.type != "ARMATURE":
+            self.report({"ERROR"}, "Please select an armature object!")
+            return {"CANCELLED"}
+        if armature.pose.bones.find(self.root_name) != -1:
+            self.report({"ERROR"}, f"Root bone {self.root_name!r} already exists.")
+            return {"CANCELLED"}
 
         bpy.ops.object.mode_set(mode="EDIT")
 
