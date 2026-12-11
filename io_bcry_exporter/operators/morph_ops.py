@@ -108,14 +108,17 @@ def _transfer_coords(source, target, nearest=False):
     basis = _basis_key(source)
     if basis is None:
         return {}
-    source_base = [point.co.copy() for point in basis.data]
+    # Shape keys are stored in object-local space. Match and transfer in the
+    # target-local space so different object transforms do not skew deltas.
+    source_to_target = target.matrix_world.inverted_safe() @ source.matrix_world
+    source_base = [source_to_target @ point.co for point in basis.data]
     result = {}
     for key in source_keys.key_blocks:
         if key == basis:
             continue
         if len(key.data) == len(target.data.vertices) and not nearest:
             result[key.name] = [
-                vertex.co + (key.data[index].co - source_base[index])
+                vertex.co + (source_to_target @ key.data[index].co - source_base[index])
                 for index, vertex in enumerate(target.data.vertices)
             ]
             result[key.name] = [co.copy() for co in result[key.name]]
@@ -128,7 +131,9 @@ def _transfer_coords(source, target, nearest=False):
         coords = []
         for index, co in enumerate(target_base):
             _found, source_index, _distance = tree.find(co)
-            delta = key.data[source_index].co - source_base[source_index]
+            delta = (
+                source_to_target @ key.data[source_index].co - source_base[source_index]
+            )
             coords.append(co + delta)
         result[key.name] = coords
     return result

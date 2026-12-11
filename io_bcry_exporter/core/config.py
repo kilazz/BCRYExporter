@@ -21,6 +21,15 @@ def _get_filename(path):
     return os.path.splitext(base)[0]
 
 
+def _matches_default_type(value, default):
+    """Return True when a persisted value has the type of its default."""
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, str):
+        return isinstance(value, str)
+    return type(value) is type(default)
+
+
 class __Configuration:
     _CONFIG_PATH = bpy.utils.user_resource("CONFIG", path="scripts", create=True)
     _CONFIG_FILENAME = "bcry.json"
@@ -111,6 +120,12 @@ class __Configuration:
 
         if os.path.isdir(self._CONFIG_PATH):
             try:
+                for key, default in self._DEFAULT_CONFIGURATION.items():
+                    value = self._config.get(key, default)
+                    if not _matches_default_type(value, default):
+                        raise TypeError(
+                            f"Configuration value {key!r} must be {type(default).__name__}."
+                        )
                 serialized = json.dumps(self._config, indent=4, ensure_ascii=False)
                 temporary_path = self._CONFIG_FILEPATH + ".tmp"
                 with open(temporary_path, "w", encoding="utf-8") as f:
@@ -118,6 +133,7 @@ class __Configuration:
                 os.replace(temporary_path, self._CONFIG_FILEPATH)
                 bcPrint("Configuration file saved.")
                 bcPrint(f"Saved {self._CONFIG_FILEPATH}")
+                return True
 
             except (OSError, ValueError, TypeError) as e:
                 bcPrint(f"[IO] Can not write {self._CONFIG_FILEPATH!r}: {e}", "error")
@@ -127,6 +143,7 @@ class __Configuration:
                 f"Configuration file path is missing {self._CONFIG_PATH}",
                 "error",
             )
+        return False
 
     def __load(self, current_configuration):
         """Load validated persistent JSON; never deserialize legacy pickle data."""
@@ -140,11 +157,19 @@ class __Configuration:
                     loaded = json.load(f)
                 if not isinstance(loaded, dict):
                     raise TypeError("configuration root must be a JSON object")
-                # Keep schema keys only; per-value checks happen at consumers.
-                known_keys = set(self._DEFAULT_CONFIGURATION)
-                new_configuration.update(
-                    {key: value for key, value in loaded.items() if key in known_keys}
-                )
+                # Keep known schema keys whose values match the default type.
+                for key, value in loaded.items():
+                    default = self._DEFAULT_CONFIGURATION.get(key)
+                    if default is None:
+                        continue
+                    if not _matches_default_type(value, default):
+                        bcPrint(
+                            f"[IO] Ignoring {key!r} with invalid type in "
+                            f"{self._CONFIG_FILEPATH!r}.",
+                            "warning",
+                        )
+                        continue
+                    new_configuration[key] = value
                 bcPrint("Configuration file loaded.")
             except (OSError, ValueError, TypeError) as e:
                 bcPrint(f"[IO] Can not read {self._CONFIG_FILEPATH!r}: {e}", "error")

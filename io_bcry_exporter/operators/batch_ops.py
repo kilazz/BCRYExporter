@@ -3,6 +3,7 @@
 # Purpose:     CryTools Batch Export port
 # ------------------------------------------------------------------------------
 
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -228,8 +229,10 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     opened = bpy.ops.wm.open_mainfile(filepath=str(path))
                     if "CANCELLED" in opened:
                         raise RuntimeError("Blender refused to open source file")
-                except (OSError, RuntimeError, ValueError, TypeError) as exception:
+                # Per-file errors must not stop the batch.
+                except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
                     bcPrint(f"Batch: cannot open '{path}': {exception}", "warning")
+                    bcPrint(traceback.format_exc(), "debug")
                     failed += 1
                     skipped += 1
                     continue
@@ -263,20 +266,12 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                             )
                             skipped += 1
                             continue
-                    except (
-                        OSError,
-                        RuntimeError,
-                        ValueError,
-                        TypeError,
-                        KeyError,
-                        AttributeError,
-                        IndexError,
-                        OverflowError,
-                    ) as exception:
+                    except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
                         bcPrint(
                             f"Batch '{path.name}': pre-export failed: {exception}",
                             "error",
                         )
+                        bcPrint(traceback.format_exc(), "debug")
                         failed += 1
                         skipped += 1
                         continue
@@ -291,19 +286,11 @@ class BCRY_OT_batch_export(bpy.types.Operator):
 
                 try:
                     issues = validate_scene(selected_only=False)
-                except (
-                    OSError,
-                    RuntimeError,
-                    ValueError,
-                    TypeError,
-                    KeyError,
-                    AttributeError,
-                    IndexError,
-                    OverflowError,
-                ) as exception:
+                except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
                     bcPrint(
                         f"Batch '{path.name}': validation failed: {exception}", "error"
                     )
+                    bcPrint(traceback.format_exc(), "debug")
                     failed += 1
                     skipped += 1
                     continue
@@ -348,17 +335,9 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     export.save(_export_config(target, output, self.run_rc))
-                except (
-                    OSError,
-                    RuntimeError,
-                    ValueError,
-                    TypeError,
-                    KeyError,
-                    AttributeError,
-                    IndexError,
-                    OverflowError,
-                ) as exception:
+                except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
                     bcPrint(f"Batch: export failed '{path}': {exception}", "warning")
+                    bcPrint(traceback.format_exc(), "debug")
                     failed += 1
                     skipped += 1
                     continue
@@ -377,17 +356,9 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     f"of {total}; {failed} failed.",
                 )
             return {"FINISHED"}
-        except (
-            OSError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-            KeyError,
-            AttributeError,
-            IndexError,
-            OverflowError,
-        ) as exception:
+        except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
             bcPrint(f"Batch aborted: {exception}", "error")
+            bcPrint(traceback.format_exc(), "debug")
             self.report({"ERROR"}, f"Batch aborted: {exception}")
             return {"CANCELLED"}
         finally:

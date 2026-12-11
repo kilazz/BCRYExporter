@@ -868,6 +868,7 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 "save_dae",
                 "run_in_profiler",
                 "export_selected_nodes",
+                "export_check",
                 "apply_modifiers",
                 "custom_normals",
                 "use_f32_vertex_format",

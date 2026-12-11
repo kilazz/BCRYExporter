@@ -186,6 +186,39 @@ class AuditFixTests(unittest.TestCase):
         # No other source vertex may leak into this vertex.
         self.assertAlmostEqual(transferred.data[1].co.y, target.data.vertices[1].co.y)
 
+    def test_morph_transfer_matches_transformed_objects_in_world_space(self):
+        source = self._mesh("Source")
+        basis = source.shape_key_add(name="Basis")
+        key = source.shape_key_add(name="Smile")
+        moved = key.data[0].co.copy()
+        moved.x += 0.25
+        key.data[0].co = moved
+        source.location = (2.0, 1.0, 0.0)
+
+        target = self._mesh("Target")
+        target.rotation_euler = (0.0, 0.0, math.radians(90.0))
+        target.location = (-1.0, 3.0, 0.5)
+        target.scale = (1.0, 1.0, 1.0)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        target.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        result = bpy.ops.bcry.transfer_morphs("EXEC_DEFAULT", nearest=False)
+        self.assertIn("FINISHED", result)
+
+        transferred = target.data.shape_keys.key_blocks["Smile"]
+        target_basis = target.data.shape_keys.key_blocks["Basis"]
+        for index, source_point in enumerate(key.data):
+            expected_delta = (source.matrix_world @ source_point.co) - (
+                source.matrix_world @ basis.data[index].co
+            )
+            actual_delta = (target.matrix_world @ transferred.data[index].co) - (
+                target.matrix_world @ target_basis.data[index].co
+            )
+            for actual_value, expected_value in zip(actual_delta, expected_delta):
+                self.assertAlmostEqual(actual_value, expected_value, places=5)
+
     def test_renamed_basis_shape_key_is_not_morph(self):
         obj = self._mesh()
         basis = obj.shape_key_add(name="Basis")
@@ -5456,6 +5489,145 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_a11_import_failure_restores_generated_scene_data(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import import_ops
+
+        original_objects = {o.name for o in bpy.data.objects}
+        original_meshes = {m.name for m in bpy.data.meshes}
+        original_materials = {m.name for m in bpy.data.materials}
+        original_collections = {c.name for c in bpy.data.collections}
+        original_selected = {o.name for o in bpy.context.selected_objects}
+        original_active = bpy.context.view_layer.objects.active
+        original_frame = bpy.context.scene.frame_current
+        injected = RuntimeError("injected import failure")
+
+        def fail_after_partial_import(_path, _asset_root):
+            mesh = bpy.data.meshes.new("GeneratedMesh")
+            obj = bpy.data.objects.new("GeneratedObject", mesh)
+            bpy.context.scene.collection.objects.link(obj)
+            bpy.data.materials.new("GeneratedMaterial")
+            collection = bpy.data.collections.new("GeneratedCollection")
+            bpy.context.scene.collection.children.link(collection)
+            raise injected
+
+        class FakeOperator:
+            filepath = "X.cdf"
+            asset_root = ""
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(
+            import_ops.importer.cryengine_import,
+            "import_cdf",
+            side_effect=fail_after_partial_import,
+        ):
+            output = import_ops.BCRY_OT_import_cryengine_asset.execute(
+                operator, bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertEqual({o.name for o in bpy.data.objects}, original_objects)
+        self.assertEqual({m.name for m in bpy.data.meshes}, original_meshes)
+        self.assertEqual({m.name for m in bpy.data.materials}, original_materials)
+        self.assertEqual({c.name for c in bpy.data.collections}, original_collections)
+        self.assertEqual(
+            {o.name for o in bpy.context.selected_objects}, original_selected
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(bpy.context.scene.frame_current, original_frame)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertTrue(
+            any("injected import failure" in message for _, message in operator.reports)
+        )
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
+    def test_h16_import_operator_cancels_invalid_requests(self):
+        from io_bcry_exporter.operators import import_ops
+
+        class FakeOperator:
+            asset_root = ""
+
+            def __init__(self, filepath):
+                self.filepath = filepath
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        for filepath in ("", "   ", "X.txt", "X.unknown"):
+            operator = FakeOperator(filepath)
+            output = import_ops.BCRY_OT_import_cryengine_asset.execute(
+                operator, bpy.context
+            )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
+        operator = FakeOperator("X.cdf")
+        output = import_ops.BCRY_OT_import_cryengine_asset.execute(operator, None)
+        self.assertEqual(output, {"CANCELLED"})
+
+    def test_h16_import_operator_cancels_on_missing_file(self):
+        from io_bcry_exporter.operators import import_ops
+
+        class FakeOperator:
+            filepath = "Missing.cdf"
+            asset_root = ""
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(
+            import_ops.importer.cryengine_import,
+            "import_cdf",
+            side_effect=FileNotFoundError("injected missing file"),
+        ):
+            output = import_ops.BCRY_OT_import_cryengine_asset.execute(
+                operator, bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertTrue(
+            any("injected missing file" in message for _, message in operator.reports)
+        )
+
+    def test_h16_import_operator_reports_success_after_import(self):
+        from io_bcry_exporter.operators import import_ops
+
+        class FakeOperator:
+            filepath = "Sample.cdf"
+            asset_root = ""
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(
+            import_ops.importer.cryengine_import, "import_cdf", return_value=None
+        ):
+            output = import_ops.BCRY_OT_import_cryengine_asset.execute(
+                operator, bpy.context
+            )
+
+        self.assertEqual(output, {"FINISHED"})
+        self.assertTrue(any(level == {"INFO"} for level, _ in operator.reports))
+
     def test_b35_add_locator_locomotion_invalid_invocations_are_cancelled(self):
         from io_bcry_exporter.operators import bone_ops
 
@@ -6667,6 +6839,132 @@ class AuditFixTests(unittest.TestCase):
             (Path(temp_dir) / "SCENE_1.mtl").write_text("", encoding="utf-8")
             chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
             self.assertEqual(chosen.name, "scene_2.dae")
+
+    def test_d07_rigging_operations_restore_selection_active_and_mode(self):
+        from io_bcry_exporter.operators import rigging_ops
+
+        armature = self._armature("Rig")
+        other = self._mesh("Other")
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        other.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        original_selection = {obj.name for obj in bpy.context.selected_objects}
+
+        restore = rigging_ops._enter_edit(armature)
+        self.assertTrue(bpy.context.mode.startswith("EDIT"))
+        with self.assertRaises(RuntimeError):
+            try:
+                raise RuntimeError("injected rigging failure")
+            finally:
+                restore.restore()
+        self.assertEqual(bpy.context.mode, "OBJECT")
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selection
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, armature)
+
+        result = bpy.ops.bcry.helper_bones("EXEC_DEFAULT", operation="SELECT")
+        self.assertIn("FINISHED", result)
+        self.assertEqual(bpy.context.mode, "OBJECT")
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selection
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, armature)
+
+    def test_f01_export_configs_supply_every_consumed_attribute(self):
+        from io_bcry_exporter.operators import export_ops
+
+        required = {
+            "filepath",
+            "apply_modifiers",
+            "export_check",
+            "merge_all_nodes",
+            "export_selected_nodes",
+            "custom_normals",
+            "use_f32_vertex_format",
+            "eight_weights_per_vertex",
+            "vcloth_pre_process",
+            "generate_materials",
+            "include_material_textures",
+            "convert_textures",
+            "make_chrparams",
+            "make_cdf",
+            "fix_weights",
+            "export_for_lumberyard",
+            "legacy_rc",
+            "make_layer",
+            "disable_rc",
+            "save_dae",
+            "save_tiffs",
+            "run_in_profiler",
+            "is_animation_process",
+            "bcry_version",
+            "rc_path",
+            "texture_rc_path",
+            "game_dir",
+        }
+        fake = SimpleNamespace(**{name: False for name in required})
+        geometry_config = export_ops.BCRY_OT_export.Config(config=fake)
+        animation_config = export_ops.BCRY_OT_export_animations.Config(config=fake)
+        for name in required:
+            self.assertTrue(hasattr(geometry_config, name), name)
+            self.assertTrue(hasattr(animation_config, name), name)
+
+        # The animation operator only defines a few fields itself; the rest
+        # must default instead of raising during export config construction.
+        minimal = SimpleNamespace(
+            filepath="X.dae",
+            merge_all_nodes=True,
+            vcloth_pre_process=False,
+            generate_materials=False,
+            export_for_lumberyard=False,
+            is_animation_process=True,
+            make_layer=False,
+            disable_rc=True,
+            save_dae=False,
+            run_in_profiler=False,
+            export_selected_nodes=False,
+        )
+        animation_config = export_ops.BCRY_OT_export_animations.Config(config=minimal)
+        self.assertFalse(animation_config.export_check)
+
+    def test_i06_configuration_rejects_invalid_types_and_saves(self):
+        import json
+        import tempfile
+
+        from io_bcry_exporter.core.config import Configuration
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "bcry.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "RC_PATH": 5,
+                        "APPLY_MODIFIERS": "yes",
+                        "SAVE_DAE": True,
+                        "GAME_DIR": "C:/game",
+                        "UNKNOWN_KEY": 1,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(Configuration, "_CONFIG_PATH", temp_dir),
+                mock.patch.object(Configuration, "_CONFIG_FILEPATH", str(config_path)),
+            ):
+                loaded = Configuration._Configuration__load({})
+                self.assertEqual(loaded["RC_PATH"], "")
+                self.assertIs(loaded["APPLY_MODIFIERS"], True)
+                self.assertIs(loaded["SAVE_DAE"], True)
+                self.assertEqual(loaded["GAME_DIR"], "C:/game")
+                self.assertNotIn("UNKNOWN_KEY", loaded)
+
+                with mock.patch(
+                    "io_bcry_exporter.core.config.json.dumps",
+                    side_effect=ValueError("injected"),
+                ):
+                    self.assertFalse(Configuration.save())
 
 
 def main():

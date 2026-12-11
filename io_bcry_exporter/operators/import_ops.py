@@ -12,6 +12,7 @@ from bpy_extras.io_utils import ImportHelper
 
 from .. import importer
 from ..core.logger import bcPrint
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
 
 class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
@@ -33,9 +34,110 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
     )
 
     def execute(self, context):
-        path = Path(self.filepath).expanduser().resolve()
-        extension = path.suffix.casefold()
-        asset_root = self.asset_root.strip() or None
+        if context is None:
+            self.report({"ERROR"}, "No context.")
+            return {"CANCELLED"}
+
+        filepath = str(getattr(self, "filepath", "") or "").strip()
+        if not filepath:
+            self.report({"ERROR"}, "No CryEngine asset file selected.")
+            return {"CANCELLED"}
+        extension = Path(filepath).suffix.casefold()
+        if extension not in (".cdf", ".cga", ".cgf", ".chr", ".skin"):
+            self.report(
+                {"ERROR"}, f"Unsupported CryEngine asset type: {extension or 'none'}"
+            )
+            return {"CANCELLED"}
+        try:
+            path = Path(filepath).expanduser().resolve()
+        except (OSError, ValueError) as exception:
+            self.report({"ERROR"}, f"Invalid CryEngine asset path: {exception}")
+            return {"CANCELLED"}
+        asset_root = str(getattr(self, "asset_root", "") or "").strip() or None
+
+        data_collections = (
+            ("objects", bpy.data.objects),
+            ("meshes", bpy.data.meshes),
+            ("armatures", bpy.data.armatures),
+            ("materials", bpy.data.materials),
+            ("images", bpy.data.images),
+            ("actions", bpy.data.actions),
+            ("collections", bpy.data.collections),
+        )
+        original_names = {
+            label: [(item, item.name) for item in collection]
+            for label, collection in data_collections
+        }
+        original_selected = list(context.selected_objects)
+        original_active = (
+            context.view_layer.objects.active if context.view_layer else None
+        )
+        original_mode = getattr(context, "mode", "OBJECT")
+        original_frame = context.scene.frame_current
+        original_subframe = context.scene.frame_subframe
+
+        def restore_import_scene():
+            restoration_errors = []
+
+            def restore_frame():
+                context.scene.frame_set(original_frame, subframe=original_subframe)
+
+            _restore_step("restore import frame", restore_frame, restoration_errors)
+
+            for label in (
+                "objects",
+                "meshes",
+                "armatures",
+                "materials",
+                "images",
+                "actions",
+                "collections",
+            ):
+                collection = dict(data_collections)[label]
+                original_items = {id(item) for item, _name in original_names[label]}
+
+                def remove_created(
+                    collection=collection, original_items=original_items
+                ):
+                    for item in list(collection):
+                        if id(item) in original_items:
+                            continue
+                        collection.remove(item)
+
+                _restore_step(
+                    f"remove created {label}", remove_created, restoration_errors
+                )
+
+            for label, entries in original_names.items():
+                for item, name in entries:
+                    if item.name == name:
+                        continue
+                    _restore_step(
+                        f"restore original {label} name {name!r}",
+                        lambda item=item, name=name: setattr(item, "name", name),
+                        restoration_errors,
+                    )
+
+            def restore_selection_mode():
+                for obj in bpy.data.objects:
+                    obj.select_set(False)
+                for obj in original_selected:
+                    if obj is not None and obj.name in bpy.data.objects:
+                        obj.select_set(True)
+                if context.view_layer:
+                    context.view_layer.objects.active = original_active
+                if (
+                    original_active is not None
+                    and original_active.mode != original_mode
+                ):
+                    bpy.ops.object.mode_set(mode=original_mode)
+
+            _restore_step(
+                "restore import selection + active + mode",
+                restore_selection_mode,
+                restoration_errors,
+            )
+            return restoration_errors
 
         try:
             if extension == ".cdf":
@@ -61,7 +163,14 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
             OverflowError,
             struct.error,
         ) as exception:
-            message = f"CryEngine import failed: {exception}"
+            restoration_errors = restore_import_scene()
+            _attach_restoration_errors(exception, restoration_errors)
+            message = "\n".join(
+                [
+                    f"CryEngine import failed: {exception}",
+                    *getattr(exception, "__notes__", []),
+                ]
+            )
             bcPrint(message, "error")
             self.report({"ERROR"}, message)
             return {"CANCELLED"}

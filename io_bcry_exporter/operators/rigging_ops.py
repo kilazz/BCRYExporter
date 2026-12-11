@@ -10,6 +10,8 @@ import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
+from ..utils.scene_state import _restore_step
+
 HELPER_TOKENS = (
     "nub",
     "helper",
@@ -50,12 +52,48 @@ def _active_armature(context):
     return None
 
 
+class _EditModeRestore:
+    """Snapshot of selection, active object and mode before entering Edit Mode."""
+
+    def __init__(self):
+        context = bpy.context
+        self.selected = list(context.selected_objects)
+        self.active = context.view_layer.objects.active
+        self.mode = getattr(context, "mode", "OBJECT")
+
+    def restore(self):
+        """Restore the snapshot; errors surface via the original exception."""
+        errors = []
+
+        def restore_state():
+            context = bpy.context
+            current = context.object
+            if current is not None and current.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            for obj in context.selected_objects:
+                obj.select_set(False)
+            for obj in self.selected:
+                if obj.name in bpy.data.objects:
+                    obj.select_set(True)
+            context.view_layer.objects.active = self.active
+            if self.active is not None and self.active.mode != self.mode:
+                bpy.ops.object.mode_set(mode=self.mode)
+
+        _restore_step(
+            "restore rigging selection + active + mode", restore_state, errors
+        )
+        return errors
+
+
 def _enter_edit(armature):
+    """Switch to Edit Mode and return a restore handle for the caller."""
+    restore = _EditModeRestore()
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
     armature.select_set(True)
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.mode_set(mode="EDIT")
+    return restore
 
 
 def _object_uses_armature(object_, armature):
@@ -109,21 +147,24 @@ class BCRY_OT_helper_bones(bpy.types.Operator):
         if armature is None:
             self.report({"ERROR"}, "Select an armature.")
             return {"CANCELLED"}
-        _enter_edit(armature)
+        restore = _enter_edit(armature)
         count = 0
-        for bone in armature.data.edit_bones:
-            if not _is_helper(bone):
-                continue
-            if self.operation == "SELECT":
-                bone.select = True
-            elif self.operation == "DESELECT":
-                bone.select = False
-            elif self.operation == "HIDE":
-                bone.hide = True
-            else:
-                bone.hide = False
-            count += 1
-        bpy.ops.object.mode_set(mode="OBJECT")
+        try:
+            for bone in armature.data.edit_bones:
+                if not _is_helper(bone):
+                    continue
+                if self.operation == "SELECT":
+                    bone.select = True
+                elif self.operation == "DESELECT":
+                    bone.select = False
+                elif self.operation == "HIDE":
+                    bone.hide = True
+                else:
+                    bone.hide = False
+                count += 1
+            bpy.ops.object.mode_set(mode="OBJECT")
+        finally:
+            restore.restore()
         self.report({"INFO"}, f"Processed {count} helper bone(s).")
         return {"FINISHED"}
 
@@ -143,23 +184,26 @@ class BCRY_OT_comment_out_nub_bones(bpy.types.Operator):
             self.report({"ERROR"}, "Select an armature.")
             return {"CANCELLED"}
         renamed = {}
-        _enter_edit(armature)
-        for bone in armature.data.edit_bones:
-            name = bone.name
-            normalized = _normalize(name)
-            match_name = re.sub(r"\.[0-9]+$", "", normalized)
-            if name.startswith("_"):
-                continue
-            if not (
-                "nub" in match_name
-                or "toehelper" in match_name
-                or match_name.endswith("heel")
-            ):
-                continue
-            new_name = "_" + name
-            bone.name = new_name
-            renamed[name] = new_name
-        bpy.ops.object.mode_set(mode="OBJECT")
+        restore = _enter_edit(armature)
+        try:
+            for bone in armature.data.edit_bones:
+                name = bone.name
+                normalized = _normalize(name)
+                match_name = re.sub(r"\.[0-9]+$", "", normalized)
+                if name.startswith("_"):
+                    continue
+                if not (
+                    "nub" in match_name
+                    or "toehelper" in match_name
+                    or match_name.endswith("heel")
+                ):
+                    continue
+                new_name = "_" + name
+                bone.name = new_name
+                renamed[name] = new_name
+            bpy.ops.object.mode_set(mode="OBJECT")
+        finally:
+            restore.restore()
         if self.rename_groups:
             for obj in bpy.data.objects:
                 if not _object_uses_armature(obj, armature):
@@ -205,16 +249,19 @@ class BCRY_OT_remove_unwanted_bones(bpy.types.Operator):
             self.report({"ERROR"}, message)
             return {"CANCELLED"}
 
-        _enter_edit(armature)
-        edit_bones = armature.data.edit_bones
-        for name in unwanted:
-            bone = edit_bones.get(name)
-            if bone is None:
-                continue
-            for child in list(bone.children):
-                child.parent = bone.parent
-            edit_bones.remove(bone)
-        bpy.ops.object.mode_set(mode="OBJECT")
+        restore = _enter_edit(armature)
+        try:
+            edit_bones = armature.data.edit_bones
+            for name in unwanted:
+                bone = edit_bones.get(name)
+                if bone is None:
+                    continue
+                for child in list(bone.children):
+                    child.parent = bone.parent
+                edit_bones.remove(bone)
+            bpy.ops.object.mode_set(mode="OBJECT")
+        finally:
+            restore.restore()
         if self.remove_groups:
             for obj in bpy.data.objects:
                 if not _object_uses_armature(obj, armature):
@@ -259,16 +306,19 @@ class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
         head.x *= -1.0
         tail.x *= -1.0
 
-        _enter_edit(armature)
-        edit_bones = armature.data.edit_bones
-        roll = edit_bones[source.name].roll
-        new_bone = edit_bones.new(self.new_name)
-        new_bone.head = head
-        new_bone.tail = tail
-        new_bone.roll = -roll
-        if parent_name and parent_name in edit_bones:
-            new_bone.parent = edit_bones[parent_name]
-        bpy.ops.object.mode_set(mode="OBJECT")
+        restore = _enter_edit(armature)
+        try:
+            edit_bones = armature.data.edit_bones
+            roll = edit_bones[source.name].roll
+            new_bone = edit_bones.new(self.new_name)
+            new_bone.head = head
+            new_bone.tail = tail
+            new_bone.roll = -roll
+            if parent_name and parent_name in edit_bones:
+                new_bone.parent = edit_bones[parent_name]
+            bpy.ops.object.mode_set(mode="OBJECT")
+        finally:
+            restore.restore()
         self.report({"INFO"}, f"Created mirrored bone '{self.new_name}'.")
         return {"FINISHED"}
 
@@ -293,18 +343,21 @@ class BCRY_OT_reparent_twist_bones(bpy.types.Operator):
         if not pairs:
             self.report({"INFO"}, "No known twist bones found.")
             return {"FINISHED"}
-        _enter_edit(armature)
-        edit_bones = armature.data.edit_bones
-        changed = 0
-        for child_name, parent_name in pairs:
-            child = edit_bones.get(child_name)
-            parent = edit_bones.get(parent_name)
-            if child is None or parent is None:
-                continue
-            if child.parent != parent:
-                child.parent = parent
-                changed += 1
-        bpy.ops.object.mode_set(mode="OBJECT")
+        restore = _enter_edit(armature)
+        try:
+            edit_bones = armature.data.edit_bones
+            changed = 0
+            for child_name, parent_name in pairs:
+                child = edit_bones.get(child_name)
+                parent = edit_bones.get(parent_name)
+                if child is None or parent is None:
+                    continue
+                if child.parent != parent:
+                    child.parent = parent
+                    changed += 1
+            bpy.ops.object.mode_set(mode="OBJECT")
+        finally:
+            restore.restore()
         self.report({"INFO"}, f"Reparented {changed} twist bone(s).")
         return {"FINISHED"}
 

@@ -60,12 +60,14 @@ Tested headless on Blender **5.2.2 LTS**. Full upstream history: `BCry_Exporter_
 ## Tests
 
 ```sh
+blender -b --factory-startup --python tests/blender_audit_fixes.py
 blender -b --factory-startup --python tests/blender_crytools.py
 blender -b --factory-startup --python tests/blender_export_check.py
 blender -b --factory-startup --python tests/blender_max_plugin_tools.py
 blender -b --factory-startup --python tests/blender_cryengine_import.py
 blender -b --factory-startup --python tests/blender_cryengine_rc.py
 python -m ruff check .
+python -m ruff format --check .
 python -m compileall io_bcry_exporter tests
 ```
 

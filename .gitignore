@@ -8,3 +8,13 @@ __pycache__/
 *.blend1
 *.ruff_cache/
 *.import.log
+*.dae
+*.rcdone
+*.lyr
+*.caf
+*.anm
+*.cryasset
+*.animsettings
+*.mtl
+!examples/**
+.Python
