@@ -17,6 +17,7 @@ from ..engine import constants
 
 # Import our compiled material utility functions from the exporter module
 from ..exporter import materials as material_utils
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 from .export_ops import _report_operator_cancelled
 
 
@@ -45,27 +46,60 @@ class BCRY_OT_add_material(bpy.types.Operator):
     exportNode = None
 
     def execute(self, context):
+        created_material = None
+        original_materials = []
+
+        def restore_material_state():
+            restoration_errors = []
+            for mesh_index, (mesh, original_slots) in enumerate(original_materials):
+
+                def restore_slots(mesh=mesh, original_slots=original_slots):
+                    slots = mesh.materials
+                    if slots is None:
+                        return
+                    slots.clear()
+                    for original_material in original_slots:
+                        slots.append(original_material)
+
+                _restore_step(
+                    f"restore material slots on mesh {mesh_index}",
+                    restore_slots,
+                    restoration_errors,
+                )
+
+            if created_material is not None:
+                _restore_step(
+                    "remove created material",
+                    lambda: bpy.data.materials.remove(created_material),
+                    restoration_errors,
+                )
+            return restoration_errors
+
+        def cancelled(message):
+            restoration_errors = restore_material_state()
+            cancellation = RuntimeError(str(message))
+            _attach_restoration_errors(cancellation, restoration_errors)
+            restoration_notes = list(getattr(cancellation, "__notes__", []))
+            rendered_message = "\n".join([str(message), *restoration_notes])
+            return _report_operator_cancelled(self, rendered_message)
+
         try:
             selected_objects = list(context.selected_objects) if context else []
             if not selected_objects:
-                return _report_operator_cancelled(self, "No Objects Selected")
+                return cancelled("No Objects Selected")
             if (
                 not isinstance(self.material_name, str)
                 or not self.material_name.strip()
             ):
-                return _report_operator_cancelled(
-                    self, "Material name cannot be empty."
-                )
+                return cancelled("Material name cannot be empty.")
             if self.exportNode is None:
-                return _report_operator_cancelled(self, "No Cry Export Node selected.")
+                return cancelled("No Cry Export Node selected.")
             if not hasattr(self.exportNode, "name") or not hasattr(
                 self.exportNode, "objects"
             ):
-                return _report_operator_cancelled(self, "No Cry Export Node selected.")
+                return cancelled("No Cry Export Node selected.")
             if not isinstance(self.physics_type, str) or not self.physics_type:
-                return _report_operator_cancelled(
-                    self, "Material physics type cannot be empty."
-                )
+                return cancelled("Material physics type cannot be empty.")
 
             selected_meshes = [
                 obj
@@ -73,7 +107,7 @@ class BCRY_OT_add_material(bpy.types.Operator):
                 if obj is not None and obj.type == "MESH" and obj.data is not None
             ]
             if not selected_meshes:
-                return _report_operator_cancelled(self, "No mesh objects selected.")
+                return cancelled("No mesh objects selected.")
 
             unique_meshes = []
             seen_mesh_data = set()
@@ -83,6 +117,12 @@ class BCRY_OT_add_material(bpy.types.Operator):
                     continue
                 seen_mesh_data.add(mesh_key)
                 unique_meshes.append(obj)
+
+            for _object in unique_meshes:
+                materials = _object.data.materials
+                original_materials.append(
+                    (_object.data, list(materials) if materials is not None else [])
+                )
 
             # Get new index for material in this group (export node).
             # CryEngine material slot starts with 01 instead of 00.
@@ -94,33 +134,28 @@ class BCRY_OT_add_material(bpy.types.Operator):
             index = len(existing_materials) + 1
 
             # Generate new material with standard physical naming structure.
-            material = bpy.data.materials.new(
+            created_material = bpy.data.materials.new(
                 f"{utils.get_node_name(self.exportNode)}__{index:02d}__{self.material_name.strip()}__{self.physics_type}"
             )
-            if material is None:
-                return _report_operator_cancelled(self, "Could not create material.")
+            if created_material is None:
+                return cancelled("Could not create material.")
 
             for _object in unique_meshes:
                 if _object.data.materials is None:
-                    return _report_operator_cancelled(
-                        self, f"No material slots on object {_object.name!r}."
-                    )
-                _object.data.materials.append(material)
-                message = f"Assigned material: {material.name} to {_object.name}"
+                    return cancelled(f"No material slots on object {_object.name!r}.")
+                _object.data.materials.append(created_material)
+                message = (
+                    f"Assigned material: {created_material.name} to {_object.name}"
+                )
                 bcPrint(message)
 
             self.report({"INFO"}, "Assigned material successfully.")
-        except (
-            OSError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-            KeyError,
-            AttributeError,
-            IndexError,
-            OverflowError,
-        ) as exception:
-            return _report_operator_cancelled(self, exception)
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = restore_material_state()
+            _attach_restoration_errors(exception, restoration_errors)
+            restoration_notes = list(getattr(exception, "__notes__", []))
+            rendered_message = "\n".join([str(exception), *restoration_notes])
+            return _report_operator_cancelled(self, rendered_message)
 
         return {"FINISHED"}
 

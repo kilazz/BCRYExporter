@@ -1934,6 +1934,190 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertEqual(len(shared_mesh.materials), 1)
 
+    def test_b31_add_material_rejects_invalid_material_names_without_changes(self):
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("X")
+        original_slots = list(mesh.data.materials)
+        original_material_names = set(bpy.data.materials.keys())
+
+        class FakeOperator:
+            physics_type = "physDefault"
+            exportNode = SimpleNamespace(name="X.cgf", objects=[mesh])
+
+            def __init__(self, material_name):
+                self.material_name = material_name
+
+            def report(self, level, message):
+                pass
+
+        for material_name in (None, "", "   ", 123):
+            with self.subTest(material_name=material_name):
+                output = material_ops.BCRY_OT_add_material.execute(
+                    FakeOperator(material_name),
+                    SimpleNamespace(selected_objects=[mesh]),
+                )
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertEqual(list(mesh.data.materials), original_slots)
+                self.assertEqual(
+                    set(bpy.data.materials.keys()), original_material_names
+                )
+
+    def test_b31_add_material_mixed_invalid_nonmesh_and_shared_mesh_selection(self):
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("Mesh")
+        shared = self._mesh("Shared")
+        shared.data = mesh.data
+        nonmesh = bpy.data.objects.new("Empty", None)
+        bpy.context.scene.collection.objects.link(nonmesh)
+        no_data = SimpleNamespace(name="NoData", type="MESH", data=None)
+        original_slots = list(mesh.data.materials)
+
+        class FakeOperator:
+            material_name = "X"
+            physics_type = "physDefault"
+            exportNode = SimpleNamespace(name="X.cgf", objects=[mesh, shared])
+
+            def report(self, level, message):
+                pass
+
+        operator = FakeOperator()
+        output = material_ops.BCRY_OT_add_material.execute(
+            operator,
+            SimpleNamespace(
+                selected_objects=[None, nonmesh, no_data, mesh, shared, nonmesh]
+            ),
+        )
+
+        self.assertEqual(output, {"FINISHED"})
+        self.assertEqual(len(mesh.data.materials), len(original_slots) + 1)
+        created = mesh.data.materials[-1]
+        self.assertIsNotNone(created)
+        self.assertIn(created.name, bpy.data.materials)
+        self.assertEqual(list(mesh.data.materials), list(shared.data.materials))
+
+    def test_b31_add_material_exception_restores_slots_and_created_material(self):
+        from io_bcry_exporter.operators import material_ops
+
+        first = self._mesh("First")
+        second = self._mesh("Second")
+        original_material = bpy.data.materials.new("Original")
+        first.data.materials.append(original_material)
+        first.data.materials.append(None)
+        second.data.materials.append(original_material)
+        original_slots = {obj.name: list(obj.data.materials) for obj in (first, second)}
+        original_material_names = set(bpy.data.materials.keys())
+        export_node = SimpleNamespace(name="X.cgf", objects=[first, second])
+
+        class FakeOperator:
+            material_name = "X"
+            physics_type = "physDefault"
+
+            def __init__(self):
+                self.exportNode = export_node
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        injected = BCryException("injected after partial append")
+        assigned_messages = []
+
+        def fail_on_second_append(message):
+            if not message.startswith("Assigned material:"):
+                return
+            assigned_messages.append(message)
+            if len(assigned_messages) == 2:
+                raise injected
+
+        operator = FakeOperator()
+        with mock.patch.object(
+            material_ops, "bcPrint", side_effect=fail_on_second_append
+        ):
+            output = material_ops.BCRY_OT_add_material.execute(
+                operator,
+                SimpleNamespace(selected_objects=[first, second]),
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        for obj in (first, second):
+            self.assertEqual(list(obj.data.materials), original_slots[obj.name])
+        self.assertEqual(set(bpy.data.materials.keys()), original_material_names)
+        self.assertIn(original_material.name, bpy.data.materials)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
+    def test_b31_add_material_attaches_restoration_errors_to_original(self):
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("X")
+        original_materials = list(mesh.data.materials)
+        injected = BCryException("original operation failed")
+        restoration_error = ValueError("cleanup failed")
+
+        class FakeOperator:
+            material_name = "X"
+            physics_type = "physDefault"
+            exportNode = SimpleNamespace(name="X.cgf", objects=[mesh])
+
+            def report(self, level, message):
+                pass
+
+        real_restore_step = material_ops._restore_step
+
+        def restore_step(label, restoration, errors):
+            if label == "remove created material":
+                errors.append((label, restoration_error))
+                return False
+            return real_restore_step(label, restoration, errors)
+
+        def fail_after_append(message):
+            if message.startswith("Assigned material:"):
+                raise injected
+
+        with (
+            mock.patch.object(material_ops, "bcPrint", side_effect=fail_after_append),
+            mock.patch.object(material_ops, "_restore_step", side_effect=restore_step),
+        ):
+            output = material_ops.BCRY_OT_add_material.execute(
+                FakeOperator(), SimpleNamespace(selected_objects=[mesh])
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(list(mesh.data.materials), original_materials)
+        notes = getattr(injected, "__notes__", [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Restoration failed for remove created material", notes[0])
+        self.assertIn("ValueError: cleanup failed", notes[0])
+
+    def test_b31_add_material_early_return_restores_and_removes_created_material(self):
+        from io_bcry_exporter.operators import material_ops
+
+        original_material_names = set(bpy.data.materials.keys())
+        mesh = SimpleNamespace(
+            name="NoSlots",
+            type="MESH",
+            data=SimpleNamespace(materials=None),
+        )
+
+        class FakeOperator:
+            material_name = "X"
+            physics_type = "physDefault"
+            exportNode = SimpleNamespace(name="X.cgf", objects=[mesh])
+
+            def report(self, level, message):
+                pass
+
+        output = material_ops.BCRY_OT_add_material.execute(
+            FakeOperator(), SimpleNamespace(selected_objects=[mesh])
+        )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertIsNone(mesh.data.materials)
+        self.assertEqual(set(bpy.data.materials.keys()), original_material_names)
+
     def test_b04_add_material_properties_guards_exceptions_and_renames(self):
         from types import SimpleNamespace
         from unittest import mock
