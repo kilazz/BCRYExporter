@@ -43,6 +43,20 @@ def _copy_mesh_data(base_mesh, target_mesh, coords):
             else:
                 target_attr.data[index].color = data.color
 
+    for index, source_edge in enumerate(base_mesh.edges):
+        if index < len(target_mesh.edges):
+            target_edge = target_mesh.edges[index]
+            target_edge.use_edge_sharp = source_edge.use_edge_sharp
+            target_edge.use_seam = source_edge.use_seam
+
+    if base_mesh.has_custom_normals:
+        try:
+            target_mesh.normals_split_custom_set(
+                [tuple(normal.vector) for normal in base_mesh.corner_normals]
+            )
+        except (AttributeError, RuntimeError, ValueError):
+            pass
+
     for material in base_mesh.materials:
         target_mesh.materials.append(material)
     for target_poly, source_poly in zip(target_mesh.polygons, base_mesh.polygons):
@@ -74,6 +88,17 @@ def _make_target_object(base, coords, name, collection, use_helper=False):
         helper = bpy.data.objects.get(f"Dummy_{name}")
         if helper is not None:
             obj.matrix_world = helper.matrix_world.copy()
+    # Morph meshes keep the base topology, so vertex weights still match.
+    if len(mesh.vertices) == len(base.data.vertices):
+        group_lookup = {
+            group.index: obj.vertex_groups.new(name=group.name)
+            for group in base.vertex_groups
+        }
+        for vertex in base.data.vertices:
+            for element in vertex.groups:
+                target_group = group_lookup.get(element.group)
+                if target_group is not None and element.weight > 0.0:
+                    target_group.add([vertex.index], element.weight, "REPLACE")
     obj["cryengine_morph_name"] = name
     return obj
 

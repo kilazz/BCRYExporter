@@ -5859,6 +5859,49 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_c09_copy_mesh_data_keeps_edges_uvs_colors_and_weights(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        base = self._mesh("MorphBase")
+        mesh = base.data
+        uv = mesh.uv_layers.new(name="MorphUV")
+        for index, data in enumerate(uv.data):
+            data.uv = (0.25, 0.5)
+        color = mesh.color_attributes.new(
+            name="Col", type="BYTE_COLOR", domain="CORNER"
+        )
+        for data in color.data:
+            data.color = (0.2, 0.4, 0.6, 1.0)
+        mesh.edges[0].use_edge_sharp = True
+        mesh.edges[1].use_seam = True
+        group = base.vertex_groups.new(name="Root")
+        group.add([0, 1], 0.75, "REPLACE")
+
+        coords = [vertex.co.copy() for vertex in mesh.vertices]
+        coords[0].x += 0.5
+        target = morph_ops._make_target_object(
+            base, coords, "MorphCopy", bpy.context.scene.collection
+        )
+        try:
+            target_mesh = target.data
+            self.assertAlmostEqual(
+                target_mesh.uv_layers.get("MorphUV").data[0].uv[0], 0.25, places=5
+            )
+            self.assertAlmostEqual(
+                target_mesh.color_attributes.get("Col").data[0].color[2], 0.6, places=2
+            )
+            self.assertTrue(target_mesh.edges[0].use_edge_sharp)
+            self.assertTrue(target_mesh.edges[1].use_seam)
+            self.assertIn("Root", target.vertex_groups)
+            weight = target.vertex_groups["Root"].weight(0)
+            self.assertAlmostEqual(weight, 0.75, places=3)
+            self.assertAlmostEqual(target_mesh.vertices[0].co.x, coords[0].x, places=5)
+        finally:
+            target_mesh = target.data
+            bpy.data.objects.remove(target, do_unlink=True)
+            if target_mesh.users == 0:
+                bpy.data.meshes.remove(target_mesh)
+
     def test_f05_interpolation_names_are_collada_safe(self):
         from io_bcry_exporter.exporter.dae_animation import (
             _collada_interpolation,

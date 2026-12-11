@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **56** `[x]`, **48** `[~]`, **49** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **56** `[x]`, **49** `[~]`, **48** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 198 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 199 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -89,7 +89,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [ ] **C06** `mirror_morphs(create_new=false)` `replace` / `augment` / `swap`; reset Basis; source + target pre-populated; uncovered target; create_new name; repeated mirror; morph_filter; shape-key `relative_key`.
 - [ ] **C07** `mirror_morphs` source/target matching; asymmetric base; axis; direction; local scale/rotation; KD tree query; centerline; no matching counterpart.
 - [~] *(generated names sanitized with `replace_invalid_rc_characters`; an existing output object is reused and its mesh replaced instead of creating `.001` copies; source shape-key values preserved; regression covers repeat bake; frames/`_LOD`/collection policy pending)* `bake_morphs` output object reuse; collection; name sanitize; existing output; `Dummy_` helper name; transforms; source object + key value; key frames; source rest; output `_LOD`; original shape key influence.
-- [ ] **C09** `_copy_mesh_data` preserve custom normals, sharp, seam, UV layers, color layers, material slots, vertex groups, attributes, shape keys; UV + color domain `POINT` + `CORNER`; BYTE/FLOAT; material index; smooth; short arrays; output counts.
+- [~] *(sharp edges, seams, custom normals and vertex-group weights are copied to morph meshes; regression checks edges, UVs, colors, weights and moved vertices; custom-normal parity needs a sample mesh)* `_copy_mesh_data` preserve custom normals, sharp, seam, UV layers, color layers, material slots, vertex groups, attributes, shape keys; UV + color domain `POINT` + `CORNER`; BYTE/FLOAT; material index; smooth; short arrays; output counts.
 - [ ] **C10** `extract_morph` source rest matching; source evaluated vs Basis; source/target transforms; zero scale; existing keys; collision; `remove_source`; partial outputs; source type; source key data.
 - [ ] **C11** `pose_morph_shape` evaluated pose vs existing shape keys + armature + other modifiers; snapshot + restore influence; name collision; frame; output `relative_key`; armature modifier enabled; current pose; rest.
 - [ ] **C12** Original `CryMorphTools` unimplemented: `Delete Faces From Targets`, `Mirror Eye Animation`, `Morph Transfer addSuffix`, `moveAside`, `compile`, `compile2`, original dirty/layer/organize; full `FacialTools`.
