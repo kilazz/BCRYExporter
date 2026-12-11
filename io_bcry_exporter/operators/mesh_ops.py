@@ -782,6 +782,16 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
                 restoration_errors,
             )
         if restoration_errors:
+            _restore_step(
+                "restore original vertex selection after scene failure",
+                lambda: (
+                    _restore_original_vertex_selection(
+                        object_, original_vertex_selection
+                    ),
+                    object_.data.update(),
+                ),
+                restoration_errors,
+            )
             label, restoration_error = restoration_errors[0]
             return _report_operator_cancelled(
                 self,

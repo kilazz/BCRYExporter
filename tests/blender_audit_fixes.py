@@ -680,6 +680,53 @@ class AuditFixTests(unittest.TestCase):
                 self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
                 self.assertNotIn("+00:00", value)
 
+    def test_b04_find_weightless_scene_failure_restores_vertex_selection(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        armature = self._armature("Rig")
+        mesh = self._mesh("Mesh")
+        modifier = mesh.modifiers.new("Armature", type="ARMATURE")
+        modifier.object = armature
+        original_selection = [False] + [True] * (len(mesh.data.vertices) - 1)
+        for vertex, selected in zip(mesh.data.vertices, original_selection):
+            vertex.select = selected
+
+        for obj in bpy.data.objects:
+            obj.select_set(False)
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+
+        class FakeOperator:
+            vert_count = 0
+            message = ""
+            weight_epsilon = 0.0001
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        real_restore_step = mesh_ops._restore_step
+
+        def restore_step(label, restoration, errors):
+            if label == "restore object selection + active":
+                errors.append((label, RuntimeError("injected scene failure")))
+                return False
+            return real_restore_step(label, restoration, errors)
+
+        operator = FakeOperator()
+        with mock.patch.object(mesh_ops, "_restore_step", side_effect=restore_step):
+            output = mesh_ops.BCRY_OT_find_weightless.execute(operator, bpy.context)
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(
+            [vertex.select for vertex in mesh.data.vertices], original_selection
+        )
+
     def test_b28_check_color_layers_rejects_extra_and_alpha_layers(self):
         from io_bcry_exporter.exporter.validation import _check_color_layers
 

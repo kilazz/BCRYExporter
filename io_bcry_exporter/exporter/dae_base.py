@@ -42,9 +42,7 @@ class CrytekDaeExporterBase:
         contributor.appendChild(author_tool)
 
         timestamp = (
-            datetime.now(UTC)
-            .isoformat(timespec="seconds")
-            .replace("+00:00", "Z")
+            datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
         )
         for element_name in ("created", "modified"):
             timestamp_node = self._doc.createElement(element_name)
