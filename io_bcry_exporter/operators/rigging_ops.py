@@ -10,6 +10,7 @@ import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
 
+from ..core.logger import bcPrint
 from ..utils.scene_state import _restore_step
 
 HELPER_TOKENS = (
@@ -147,6 +148,59 @@ def _enter_edit(armature):
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.mode_set(mode="EDIT")
     return restore
+
+
+POSE_CONSTRAINT_ATTRIBUTES = (
+    "target",
+    "subtarget",
+    "influence",
+    "owner_space",
+    "target_space",
+    "mix_mode",
+    "use_x",
+    "use_y",
+    "use_z",
+    "min_x",
+    "max_x",
+    "min_y",
+    "max_y",
+    "min_z",
+    "max_z",
+    "offset",
+    "head_tail",
+    "chain_count",
+)
+
+
+def _copy_pose_constraints(armature, source_name, target_name):
+    """Copy pose-bone constraints to the mirrored bone."""
+    source_pose = armature.pose.bones.get(source_name)
+    target_pose = armature.pose.bones.get(target_name)
+    if source_pose is None or target_pose is None:
+        return
+    for constraint in source_pose.constraints:
+        copied = target_pose.constraints.new(type=constraint.type)
+        copied.name = constraint.name
+        for attribute in POSE_CONSTRAINT_ATTRIBUTES:
+            if not hasattr(constraint, attribute):
+                continue
+            try:
+                setattr(copied, attribute, getattr(constraint, attribute))
+            except (AttributeError, TypeError, ValueError):
+                pass
+
+
+def _copy_bone_metadata(armature, source_name, target_name):
+    """Copy custom properties, bone collections and constraints."""
+    source_bone = armature.data.bones.get(source_name)
+    target_bone = armature.data.bones.get(target_name)
+    if source_bone is None or target_bone is None:
+        return
+    for key in source_bone.keys():  # noqa: SIM118 - Bone is not a mapping
+        target_bone[key] = source_bone[key]
+    for collection in source_bone.collections:
+        collection.assign(target_bone)
+    _copy_pose_constraints(armature, source_name, target_name)
 
 
 def _object_uses_armature(object_, armature):
@@ -353,6 +407,8 @@ class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
             self.report({"ERROR"}, f"'{self.new_name}' already exists.")
             return {"CANCELLED"}
 
+        # Cache the name: the Bone wrapper is invalid while Edit Mode is active.
+        source_name = source.name
         parent_name = source.parent.name if source.parent else None
         head = source.head_local.copy()
         tail = source.tail_local.copy()
@@ -362,7 +418,7 @@ class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
         restore = _enter_edit(armature)
         try:
             edit_bones = armature.data.edit_bones
-            roll = edit_bones[source.name].roll
+            roll = edit_bones[source_name].roll
             new_bone = edit_bones.new(self.new_name)
             new_bone.head = head
             new_bone.tail = tail
@@ -372,6 +428,10 @@ class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
         finally:
             restore.restore()
+        try:
+            _copy_bone_metadata(armature, source_name, self.new_name)
+        except (AttributeError, ReferenceError, TypeError, ValueError) as exception:
+            bcPrint(f"Could not copy weapon bone metadata: {exception}", "warning")
         self.report({"INFO"}, f"Created mirrored bone '{self.new_name}'.")
         return {"FINISHED"}
 

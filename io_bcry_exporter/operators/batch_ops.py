@@ -36,10 +36,11 @@ def _detect_bone(filename, bone_names):
 
 
 def _read_file_list(list_path, source_dir=None, pattern="*.blend"):
-    """Read one .blend path per line; `#` and `;` start comments."""
+    """Read one .blend path per line; return found and missing paths."""
     list_path = Path(list_path)
     base_dir = Path(source_dir) if source_dir else list_path.parent
     selected = []
+    missing = []
     for raw_line in list_path.read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.strip()
         if not line or line.startswith(("#", ";")):
@@ -55,7 +56,18 @@ def _read_file_list(list_path, source_dir=None, pattern="*.blend"):
         candidate = candidate.resolve()
         if candidate.is_file() and candidate.suffix.casefold() == ".blend":
             selected.append(candidate)
-    return sorted(set(selected))
+        else:
+            missing.append(str(candidate))
+    return sorted(set(selected)), sorted(set(missing))
+
+
+def _write_batch_report(output, lines):
+    """Write the per-file batch log next to the exported assets."""
+    if output is None:
+        return None
+    report_path = Path(output) / "batch_report.txt"
+    report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return report_path
 
 
 def _run_pre_export_script(script_path, *, path, check_only, phase="First"):
@@ -213,6 +225,8 @@ class BCRY_OT_batch_export(bpy.types.Operator):
         exported = 0
         skipped = 0
         failed = 0
+        missing = []
+        results = []
         claimed_targets = {}
 
         try:
@@ -220,7 +234,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                 output.mkdir(parents=True, exist_ok=True)
 
             if list_path is not None:
-                files = _read_file_list(
+                files, missing = _read_file_list(
                     list_path,
                     source_dir=source if self.source_dir.strip() else None,
                 )
@@ -233,8 +247,15 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     and (output is None or not path.resolve().is_relative_to(output))
                 )
             total = len(files)
+            if missing:
+                for missing_path in missing:
+                    results.append(f"MISSING: {missing_path}")
             if not files:
-                self.report({"WARNING"}, "No files matched the pattern.")
+                message = "No files matched the pattern."
+                if missing:
+                    message += f" Missing files: {len(missing)}."
+                self.report({"WARNING"}, message)
+                _write_batch_report(output, [message, *results])
                 return {"FINISHED"}
 
             for path in files:
@@ -247,6 +268,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                 except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
                     bcPrint(f"Batch: cannot open '{path}': {exception}", "warning")
                     bcPrint(traceback.format_exc(), "debug")
+                    results.append(f"FAILED open: {path} ({exception})")
                     failed += 1
                     skipped += 1
                     continue
@@ -258,9 +280,11 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     elif "bcry_batch_detected_bone" in bpy.context.scene:
                         del bpy.context.scene["bcry_batch_detected_bone"]
                     if self.detect_only and not detected:
+                        results.append(f"SKIPPED detect: {path}")
                         skipped += 1
                         continue
                     if self.detect_inverse and detected:
+                        results.append(f"SKIPPED detect inverse: {path}")
                         skipped += 1
                         continue
                 elif "bcry_batch_detected_bone" in bpy.context.scene:
@@ -278,6 +302,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                                 f"Batch '{path.name}': pre-export check rejected",
                                 "warning",
                             )
+                            results.append(f"SKIPPED pre-export: {path}")
                             skipped += 1
                             continue
                     except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
@@ -286,6 +311,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                             "error",
                         )
                         bcPrint(traceback.format_exc(), "debug")
+                        results.append(f"FAILED pre-export: {path} ({exception})")
                         failed += 1
                         skipped += 1
                         continue
@@ -295,6 +321,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                         f"Batch '{path.name}': no CryExportNode groups found",
                         "error",
                     )
+                    results.append(f"SKIPPED no export nodes: {path}")
                     skipped += 1
                     continue
 
@@ -305,6 +332,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                         f"Batch '{path.name}': validation failed: {exception}", "error"
                     )
                     bcPrint(traceback.format_exc(), "debug")
+                    results.append(f"FAILED validation: {path} ({exception})")
                     failed += 1
                     skipped += 1
                     continue
@@ -316,12 +344,15 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                         "error" if issue.blocking else "warning",
                     )
                 if blocking:
+                    results.append(f"SKIPPED blocking issues: {path}")
                     skipped += 1
                     continue
                 if self.check_only:
+                    results.append(f"PASSED check: {path}")
                     continue
 
                 if output is None:
+                    results.append(f"FAILED no output folder: {path}")
                     skipped += 1
                     failed += 1
                     continue
@@ -341,6 +372,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                         f"Batch '{path}': output collision with '{previous}' -> '{target}'",
                         "error",
                     )
+                    results.append(f"FAILED output collision: {path} -> {target}")
                     skipped += 1
                     failed += 1
                     continue
@@ -352,23 +384,30 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                 except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
                     bcPrint(f"Batch: export failed '{path}': {exception}", "warning")
                     bcPrint(traceback.format_exc(), "debug")
+                    results.append(f"FAILED export: {path} ({exception})")
                     failed += 1
                     skipped += 1
                     continue
+                results.append(f"EXPORTED: {path} -> {target}")
                 exported += 1
 
             if self.check_only:
                 passed = checked - skipped
-                self.report(
-                    {"INFO"},
-                    f"Batch checked: {passed} passed, {skipped} skipped of {total}.",
+                summary = (
+                    f"Batch checked: {passed} passed, {skipped} skipped of {total}; "
+                    f"{len(missing)} missing."
                 )
+                self.report({"INFO"}, summary)
             else:
-                self.report(
-                    {"INFO"},
+                summary = (
                     f"Batch finished: {exported} exported, {skipped} skipped "
-                    f"of {total}; {failed} failed.",
+                    f"of {total}; {failed} failed; {len(missing)} missing."
                 )
+                self.report({"INFO"}, summary)
+            try:
+                _write_batch_report(output, [summary, *results])
+            except OSError as exception:
+                self.report({"WARNING"}, f"Cannot write batch report: {exception}")
             return {"FINISHED"}
         except Exception as exception:  # noqa: BLE001 - one file must not stop the batch
             bcPrint(f"Batch aborted: {exception}", "error")

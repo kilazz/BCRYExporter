@@ -6957,6 +6957,62 @@ class AuditFixTests(unittest.TestCase):
             chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
             self.assertEqual(chosen.name, "scene_2.dae")
 
+    def test_d09_mirror_weapon_bone_copies_metadata(self):
+        armature = self._armature("Rig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        weapon = armature.data.edit_bones.new("weapon_bone")
+        weapon.head = (1.0, 2.0, 3.0)
+        weapon.tail = (1.0, 3.0, 3.0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        source_bone = armature.data.bones["weapon_bone"]
+        source_bone["custom_flag"] = 7
+        collection = armature.data.collections.new("WeaponColl")
+        collection.assign(source_bone)
+        constraint = armature.pose.bones["weapon_bone"].constraints.new("COPY_LOCATION")
+        constraint.name = "Follow"
+        constraint.influence = 0.7
+
+        result = bpy.ops.bcry.mirror_weapon_bone("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        mirrored = armature.data.bones.get("alt_weapon_bone01")
+        self.assertIsNotNone(mirrored)
+        self.assertAlmostEqual(mirrored.head_local.x, -1.0)
+        self.assertEqual(mirrored.get("custom_flag"), 7)
+        self.assertIn("WeaponColl", [item.name for item in mirrored.collections])
+        mirrored_constraint = armature.pose.bones["alt_weapon_bone01"].constraints.get(
+            "Follow"
+        )
+        self.assertIsNotNone(mirrored_constraint)
+        self.assertAlmostEqual(mirrored_constraint.influence, 0.7)
+
+    def test_e04_file_list_reports_missing_and_writes_report(self):
+        import tempfile
+
+        from io_bcry_exporter.operators.batch_ops import (
+            _read_file_list,
+            _write_batch_report,
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            present = root / "present.blend"
+            present.write_text("", encoding="utf-8")
+            file_list = root / "files.txt"
+            file_list.write_text(
+                "present.blend\nmissing.blend\n# comment\n", encoding="utf-8"
+            )
+            files, missing = _read_file_list(file_list)
+            self.assertEqual(files, [present.resolve()])
+            self.assertEqual(len(missing), 1)
+            self.assertIn("missing.blend", missing[0])
+
+            report = _write_batch_report(root, ["summary", "line"])
+            self.assertEqual(report, root / "batch_report.txt")
+            self.assertEqual(report.read_text(encoding="utf-8"), "summary\nline\n")
+
     def test_i08_path_helpers_validate_and_trim(self):
         from io_bcry_exporter.utils import paths
 
