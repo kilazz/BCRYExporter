@@ -1906,6 +1906,34 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(mesh.data.materials)
         self.assertIn("X__01__X__physDefault", mesh.data.materials.keys())
 
+    def test_b31_add_material_shared_mesh_is_extended_once(self):
+        from io_bcry_exporter.operators import material_ops
+
+        first = self._mesh("SharedA")
+        shared_mesh = first.data
+        second = self._mesh("SharedB")
+        replaced_mesh = second.data
+        second.data = shared_mesh
+        if replaced_mesh.users == 0:
+            bpy.data.meshes.remove(replaced_mesh)
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        first.select_set(True)
+        second.select_set(True)
+        bpy.context.view_layer.objects.active = first
+        material_ops.BCRY_OT_add_material.exportNode = SimpleNamespace(
+            name="X.cgf", objects=[first, second]
+        )
+
+        result = bpy.ops.bcry.add_cry_material(
+            "EXEC_DEFAULT", material_name="X", physics_type="physDefault"
+        )
+
+        self.assertIn("FINISHED", result)
+        self.assertEqual(len(shared_mesh.materials), 1)
+
     def test_b04_add_material_properties_guards_exceptions_and_renames(self):
         from types import SimpleNamespace
         from unittest import mock

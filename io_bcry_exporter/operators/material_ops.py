@@ -75,6 +75,15 @@ class BCRY_OT_add_material(bpy.types.Operator):
             if not selected_meshes:
                 return _report_operator_cancelled(self, "No mesh objects selected.")
 
+            unique_meshes = []
+            seen_mesh_data = set()
+            for obj in selected_meshes:
+                mesh_key = id(obj.data)
+                if mesh_key in seen_mesh_data:
+                    continue
+                seen_mesh_data.add(mesh_key)
+                unique_meshes.append(obj)
+
             # Get new index for material in this group (export node).
             # CryEngine material slot starts with 01 instead of 00.
             existing_materials = material_utils.get_materials_per_group(
@@ -91,7 +100,7 @@ class BCRY_OT_add_material(bpy.types.Operator):
             if material is None:
                 return _report_operator_cancelled(self, "Could not create material.")
 
-            for _object in selected_meshes:
+            for _object in unique_meshes:
                 if _object.data.materials is None:
                     return _report_operator_cancelled(
                         self, f"No material slots on object {_object.name!r}."
