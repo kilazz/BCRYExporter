@@ -71,7 +71,7 @@ def _abnormals_draw():
         return
     mesh = obj.data
     attr = get_color_attribute(mesh, ABNORMALS_LAYER)
-    if attr is None or attr.domain != "CORNER" or not len(attr.data):
+    if attr is None or attr.domain not in ("CORNER", "POINT") or not len(attr.data):
         return
 
     try:
@@ -87,7 +87,10 @@ def _abnormals_draw():
     for tri in mesh.loop_triangles:
         if not tri.loops:
             continue
-        value = _read_color_value(attr, tri.loops[0])
+        data_index = _color_data_index(mesh, attr, tri.loops[0])
+        if data_index >= len(attr.data):
+            continue
+        value = _read_color_value(attr, data_index)
         group_index = min(
             range(4), key=lambda index: abs(ABNORMALS_GROUP_VALUES[index] - value)
         )
@@ -106,23 +109,27 @@ def _abnormals_draw():
         old_blend = gpu.state.blend_get()
     except (RuntimeError, ValueError, TypeError, AttributeError):
         old_blend = None
-    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
-        gpu.state.depth_test_set("LESS_EQUAL")
-        gpu.state.blend_set("ALPHA")
-    for group_index, positions in enumerate(batches):
-        if not positions:
-            continue
-        color = list(_ABNORMALS_OVERLAY["colors"][group_index])[:3]
-        color.append(opacity)
-        batch = batch_for_shader(shader, "TRIS", {"pos": positions})
-        shader.bind()
-        shader.uniform_float("color", color)
-        batch.draw(shader)
-    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
-        if old_depth_test is not None:
-            gpu.state.depth_test_set(old_depth_test)
-        if old_blend is not None:
-            gpu.state.blend_set(old_blend)
+    try:
+        with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+            gpu.state.depth_test_set("LESS_EQUAL")
+            gpu.state.blend_set("ALPHA")
+        for group_index, positions in enumerate(batches):
+            if not positions:
+                continue
+            color = list(_ABNORMALS_OVERLAY["colors"][group_index])[:3]
+            color.append(opacity)
+            batch = batch_for_shader(shader, "TRIS", {"pos": positions})
+            shader.bind()
+            shader.uniform_float("color", color)
+            batch.draw(shader)
+    except (RuntimeError, ValueError, TypeError, AttributeError, IndexError):
+        pass  # A failed overlay draw must not break the viewport.
+    finally:
+        with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+            if old_depth_test is not None:
+                gpu.state.depth_test_set(old_depth_test)
+            if old_blend is not None:
+                gpu.state.blend_set(old_blend)
 
 
 _ABNORMALS_VIEWPORT = ViewportOverlay(_abnormals_draw)

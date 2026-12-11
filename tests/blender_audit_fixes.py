@@ -5782,6 +5782,32 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j13_abnormals_overlay_lifecycle(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        operator = SimpleNamespace(
+            show_normals=True,
+            overlay_opacity=0.5,
+            color_group_1=(1.0, 0.0, 0.0),
+            color_group_2=(0.0, 1.0, 0.0),
+            color_group_3=(0.0, 0.0, 1.0),
+            color_clear=(1.0, 1.0, 1.0),
+        )
+        try:
+            abnormals._abnormals_set_overlay(operator)
+            self.assertTrue(abnormals._ABNORMALS_VIEWPORT.active)
+            self.assertTrue(abnormals._ABNORMALS_OVERLAY["show"])
+            self.assertAlmostEqual(abnormals._ABNORMALS_OVERLAY["opacity"], 0.5)
+            self.assertEqual(abnormals._ABNORMALS_OVERLAY["colors"][0], [1.0, 0.0, 0.0])
+
+            operator.show_normals = False
+            abnormals._abnormals_set_overlay(operator)
+            self.assertFalse(abnormals._ABNORMALS_VIEWPORT.active)
+            self.assertFalse(abnormals._ABNORMALS_OVERLAY["show"])
+        finally:
+            abnormals._ABNORMALS_VIEWPORT.hide()
+            abnormals._ABNORMALS_OVERLAY["show"] = False
+
     def test_j11_abnormals_chamfer_clears_new_faces(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 
