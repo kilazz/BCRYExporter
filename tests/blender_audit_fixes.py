@@ -7485,6 +7485,34 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_d11_apply_animation_scale_rejects_output_name_collision(self):
+        for stale in list(bpy.data.actions):
+            if stale.name.startswith("Walk"):
+                bpy.data.actions.remove(stale)
+        armature = self._armature("CollisionRig")
+        armature.animation_data_create()
+        original = bpy.data.actions.new("Walk")
+        original.use_fake_user = True
+        armature.animation_data.action = original
+        pose_bone = armature.pose.bones[0]
+        pose_bone.keyframe_insert("location", frame=1)
+        existing = bpy.data.actions.new("Walk_scaled")
+        existing.use_fake_user = True
+        original_actions = {action.name for action in bpy.data.actions}
+        try:
+            with self.assertRaises(RuntimeError) as context:
+                utils.apply_animation_scale(armature)
+            self.assertIn("collision", str(context.exception).lower())
+            self.assertIs(armature.animation_data.action, original)
+            self.assertEqual(
+                {action.name for action in bpy.data.actions}, original_actions
+            )
+            self.assertFalse(armature.animation_data.action.use_fake_user is False)
+        finally:
+            for action in (original, existing):
+                if action.users == 0 or action.use_fake_user:
+                    bpy.data.actions.remove(action)
+
     def test_a09_apply_animation_scale_real_output_removes_only_created_bcry(self):
         for action in list(bpy.data.actions):
             bpy.data.actions.remove(action)
