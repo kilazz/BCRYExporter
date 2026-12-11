@@ -219,6 +219,41 @@ class AuditFixTests(unittest.TestCase):
             for actual_value, expected_value in zip(actual_delta, expected_delta):
                 self.assertAlmostEqual(actual_value, expected_value, places=5)
 
+    def test_c08_bake_morphs_reuses_output_and_sanitizes_names(self):
+        base = self._mesh("X")
+        base.shape_key_add(name="Basis")
+        key = base.shape_key_add(name="Smile!")
+        point = key.data[0].co.copy()
+        point.x += 0.5
+        key.data[0].co = point
+        original_values = {
+            item.name: item.value for item in base.data.shape_keys.key_blocks
+        }
+        bpy.ops.object.select_all(action="DESELECT")
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+
+        result = bpy.ops.bcry.bake_morphs("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        generated = bpy.data.objects.get("X_Smile")
+        self.assertIsNotNone(generated)
+        first_mesh = generated.data
+        first_objects = {obj.name for obj in bpy.data.objects}
+
+        result = bpy.ops.bcry.bake_morphs("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertEqual({obj.name for obj in bpy.data.objects}, first_objects)
+        self.assertIs(bpy.data.objects["X_Smile"].data, generated.data)
+        self.assertIsNot(bpy.data.objects["X_Smile"].data, first_mesh)
+        self.assertAlmostEqual(
+            bpy.data.objects["X_Smile"].data.vertices[0].co.x,
+            base.data.vertices[0].co.x + 0.5,
+        )
+        self.assertEqual(
+            {item.name: item.value for item in base.data.shape_keys.key_blocks},
+            original_values,
+        )
+
     def test_c05_transfer_morphs_skips_or_overwrites_existing_keys(self):
         source = self._mesh("Source")
         source.shape_key_add(name="Basis")
@@ -5665,6 +5700,86 @@ class AuditFixTests(unittest.TestCase):
             self.assertFalse((output / "X.log").exists())
             self.assertTrue(keep.is_file())
             self.assertEqual(unrelated.read_text(encoding="utf-8"), "changed")
+
+    def test_h03_skin_import_drops_or_rejects_missing_weighted_bones(self):
+        from io_bcry_exporter.importer import cryengine_import
+
+        armature = self._armature("Rig")
+        collection = bpy.data.collections.new("SkinCollection")
+        vertices = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+        faces = [(0, 1, 2)]
+        influences = [
+            ((0, 0.5), (1, 0.5)),
+            ((0, 1.0),),
+            ((1, 1.0),),
+        ]
+        skin_data = (
+            vertices,
+            faces,
+            influences,
+            ["Root", "L_Pectoralis"],
+            None,
+            [0],
+            None,
+        )
+
+        cryengine_import._create_skin_mesh(
+            Path("X.skin"),
+            "Skin",
+            armature,
+            ["Root"],
+            collection,
+            skin_data,
+        )
+        skin = bpy.data.objects.get("Skin")
+        self.assertIsNotNone(skin)
+        root_group = skin.vertex_groups["Root"]
+        self.assertEqual(
+            [item.group for item in skin.data.vertices[0].groups],
+            [root_group.index],
+        )
+        self.assertAlmostEqual(skin.data.vertices[0].groups[0].weight, 1.0, places=5)
+        self.assertEqual(len(skin.data.vertices[2].groups), 0)
+
+        with (
+            mock.patch.object(cryengine_import, "MISSING_WEIGHT_BONE_POLICY", "reject"),
+            self.assertRaises(RuntimeError),
+        ):
+            cryengine_import._create_skin_mesh(
+                Path("Y.skin"),
+                "SkinRejected",
+                armature,
+                ["Root"],
+                bpy.data.collections.new("SkinCollection2"),
+                skin_data,
+            )
+
+    def test_h03_skin_bone_name_matching_handles_suffixes(self):
+        from io_bcry_exporter.importer import cryengine_import
+
+        armature = self._armature("Rig")
+        collection = bpy.data.collections.new("SkinCollection3")
+        skin_data = (
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            [(0, 1, 2)],
+            [((0, 1.0),), ((0, 1.0),), ((0, 1.0),)],
+            ["bip01_r_forearm"],
+            None,
+            [0],
+            None,
+        )
+        cryengine_import._create_skin_mesh(
+            Path("Z.skin"),
+            "SkinMatched",
+            armature,
+            ["Bip01 R Forearm"],
+            collection,
+            skin_data,
+        )
+        skin = bpy.data.objects.get("SkinMatched")
+        self.assertIsNotNone(skin)
+        group = skin.vertex_groups["Bip01 R Forearm"]
+        self.assertEqual(skin.data.vertices[0].groups[0].group, group.index)
 
     def test_h16_import_operator_cancels_invalid_requests(self):
         from io_bcry_exporter.operators import import_ops

@@ -9,6 +9,8 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from mathutils import kdtree
 
+from .. import utils
+
 
 def _copy_mesh_data(base_mesh, target_mesh, coords):
     """Copy faces, UVs, colors and material slots from base mesh."""
@@ -50,12 +52,23 @@ def _copy_mesh_data(base_mesh, target_mesh, coords):
 
 
 def _make_target_object(base, coords, name, collection, use_helper=False):
-    mesh = bpy.data.meshes.new(name + "_Mesh")
+    safe_name = utils.replace_invalid_rc_characters(name) or "Morph"
+    mesh = bpy.data.meshes.new(safe_name + "_Mesh")
     _copy_mesh_data(base.data, mesh, coords)
     mesh.update()
 
-    obj = bpy.data.objects.new(name, mesh)
-    collection.objects.link(obj)
+    # Reuse an existing generated object with the same name instead of
+    # creating `name.001`, `name.002`, ... outputs.
+    obj = bpy.data.objects.get(safe_name)
+    if obj is not None and obj.type == "MESH":
+        previous_mesh = obj.data
+        obj.data = mesh
+        if previous_mesh.users == 0:
+            bpy.data.meshes.remove(previous_mesh)
+    else:
+        obj = bpy.data.objects.new(safe_name, mesh)
+    if obj.name not in collection.objects:
+        collection.objects.link(obj)
     obj.matrix_world = base.matrix_world.copy()
     if use_helper:
         helper = bpy.data.objects.get(f"Dummy_{name}")

@@ -2105,6 +2105,27 @@ def _apply_vertex_normals(mesh_data, source_normals):
     mesh_data.update()
 
 
+MISSING_WEIGHT_BONE_POLICY = "renormalize"  # "renormalize" or "reject"
+
+
+def _normalized_bone_key(name):
+    """Match bone names across `_`, `__`, spaces, case and `.001` suffixes."""
+    name = re.sub(r"\.\d+$", "", name.casefold())
+    name = name.replace("__", "_").replace("_", " ")
+    return " ".join(name.split())
+
+
+def _match_rig_bone(name, rig_group_by_name):
+    index = rig_group_by_name.get(name.casefold())
+    if index is not None:
+        return index
+    normalized = _normalized_bone_key(name)
+    for candidate, candidate_index in rig_group_by_name.items():
+        if _normalized_bone_key(candidate) == normalized:
+            return candidate_index
+    return None
+
+
 def _create_skin_mesh(
     path, attachment_name, armature, bone_names, collection, skin_data, materials=()
 ):
@@ -2123,18 +2144,26 @@ def _create_skin_mesh(
         if weight > 0
     }
     skin_to_rig = []
+    dropped_weighted_bones = set()
     for skin_index, name in enumerate(skin_bone_names):
-        index = rig_group_by_name.get(name.casefold())
+        index = _match_rig_bone(name, rig_group_by_name)
         if index is None and skin_index in used_skin_bones:
-            LOGGER.error(
-                "Weighted skin bone '%s' is missing from skeleton '%s'",
+            if MISSING_WEIGHT_BONE_POLICY == "reject":
+                LOGGER.error(
+                    "Weighted skin bone '%s' is missing from skeleton '%s'",
+                    name,
+                    armature.name,
+                )
+                raise RuntimeError(
+                    f"Skin '{path}' has weighted bone '{name}' missing from "
+                    f"skeleton '{armature.name}'"
+                )
+            LOGGER.warning(
+                "Dropping weighted skin bone '%s' missing from skeleton '%s'",
                 name,
                 armature.name,
             )
-            raise RuntimeError(
-                f"Skin '{path}' has weighted bone '{name}' missing from skeleton "
-                f"'{armature.name}'"
-            )
+            dropped_weighted_bones.add(name)
         if index is None:
             LOGGER.info(
                 "Ignoring unused skin bone '%s'; it is not present in skeleton '%s'",
@@ -2175,8 +2204,10 @@ def _create_skin_mesh(
 
     groups = [mesh_object.vertex_groups.new(name=name) for name in bone_names]
 
-    for vertex_index, vertex_weights in enumerate(influences):
-        for skin_bone, weight in vertex_weights:
+    for vertex_index, vertex_weights_raw in enumerate(influences):
+        vertex_weights = []
+        dropped_here = False
+        for skin_bone, weight in vertex_weights_raw:
             if weight <= 0:
                 continue
             if skin_bone >= len(skin_to_rig):
@@ -2185,11 +2216,22 @@ def _create_skin_mesh(
                 )
             rig_index = skin_to_rig[skin_bone]
             if rig_index is None:
-                raise RuntimeError(
-                    f"Skin '{path}' has a weighted bone '{skin_bone_names[skin_bone]}' missing from skeleton "
-                    f"'{armature.name}'"
-                )
+                dropped_here = True
+                continue
+            vertex_weights.append((rig_index, weight))
+        total = sum(weight for _, weight in vertex_weights)
+        for rig_index, weight in vertex_weights:
+            if dropped_here and total > 0:
+                weight /= total
             groups[rig_index].add([vertex_index], weight, "REPLACE")
+
+    if dropped_weighted_bones:
+        LOGGER.warning(
+            "Skin '%s': renormalized weights after dropping %d missing bone(s): %s",
+            path,
+            len(dropped_weighted_bones),
+            ", ".join(sorted(dropped_weighted_bones)),
+        )
 
     modifier = mesh_object.modifiers.new("CryEngine Armature", "ARMATURE")
     modifier.object = armature
