@@ -413,7 +413,13 @@ class _DAEConverter:
                     "/vertexindexformat=u16",
                     out_file,
                 ]
-                process = subprocess.Popen(args)
+                process = subprocess.Popen(
+                    args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    errors="replace",
+                )
                 _wait_for_rc(process, out_file)
                 if not os.path.isfile(out_file):
                     raise exceptions.BCryException(
@@ -673,43 +679,113 @@ class _TIFConverter:
 RC_TIMEOUT_SECONDS = 600
 
 
+_RC_OUTPUT_TAIL_LINES = 20
+_RC_OUTPUT_TAIL_CHARS = 2000
+
+
+def _rc_output_tail(value):
+    """Return the last lines of captured Resource Compiler output, if any."""
+    if isinstance(value, bytes):
+        text = value.decode("utf-8", errors="replace")
+    elif isinstance(value, str):
+        text = value
+    else:
+        return ""
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    return "\n".join(lines[-_RC_OUTPUT_TAIL_LINES:])[-_RC_OUTPUT_TAIL_CHARS:]
+
+
+def _read_stream_tail(stream):
+    if stream is None:
+        return ""
+    try:
+        return _rc_output_tail(stream.read())
+    except (OSError, ValueError):
+        return ""
+
+
 def _wait_for_rc(process, filepath, timeout=None):
-    """Wait for RC, kill it on timeout and report a non-zero exit status."""
+    """Wait for RC, kill it on timeout and report a non-zero exit status.
+
+    Captured RC output is appended to the failure message so the reason
+    printed by RC is not lost.
+    """
     if process is None:
         raise exceptions.BCryException(
             f"Resource Compiler did not start for {filepath!r}."
         )
     timeout = RC_TIMEOUT_SECONDS if timeout is None else timeout
-    try:
-        return_code = process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        process.kill()
+    output_tail = ""
+    communicate = getattr(process, "communicate", None)
+    if callable(communicate):
         try:
-            process.wait()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        raise exceptions.BCryException(
-            f"Resource Compiler timed out after {timeout}s for {filepath!r}."
-        ) from error
-    except OSError as error:
-        raise exceptions.BCryException(
-            f"Cannot wait for Resource Compiler for {filepath!r}: {error}"
-        ) from error
-    finally:
-        for stream in (
-            getattr(process, "stdout", None),
-            getattr(process, "stderr", None),
-        ):
+            captured, captured_err = communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            process.kill()
             try:
-                if stream is not None:
-                    stream.close()
-            except OSError:
+                captured, captured_err = communicate()
+            except (OSError, subprocess.TimeoutExpired, ValueError):
+                captured = captured_err = None
+            output_tail = "\n".join(
+                part
+                for part in (_rc_output_tail(captured), _rc_output_tail(captured_err))
+                if part
+            )
+            message = f"Resource Compiler timed out after {timeout}s for {filepath!r}."
+            if output_tail:
+                message += f"\nRC output (tail):\n{output_tail}"
+            raise exceptions.BCryException(message) from error
+        except OSError as error:
+            raise exceptions.BCryException(
+                f"Cannot wait for Resource Compiler for {filepath!r}: {error}"
+            ) from error
+        output_tail = "\n".join(
+            part
+            for part in (_rc_output_tail(captured), _rc_output_tail(captured_err))
+            if part
+        )
+        return_code = process.returncode
+    else:
+        try:
+            return_code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            process.kill()
+            try:
+                process.wait()
+            except (OSError, subprocess.TimeoutExpired):
                 pass
+            raise exceptions.BCryException(
+                f"Resource Compiler timed out after {timeout}s for {filepath!r}."
+            ) from error
+        except OSError as error:
+            raise exceptions.BCryException(
+                f"Cannot wait for Resource Compiler for {filepath!r}: {error}"
+            ) from error
+        finally:
+            tails = []
+            for stream in (
+                getattr(process, "stdout", None),
+                getattr(process, "stderr", None),
+            ):
+                tail = _read_stream_tail(stream)
+                if tail:
+                    tails.append(tail)
+                try:
+                    if stream is not None:
+                        stream.close()
+                except OSError:
+                    pass
+            output_tail = "\n".join(tails)
 
     if return_code != 0:
-        raise exceptions.BCryException(
+        message = (
             f"Resource Compiler failed with exit code {return_code} for {filepath!r}."
         )
+        if output_tail:
+            message += f"\nRC output (tail):\n{output_tail}"
+        raise exceptions.BCryException(message)
 
 
 def run_rc(rc_path, files_to_process, params=None):
@@ -731,7 +807,14 @@ def run_rc(rc_path, files_to_process, params=None):
     rc_dir = os.path.dirname(os.path.abspath(rc_path))
 
     try:
-        run_object = subprocess.Popen(process_params, cwd=rc_dir)
+        run_object = subprocess.Popen(
+            process_params,
+            cwd=rc_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
     except (FileNotFoundError, OSError) as e:
         bcPrint(f"Failed to execute Resource Compiler: {e}", "error")
         raise exceptions.NoRcSelectedException() from e

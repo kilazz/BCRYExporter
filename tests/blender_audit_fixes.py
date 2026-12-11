@@ -9251,6 +9251,55 @@ class AuditFixTests(unittest.TestCase):
             compiler._wait_for_rc(None, "asset.dae")
         self.assertIn("did not start", str(context.exception))
 
+    def test_rc_failure_includes_output_tail(self):
+        import shutil
+
+        from io_bcry_exporter.engine import compiler
+
+        python = shutil.which("python")
+        if python is None:
+            self.skipTest("python executable not available")
+
+        failing = compiler.run_rc(
+            python,
+            [
+                "-c",
+                (
+                    "import sys; print('rc reason line'); "
+                    "print('rc stderr line', file=sys.stderr); sys.exit(1)"
+                ),
+            ],
+        )
+        with self.assertRaises(compiler.exceptions.BCryException) as context:
+            compiler._wait_for_rc(failing, "asset.dae", timeout=30)
+        message = str(context.exception)
+        self.assertIn("exit code 1", message)
+        self.assertIn("rc reason line", message)
+        self.assertIn("rc stderr line", message)
+
+        class FakeProcess:
+            returncode = 7
+            stdout = None
+            stderr = None
+
+            def communicate(self, timeout=None):
+                lines = [f"line {index}" for index in range(30)]
+                return chr(10).join(lines), None
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+            def kill(self):
+                pass
+
+        with self.assertRaises(compiler.exceptions.BCryException) as context:
+            compiler._wait_for_rc(FakeProcess(), "asset.dae", timeout=30)
+        message = str(context.exception)
+        self.assertIn("exit code 7", message)
+        self.assertIn("line 29", message)
+        self.assertNotIn("line 0" + chr(10), message)
+        self.assertIn("line 10", message)
+
     def test_d13_add_locator_locomotion_builds_constraints(self):
         armature = self._armature("LocomotionRig")
         bpy.context.view_layer.objects.active = armature
