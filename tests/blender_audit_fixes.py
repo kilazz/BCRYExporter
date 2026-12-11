@@ -192,6 +192,28 @@ class AuditFixTests(unittest.TestCase):
             any("non-zero shape keys" in issue.message for issue in issues)
         )
 
+    def test_c02_basis_uses_relative_key_not_name_and_keyed_basis_name(self):
+        from io_bcry_exporter.operators.morph_ops import _basis_key, _key_blocks
+
+        obj = self._mesh()
+        renamed_basis = obj.shape_key_add(name="Basis")
+        keyed = obj.shape_key_add(name="Smile")
+        keyed.value = 0.0
+        renamed_basis.name = "Rest"
+        keyed_basis = obj.shape_key_add(name="Basis", from_mix=False)
+        keyed_basis.relative_key = renamed_basis
+        keyed_basis.value = 1.0
+
+        self.assertEqual(_basis_key(obj), renamed_basis)
+        self.assertIn(keyed_basis, _key_blocks(obj))
+
+        issues = []
+        _check_shape_keys(obj, issues)
+        messages = [issue.message for issue in issues]
+        self.assertTrue(any("Basis" in message for message in messages), messages)
+        self.assertFalse(any("Smile" in message for message in messages), messages)
+        self.assertFalse(any("Rest" in message for message in messages), messages)
+
     def test_remove_weight_clears_membership_in_edit_mode(self):
         obj = self._mesh()
         root = obj.vertex_groups.new(name="Root")

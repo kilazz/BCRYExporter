@@ -81,14 +81,18 @@ def _key_blocks(obj, morph_filter=""):
 
 
 def _basis_key(obj):
-    keys = obj.data.shape_keys.key_blocks
-    if "Basis" in keys:
-        return keys["Basis"]
-    if len(keys) > 1:
-        for key in keys:
-            if key.relative_key == key:
-                return key
-    return None
+    keys = list(obj.data.shape_keys.key_blocks)
+    if not keys:
+        return None
+
+    # Basis is identified by its relative-key links, not by its display name.
+    for key in keys:
+        if any(other != key and other.relative_key == key for other in keys):
+            return key
+    for key in keys:
+        if key.relative_key == key:
+            return key
+    return keys[0] if keys[0].name == "Basis" else None
 
 
 def _ensure_shape_keys(obj):

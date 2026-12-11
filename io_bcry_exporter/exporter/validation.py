@@ -127,19 +127,19 @@ def _check_shape_keys(obj, issues):
         return
     blocks = list(obj.data.shape_keys.key_blocks)
     basis = None
-    if "Basis" in obj.data.shape_keys.key_blocks:
-        basis = obj.data.shape_keys.key_blocks["Basis"]
-    elif len(blocks) > 1:
+    for block in blocks:
+        if any(other != block and other.relative_key == block for other in blocks):
+            basis = block
+            break
+    if basis is None:
         for block in blocks:
             if block.relative_key == block:
                 basis = block
                 break
+    if basis is None and blocks and blocks[0].name == "Basis":
+        basis = blocks[0]
     nonzero = [
-        block.name
-        for block in blocks
-        if block != basis
-        and block.name.casefold() != "basis"
-        and abs(block.value) > 1e-6
+        block.name for block in blocks if block != basis and abs(block.value) > 1e-6
     ]
     if nonzero:
         issues.append(
