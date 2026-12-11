@@ -3332,6 +3332,120 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(result, {"CANCELLED"})
         self.assertTrue(any(level == {"ERROR"} for level, _message in empty_reported))
 
+    def test_b33_fix_wheel_transforms_exception_restores_mesh_keys_and_transform(self):
+        from mathutils import Matrix, Vector
+
+        from io_bcry_exporter.operators.proxy_ops import BCRY_OT_fix_wheel_transforms
+
+        original_rest = [Vector((0, 0, 0)), Vector((2, 0, 0)), Vector((0, 2, 0))]
+        original_keys = [vector.copy() for vector in original_rest]
+        original_keys[0].x += 0.25
+        vertices = [SimpleNamespace(co=vector.copy()) for vector in original_rest]
+        key_vertices = [SimpleNamespace(co=vector.copy()) for vector in original_keys]
+        injected = RuntimeError("injected mesh update failure")
+
+        class FakeMesh:
+            shape_keys = SimpleNamespace(
+                key_blocks=[SimpleNamespace(data=key_vertices)]
+            )
+
+            def __init__(self):
+                self.vertices = vertices
+
+            def update(self):
+                raise injected
+
+        mesh = FakeMesh()
+        obj = SimpleNamespace(
+            name="X",
+            type="MESH",
+            data=mesh,
+            matrix_world=Matrix.Identity(4),
+        )
+        original_matrix_world = obj.matrix_world.copy()
+        original_exception_notes = list(getattr(injected, "__notes__", []))
+
+        class FakeOperator:
+            def report(self, *_args):
+                pass
+
+        with self.assertRaises(RuntimeError) as caught:
+            BCRY_OT_fix_wheel_transforms.execute(
+                FakeOperator(), SimpleNamespace(active_object=obj)
+            )
+
+        self.assertIs(caught.exception, injected)
+        for vertex, original in zip(vertices, original_rest):
+            self.assertEqual(vertex.co, original)
+        for key_vertex, original in zip(key_vertices, original_keys):
+            self.assertEqual(key_vertex.co, original)
+        self.assertEqual(obj.matrix_world, original_matrix_world)
+        notes = list(getattr(injected, "__notes__", []))
+        self.assertEqual(len(notes), len(original_exception_notes) + 1)
+        self.assertIn(
+            "Restoration failed for restore mesh update",
+            notes[len(original_exception_notes)],
+        )
+
+    def test_b33_fix_wheel_transforms_preserves_shape_keys_at_all_influences(self):
+        from io_bcry_exporter.operators.proxy_ops import BCRY_OT_fix_wheel_transforms
+
+        obj = self._mesh("ShapedWheel")
+        mesh = obj.data
+        for vertex in mesh.vertices:
+            coordinates = vertex.co.copy()
+            coordinates.x += 1.0
+            vertex.co = coordinates
+
+        obj.shape_key_add(name="Basis")
+        morph = obj.shape_key_add(name="Morph")
+        morph_coordinates = morph.data[0].co.copy()
+        morph_coordinates.x += 0.25
+        morph_coordinates.y -= 0.1
+        morph.data[0].co = morph_coordinates
+
+        obj.location = (3.0, 4.0, 5.0)
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = (0.2, -0.3, 0.4)
+        obj.scale = (1.2, 0.8, 1.5)
+        modifier = obj.modifiers.new(name="PreserveShape", type="SUBSURF")
+        modifier.levels = 1
+        modifier.render_levels = 1
+        bpy.context.view_layer.update()
+
+        def evaluated_world(influence):
+            morph.value = influence
+            bpy.context.view_layer.update()
+            evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            evaluated_mesh = evaluated.to_mesh()
+            world_coordinates = [
+                (obj.matrix_world @ vertex.co).copy()
+                for vertex in evaluated_mesh.vertices
+            ]
+            evaluated.to_mesh_clear()
+            return world_coordinates
+
+        original = {
+            influence: evaluated_world(influence) for influence in (0.0, 0.5, 1.0)
+        }
+
+        context = SimpleNamespace(active_object=obj)
+        operator = SimpleNamespace(report=lambda *_args: None)
+        result = BCRY_OT_fix_wheel_transforms.execute(operator, context)
+        self.assertEqual(result, {"FINISHED"})
+
+        for influence, original_coordinates in original.items():
+            restored_coordinates = evaluated_world(influence)
+            for original_vertex, restored_vertex in zip(
+                original_coordinates, restored_coordinates
+            ):
+                for component in range(3):
+                    self.assertAlmostEqual(
+                        original_vertex[component],
+                        restored_vertex[component],
+                        places=5,
+                    )
+
     def test_b32_edit_render_mesh_invalid_exception_and_udp_rollback(self):
         from io_bcry_exporter.operators import proxy_ops
 

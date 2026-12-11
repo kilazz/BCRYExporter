@@ -1009,12 +1009,59 @@ class BCRY_OT_fix_wheel_transforms(bpy.types.Operator):
         original_matrix_world = ob.matrix_world.copy()
         world_center = original_matrix_world @ local_center
 
-        for vertex in ob.data.vertices:
-            vertex.co -= local_center
-        matrix_world = original_matrix_world.copy()
-        matrix_world.translation = world_center
-        ob.matrix_world = matrix_world
-        ob.data.update()
+        key_blocks = []
+        original_key_coordinates = []
+        try:
+            shape_keys = ob.data.shape_keys
+            key_blocks = list(shape_keys.key_blocks) if shape_keys is not None else []
+            original_key_coordinates = [
+                [key_vertex.co.copy() for key_vertex in key_block.data]
+                for key_block in key_blocks
+            ]
+
+            for vertex, original in zip(ob.data.vertices, coordinates):
+                vertex.co = original - local_center
+            for key_block, originals in zip(key_blocks, original_key_coordinates):
+                for key_vertex, original in zip(key_block.data, originals):
+                    key_vertex.co = original - local_center
+
+            matrix_world = original_matrix_world.copy()
+            matrix_world.translation = world_center
+            ob.matrix_world = matrix_world
+            ob.data.update()
+        except BaseException as original_exception:
+            restoration_errors = []
+
+            def restore_mesh_vertices():
+                for vertex, original in zip(ob.data.vertices, coordinates):
+                    vertex.co = original
+
+            _restore_step(
+                "restore mesh vertices", restore_mesh_vertices, restoration_errors
+            )
+            for key_index, key_block in enumerate(key_blocks):
+                if key_index >= len(original_key_coordinates):
+                    continue
+                originals = original_key_coordinates[key_index]
+
+                def restore_key_block(key_block=key_block, originals=originals):
+                    for key_vertex, original in zip(key_block.data, originals):
+                        key_vertex.co = original
+
+                _restore_step(
+                    f"restore shape key {key_index}",
+                    restore_key_block,
+                    restoration_errors,
+                )
+            _restore_step(
+                "restore world transform",
+                lambda: setattr(ob, "matrix_world", original_matrix_world),
+                restoration_errors,
+            )
+            _restore_step("restore mesh update", ob.data.update, restoration_errors)
+            _attach_restoration_errors(original_exception, restoration_errors)
+            raise
+
         return {"FINISHED"}
 
 
