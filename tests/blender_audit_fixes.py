@@ -6480,6 +6480,96 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f11_fakebones_keyframes_idempotent_and_cleanup(self):
+        from io_bcry_exporter.exporter.dae_animation import _action_fcurves
+        from io_bcry_exporter.utils.armature import (
+            add_fakebones,
+            get_fakebone,
+            get_keyframes,
+            process_animation,
+            remove_fakebones,
+        )
+        from io_bcry_exporter.utils.mesh import remove_unused_actions
+
+        scene = bpy.context.scene
+        saved_start, saved_end = scene.frame_start, scene.frame_end
+        scene.frame_start, scene.frame_end = 1, 5
+        try:
+            armature = self._armature("RigF11")
+            bpy.ops.object.mode_set(mode="EDIT")
+            root = armature.data.edit_bones["Root"]
+            child = armature.data.edit_bones.new("Child")
+            child.head = (0, 1, 0)
+            child.tail = (0, 2, 0)
+            child.parent = root
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+            bpy.ops.object.mode_set(mode="POSE")
+            armature.pose.bones["Root"].location.x = 0.0
+            armature.pose.bones["Root"].keyframe_insert("location", frame=1)
+            armature.pose.bones["Root"].location.x = 1.0
+            armature.pose.bones["Root"].keyframe_insert("location", frame=5)
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+            # Slotted action (Blender 5) is readable end to end.
+            self.assertIsNotNone(armature.animation_data.action)
+            self.assertIsNotNone(getattr(armature.animation_data, "action_slot", None))
+
+            locations, _rotations = get_keyframes(armature)
+            self.assertEqual(len(locations), 5)
+            self.assertEqual(set(locations[0]), {"Root", "Child"})
+            self.assertAlmostEqual(locations[0]["Root"].x, 0.0, places=5)
+            self.assertAlmostEqual(locations[-1]["Root"].x, 1.0, places=5)
+            # Child is parent-relative and stable across the range.
+            child_first = locations[0]["Child"]
+            child_last = locations[-1]["Child"]
+            self.assertAlmostEqual(child_first.x, child_last.x, places=5)
+            self.assertAlmostEqual(child_first.y, child_last.y, places=5)
+            self.assertAlmostEqual(child_first.z, child_last.z, places=5)
+            self.assertGreater(child_first.length, 0.5)
+            root_frames = [entry["Root"].x for entry in locations]
+            self.assertEqual(root_frames, sorted(root_frames))
+
+            export_root = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_root)
+            node = bpy.data.collections.new("RigF11.i_caf")
+            export_root.children.link(node)
+            node.objects.link(armature)
+
+            add_fakebones(group=node)
+            fake_root = get_fakebone("Root")
+            fake_child = get_fakebone("Child")
+            self.assertIsNotNone(fake_root)
+            self.assertIsNotNone(fake_child)
+            self.assertIsNotNone(fake_root.animation_data.action)
+
+            def loc_point_counts(fakebone):
+                curves = _action_fcurves(fakebone.animation_data.action, fakebone)
+                return [
+                    len(curve.keyframe_points)
+                    for curve in curves
+                    if curve.data_path == "location"
+                ]
+
+            self.assertEqual(loc_point_counts(fake_root), [5, 5, 5])
+
+            # Re-running must not duplicate keys or actions.
+            actions_before = {action.name for action in bpy.data.actions}
+            process_animation(armature, armature.data)
+            self.assertEqual(loc_point_counts(fake_root), [5, 5, 5])
+            self.assertEqual(
+                {action.name for action in bpy.data.actions}, actions_before
+            )
+
+            # Untagged user actions survive remove_unused_actions.
+            remove_unused_actions()
+            self.assertIn("RigF11Action", {action.name for action in bpy.data.actions})
+
+            remove_fakebones()
+            self.assertIsNone(get_fakebone("Root"))
+        finally:
+            scene.frame_start, scene.frame_end = saved_start, saved_end
+
     def test_f12_animation_operator_runs_export_check_and_persists(self):
         from io_bcry_exporter.operators import export_ops
 
