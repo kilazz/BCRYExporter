@@ -192,6 +192,83 @@ class AuditFixTests(unittest.TestCase):
             any("non-zero shape keys" in issue.message for issue in issues)
         )
 
+    def test_a10_get_bmesh_restores_original_active_on_success_and_failure(self):
+        from io_bcry_exporter.utils.mesh import (
+            _export_meshes,
+            clear_bmesh,
+            get_bmesh,
+        )
+
+        original = self._mesh("OriginalActive")
+        target = self._mesh("TargetMesh")
+        other = self._mesh("OtherMesh")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        original.select_set(True)
+        bpy.context.view_layer.objects.active = original
+
+        target_bmesh = get_bmesh(target)
+        clear_bmesh(target, target_bmesh)
+        self.assertIs(bpy.context.view_layer.objects.active, original)
+        self.assertNotIn(target, _export_meshes)
+
+        injected = RuntimeError("injected BMesh construction failure")
+        with (
+            mock.patch.object(bmesh, "new", side_effect=injected),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            get_bmesh(other)
+        self.assertIs(caught.exception, injected)
+        self.assertIs(bpy.context.view_layer.objects.active, original)
+        self.assertNotIn(other, _export_meshes)
+
+    def test_a10_get_bmesh_nested_cache_restores_outer(self):
+        from io_bcry_exporter.utils.mesh import (
+            _export_meshes,
+            clear_bmesh,
+            get_bmesh,
+            get_export_mesh,
+        )
+
+        obj = self._mesh("NestedBMesh")
+        original_mesh = obj.data
+        outer = get_bmesh(obj)
+        outer_temporary_mesh = get_export_mesh(obj)
+        self.assertNotEqual(outer_temporary_mesh, original_mesh)
+
+        inner = get_bmesh(obj)
+        self.assertEqual(len(_export_meshes[obj]), 2)
+        clear_bmesh(obj, inner)
+        self.assertEqual(get_export_mesh(obj), outer_temporary_mesh)
+        self.assertEqual(len(_export_meshes[obj]), 1)
+        clear_bmesh(obj, outer)
+        self.assertEqual(get_export_mesh(obj), original_mesh)
+        self.assertNotIn(obj, _export_meshes)
+
+    def test_a10_get_bmesh_nested_failure_preserves_outer_cache(self):
+        from io_bcry_exporter.utils.mesh import (
+            _export_meshes,
+            clear_bmesh,
+            get_bmesh,
+            get_export_mesh,
+        )
+
+        obj = self._mesh("NestedBMeshFailure")
+        outer = get_bmesh(obj)
+        outer_temporary_mesh = get_export_mesh(obj)
+        injected = RuntimeError("injected inner BMesh failure")
+
+        with (
+            mock.patch.object(bmesh, "new", side_effect=injected),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            get_bmesh(obj)
+        self.assertIs(caught.exception, injected)
+        self.assertEqual(len(_export_meshes[obj]), 1)
+        self.assertEqual(get_export_mesh(obj), outer_temporary_mesh)
+        clear_bmesh(obj, outer)
+
     def test_c04_transfer_coords_index_nearest_shorter_and_source_order(self):
         from io_bcry_exporter.operators.morph_ops import _transfer_coords
 

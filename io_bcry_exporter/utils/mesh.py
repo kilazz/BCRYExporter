@@ -6,33 +6,91 @@
 import bmesh
 import bpy
 
+from .scene_state import _attach_restoration_errors, _restore_step
+
 _export_meshes = {}
+
+
+def _restore_original_active(original_active):
+    view_layer = bpy.context.view_layer
+    if view_layer is not None:
+        view_layer.objects.active = original_active
+
+
+def _pop_cache_entry(object_):
+    states = _export_meshes.get(object_)
+    if not states:
+        return
+    states.pop()
+    if not states:
+        _export_meshes.pop(object_, None)
+
+
+def _pop_and_clear_cache_entry(object_):
+    states = _export_meshes.get(object_)
+    if not states:
+        return
+    mesh_owner, _mesh = states.pop()
+    if states:
+        return
+    _export_meshes.pop(object_, None)
+    mesh_owner.to_mesh_clear()
 
 
 def get_bmesh(object_, apply_modifiers=False):
     """Retrieves a BMesh representation of a mesh object."""
-    bpy.context.view_layer.objects.active = object_
+    view_layer = bpy.context.view_layer
+    original_active = view_layer.objects.active if view_layer is not None else None
 
     mesh_owner = None
     bmesh_ = None
+    had_previous = bool(_export_meshes.get(object_))
+    mesh_created = False
+    cache_appended = False
     try:
+        if view_layer is not None:
+            view_layer.objects.active = object_
         if apply_modifiers:
-            bpy.context.view_layer.update()
+            view_layer.update()
             depsgraph = bpy.context.evaluated_depsgraph_get()
             mesh_owner = object_.evaluated_get(depsgraph)
         else:
             mesh_owner = object_
         mesh = mesh_owner.to_mesh()
-        _export_meshes[object_] = (mesh_owner, mesh)
+        mesh_created = True
+        _export_meshes.setdefault(object_, []).append((mesh_owner, mesh))
+        cache_appended = True
         bmesh_ = bmesh.new()
         bmesh_.from_mesh(mesh)
+        _restore_original_active(original_active)
         return bmesh_
-    except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError):
+    except BaseException as exception:
+        restoration_errors = []
         if bmesh_ is not None:
-            bmesh_.free()
-        if mesh_owner is not None:
-            mesh_owner.to_mesh_clear()
-        _export_meshes.pop(object_, None)
+            _restore_step("BMesh cleanup", bmesh_.free, restoration_errors)
+        if cache_appended:
+            _restore_step(
+                "mesh cache cleanup",
+                lambda: _pop_cache_entry(object_),
+                restoration_errors,
+            )
+        elif not had_previous:
+            _restore_step(
+                "mesh cache cleanup",
+                lambda: _export_meshes.pop(object_, None),
+                restoration_errors,
+            )
+        if mesh_created and not had_previous:
+            _restore_step(
+                "temporary mesh cleanup", mesh_owner.to_mesh_clear, restoration_errors
+            )
+        # With an outer cache owner, inner temporary meshes are cleared last.
+        _restore_step(
+            "original active object",
+            lambda: _restore_original_active(original_active),
+            restoration_errors,
+        )
+        _attach_restoration_errors(exception, restoration_errors)
         raise
 
 
@@ -40,16 +98,22 @@ def clear_bmesh(object_, bmesh_):
     """Disposes of allocated BMesh + temporary mesh; source modifiers stay intact."""
     try:
         bmesh_.free()
-    finally:
-        state = _export_meshes.pop(object_, None)
-        if state is not None:
-            state[0].to_mesh_clear()
+    except BaseException as exception:
+        restoration_errors = []
+        _restore_step(
+            "temporary mesh cleanup",
+            lambda: _pop_and_clear_cache_entry(object_),
+            restoration_errors,
+        )
+        _attach_restoration_errors(exception, restoration_errors)
+        raise
+    _pop_and_clear_cache_entry(object_)
 
 
 def get_export_mesh(object_):
     """Returns the cached evaluated mesh for the object."""
-    state = _export_meshes.get(object_)
-    return state[1] if state is not None else object_.data
+    states = _export_meshes.get(object_)
+    return states[-1][1] if states else object_.data
 
 
 def bcry_split_modifier(object_):
