@@ -188,12 +188,33 @@ def get_chr_node_from_skeleton(armature):
 
 
 def get_chr_object_from_skeleton(armature):
-    """Locates the skin/mesh associated with the parent bone of a skeletal node."""
-    for child in armature.children:
-        for group in child.users_collection:
-            if group.name.endswith(".chr"):
-                return child
-    return None
+    """Locates the skin/mesh associated with the parent bone of a skeletal node.
+
+    Bone-geometry proxies (`<bone>_boneGeometry`) are children of the
+    armature in the same `.chr` collection, so prefer a real skinned mesh
+    (an Armature modifier pointing at this armature, or a mesh that is not
+    a bone proxy) over the first CHR child.
+    """
+    candidates = [
+        child
+        for child in armature.children
+        if any(
+            collection.name.endswith(".chr")
+            for collection in child.users_collection
+        )
+    ]
+    for child in candidates:
+        if child.type != "MESH" or is_bone_geometry(child):
+            continue
+        if any(
+            modifier.type == "ARMATURE" and modifier.object == armature
+            for modifier in child.modifiers
+        ):
+            return child
+    for child in candidates:
+        if child.type == "MESH" and not is_bone_geometry(child):
+            return child
+    return candidates[0] if candidates else None
 
 
 def get_chr_names(just_selected=False):

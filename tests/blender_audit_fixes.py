@@ -7538,6 +7538,88 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_d14_physicalize_skeleton_is_idempotent_and_clear_removes_it(self):
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        chr_collection = bpy.data.collections.new("Hero.chr")
+        root.children.link(chr_collection)
+
+        armature = self._armature("HeroRig", collection=chr_collection)
+        bpy.ops.object.mode_set(mode="EDIT")
+        pelvis = armature.data.edit_bones["Root"]
+        pelvis.name = "Bip01 Pelvis"
+        thigh = armature.data.edit_bones.new("Bip01 L Thigh")
+        thigh.head = (0.0, 0.0, 0.0)
+        thigh.tail = (0.0, 0.0, -1.0)
+        thigh.parent = pelvis
+        bpy.ops.object.mode_set(mode="POSE")
+        for pose_bone in armature.pose.bones:
+            pose_bone.select = True
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        mesh = self._mesh("HeroBody", collection=chr_collection)
+        mesh.parent = armature
+        group = mesh.vertex_groups.new(name="Bip01 Pelvis")
+        group.add(list(range(len(mesh.data.vertices))), 1.0, "REPLACE")
+        modifier = mesh.modifiers.new(name="Armature", type="ARMATURE")
+        modifier.object = armature
+
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        armature.data.pose_position = "POSE"
+
+        result = bpy.ops.bcry.physicalize_skeleton("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertEqual(armature.data.pose_position, "POSE")
+        physic = bpy.data.objects.get("HeroRig_Phys")
+        self.assertIsNotNone(physic)
+        self.assertEqual(physic.type, "ARMATURE")
+        phys_bone_names = {bone.name for bone in physic.data.bones}
+        self.assertEqual(phys_bone_names, {"Bip01 Pelvis_Phys", "Bip01 L Thigh_Phys"})
+        self.assertEqual(
+            physic.data.bones["Bip01 L Thigh_Phys"].parent.name, "Bip01 Pelvis_Phys"
+        )
+        proxies = [
+            obj for obj in bpy.data.objects if obj.name.endswith("_boneGeometry")
+        ]
+        self.assertEqual(
+            {obj.name for obj in proxies},
+            {"Bip01 Pelvis_boneGeometry", "Bip01 L Thigh_boneGeometry"},
+        )
+        for proxy in proxies:
+            self.assertIs(proxy.parent, armature)
+            self.assertEqual(proxy.parent_type, "BONE")
+            self.assertIn(proxy.parent_bone, {"Bip01 Pelvis", "Bip01 L Thigh"})
+            self.assertIn(chr_collection, proxy.users_collection)
+        self.assertEqual(
+            armature.pose.bones["Bip01 Pelvis"].get("phys_proxy"), "capsule"
+        )
+        # The primitive (skinned) mesh receives the NoDraw material.
+        self.assertTrue(mesh.material_slots)
+        self.assertEqual(
+            mesh.material_slots[0].material.name,
+            "HeroRig__01__No_Draw__physProxyNoDraw",
+        )
+
+        # A second run replaces proxies / physic skeleton instead of
+        # accumulating `.001` duplicates.
+        result = bpy.ops.bcry.physicalize_skeleton("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        names = [obj.name for obj in bpy.data.objects]
+        self.assertEqual(names.count("Bip01 Pelvis_boneGeometry"), 1)
+        self.assertEqual(names.count("HeroRig_Phys"), 1)
+        self.assertFalse(any(name.endswith(".001") for name in names))
+
+        result = bpy.ops.bcry.clear_skeleton_physics("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertIsNone(bpy.data.objects.get("HeroRig_Phys"))
+        self.assertFalse(
+            any(obj.name.endswith("_boneGeometry") for obj in bpy.data.objects)
+        )
+        self.assertIsNotNone(bpy.data.objects.get("HeroBody"))
+        self.assertIsNotNone(bpy.data.objects.get("HeroRig"))
+
     def test_g09_path_helpers_round_trip(self):
         import tempfile
 

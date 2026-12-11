@@ -826,6 +826,14 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
         context.view_layer.active_layer_collection = x
 
         armature = context.active_object
+        if armature is None or armature.type != "ARMATURE":
+            self.report({"ERROR"}, "Select an armature object.")
+            return {"CANCELLED"}
+        if not armature.users_collection:
+            self.report({"ERROR"}, "Armature is not linked to any collection.")
+            return {"CANCELLED"}
+        original_mode = armature.mode
+        original_pose_position = armature.data.pose_position
         armature_collection = armature.users_collection[0]
         materials = {}
 
@@ -853,6 +861,12 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
                         bone_verts_ws[vg_name].append(v_ws)
 
         collection = utils.get_chr_node_from_skeleton(armature)
+        if collection is None:
+            self.report(
+                {"ERROR"},
+                "Your armature has to has a primitive mesh which added to a CHR node!",
+            )
+            return {"CANCELLED"}
         self.__create_materials(armature, materials)
         armature.data.pose_position = "REST"
 
@@ -880,6 +894,17 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
 
                 if radius <= 0.001:
                     radius = getattr(self, f"radius_{bone_type}", self.radius_other)
+
+                # A re-run replaces the previous proxy instead of leaving a
+                # `.001` duplicate that clear/export would miss.
+                existing_proxy = bpy.data.objects.get(name)
+                if (
+                    existing_proxy is not None
+                    and existing_proxy.type == "MESH"
+                    and existing_proxy.parent == armature
+                    and existing_proxy.parent_bone == bone_name
+                ):
+                    bpy.data.objects.remove(existing_proxy, do_unlink=True)
 
                 # Build geometry through BMesh dynamically
                 mesh_data = bpy.data.meshes.new(name)
@@ -974,22 +999,41 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
             context.view_layer.objects.active = armature
             armature.select_set(True)
+            # Detect the duplicate by identity instead of assuming `.001`:
+            # a pre-existing `<name>_Phys` or `<name>.001` object would
+            # otherwise silently redirect the rename.
+            preexisting = set(bpy.data.objects)
             bpy.ops.object.duplicate()
+            duplicates = [obj for obj in bpy.data.objects if obj not in preexisting]
+            physic_armature = next(
+                (obj for obj in duplicates if obj.type == "ARMATURE"), None
+            )
+            if physic_armature is None:
+                self.report({"ERROR"}, "Failed to duplicate the armature.")
+                return {"CANCELLED"}
             bpy.ops.object.mode_set(mode="EDIT")
             bpy.ops.armature.select_all(action="INVERT")
             bpy.ops.armature.delete()
             bpy.ops.object.mode_set(mode="OBJECT")
 
-            armature_name = f"{armature.name}.001"
             physic_name = f"{armature.name}_Phys"
+            # Remove a stale physic skeleton from a previous run first so
+            # this run replaces it instead of producing `<name>_Phys.001`.
+            stale_phys = bpy.data.objects.get(physic_name)
+            if (
+                stale_phys is not None
+                and stale_phys is not physic_armature
+                and stale_phys.type == "ARMATURE"
+            ):
+                bpy.data.objects.remove(stale_phys, do_unlink=True)
             armature.select_set(False)
             location = armature.location.copy()
             location.x -= 1.63
 
-            physic_armature = bpy.data.objects[armature_name]
             physic_armature.name = physic_name
             physic_armature.data.name = physic_name
-            physic_armature.users_collection[0].objects.unlink(physic_armature)
+            if physic_armature.users_collection:
+                physic_armature.users_collection[0].objects.unlink(physic_armature)
             armature_collection.objects.link(physic_armature)
 
             physic_armature.select_set(True)
@@ -1003,14 +1047,15 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
 
             physic_armature.select_set(False)
 
-        self.__set_primitive_mesh_material(armature, materials)
+        self.__set_primitive_mesh_material(armature, materials, skinned_mesh)
 
         armature.select_set(True)
         context.view_layer.objects.active = armature
 
-        # Restore viewport back to original POSE mode
-        bpy.ops.object.mode_set(mode="POSE")
-        armature.data.pose_position = "POSE"
+        # Restore the original viewport mode and pose display instead of
+        # unconditionally forcing POSE mode / pose_position.
+        bpy.ops.object.mode_set(mode=original_mode)
+        armature.data.pose_position = original_pose_position
 
         return {"FINISHED"}
 
@@ -1033,8 +1078,13 @@ class BCRY_OT_physicalize_skeleton(bpy.types.Operator):
                         phys_edit_bone.parent = phys_parent_edit_bone
                         break
 
-    def __set_primitive_mesh_material(self, armature, materials):
-        object_ = utils.get_chr_object_from_skeleton(armature)
+    def __set_primitive_mesh_material(self, armature, materials, skinned_mesh=None):
+        # Prefer the mesh that was actually found for radius analysis;
+        # `get_chr_object_from_skeleton` returns the first CHR child, which
+        # may be an unrelated helper object.
+        object_ = skinned_mesh or utils.get_chr_object_from_skeleton(armature)
+        if object_ is None or object_.type != "MESH":
+            return
         object_.select_set(True)
         bpy.context.view_layer.objects.active = object_
         mat = None
