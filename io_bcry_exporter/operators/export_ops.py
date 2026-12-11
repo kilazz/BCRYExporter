@@ -20,6 +20,8 @@ from ..exporter import dae_animation as export_animations
 
 # Import the actual exporters under legacy aliases to maintain exact compatibility
 from ..exporter import dae_geometry as export
+from ..exporter.export_metadata import stamp_exports
+from ..exporter.game_profiles import GAME_PROFILES
 
 
 def _report_operator_error(operator, message):
@@ -80,7 +82,8 @@ def _run_export_check(operator):
     from ..exporter.validation import blocking_issues, validate_scene
 
     issues = validate_scene(
-        selected_only=getattr(operator, "export_selected_nodes", False)
+        selected_only=getattr(operator, "export_selected_nodes", False),
+        target_profile=getattr(operator, "target_profile", None),
     )
     for issue in issues:
         bcPrint(issue.format(), "error" if issue.blocking else "warning")
@@ -633,6 +636,13 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         default=False,
     )
 
+    target_profile: EnumProperty(
+        name="Target Game",
+        description="Game rules for Export Check: skin influence limit and material IDs.",
+        items=[(key, key, "") for key in GAME_PROFILES],
+        default="cryengine",
+    )
+
     is_animation_process = False
 
     class Config:
@@ -660,10 +670,17 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
                 "save_dae",
                 "save_tiffs",
                 "run_in_profiler",
+                "target_profile",
                 "is_animation_process",
             )
             for attribute in attributes:
-                setattr(self, attribute, getattr(config, attribute))
+                setattr(
+                    self,
+                    attribute,
+                    "cryengine"
+                    if attribute == "target_profile" and not hasattr(config, attribute)
+                    else getattr(config, attribute),
+                )
 
             self.bcry_version = VERSION
             self.rc_path = Configuration.rc_path
@@ -708,6 +725,9 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
             Configuration.save()
 
             config = BCRY_OT_export.Config(config=self)
+            # Remember these settings on each export node so the next
+            # export can restore them with one click (see the Export panel).
+            stamp_exports(utils.get_export_nodes(self.export_selected_nodes), self)
             if self.run_in_profiler:
                 import cProfile
 
@@ -779,6 +799,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         box.prop(self, "use_f32_vertex_format")
         box.prop(self, "eight_weights_per_vertex")
         box.prop(self, "vcloth_pre_process")
+        box.prop(self, "target_profile")
 
         box = col.box()
         box.label(text="Material & Texture", icon="TEXTURE")
@@ -1315,6 +1336,58 @@ class BCRY_OT_error_handler(bpy.types.Operator):
         col.split(factor=0.2)
 
 
+class BCRY_OT_inspect_rc_output(bpy.types.Operator, ExportHelper):
+    """Inspect compiled RC output files (.cgf/.chr/.skin) without importing."""
+
+    bl_label = "Inspect RC Output"
+    bl_idname = "bcry.inspect_rc_output"
+    filename_ext = ".dae"
+    filter_glob: StringProperty(default="*.cgf;*.cga;*.chr;*.skin", options={"HIDDEN"})
+
+    def execute(self, context):
+        from pathlib import Path as _Path
+
+        from ..exporter.rc_inspect import inspect_rc_output
+
+        path = _Path(self.filepath)
+        try:
+            summary = inspect_rc_output(path)
+        except (OSError, RuntimeError) as exception:
+            return _report_operator_cancelled(self, exception)
+        bcPrint(summary["summary"], "info")
+        self.report(
+            {"INFO"},
+            f"{path.name}: {summary['meshes']} mesh(es), "
+            f"{summary['vertices']} vertices, {summary['bones']} bone(s), "
+            f"materials: {', '.join(summary['materials']) or 'none'}",
+        )
+        return {"FINISHED"}
+
+
+class BCRY_OT_restore_last_export_settings(bpy.types.Operator):
+    """Copy settings stamped on export nodes into the Export dialog defaults."""
+
+    bl_label = "Restore Last Export Settings"
+    bl_idname = "bcry.restore_last_export_settings"
+    bl_options: ClassVar[set[str]] = {"REGISTER"}
+
+    def execute(self, context):
+        from ..exporter.export_metadata import apply_to_operator, read_metadata
+
+        applied = []
+        for node in utils.get_export_nodes(False):
+            metadata = read_metadata(node)
+            if metadata:
+                applied = apply_to_operator(metadata, Configuration)
+                break
+        if not applied:
+            self.report({"WARNING"}, "No saved export settings on export nodes.")
+            return {"CANCELLED"}
+        Configuration.save()
+        self.report({"INFO"}, f"Restored {len(applied)} export setting(s).")
+        return {"FINISHED"}
+
+
 # Expose classes to operators/__init__.py dynamically
 classes = (
     BCRY_OT_find_rc,
@@ -1328,4 +1401,6 @@ classes = (
     BCRY_OT_export_animations,
     BCRY_OT_quick_export,
     BCRY_OT_error_handler,
+    BCRY_OT_inspect_rc_output,
+    BCRY_OT_restore_last_export_settings,
 )

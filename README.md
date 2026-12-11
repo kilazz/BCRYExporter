@@ -6,9 +6,11 @@ Blender **5.2 LTS** add-on for exporting CryEngine assets, importing CryEngine a
 
 - **Export:** CGF, CGA, CHR, SKIN; timeline/value/marker animation ranges; `_LODx`; CryEngine export nodes.
 - **Materials:** `.mtl`, preserved material slots, optional embedded textures, optional TIFF→DDS; export fails on missing/empty materials; RC errors cancel export.
-- **Import:** `.cdf`, `.cga`, `.cgf`, `.chr`, `.skin`; compiled chunks, bones, skins, UVs, MTL, DDS/BC5; `.cdf` can resolve `.chr` + SKIN attachments.
+- **Import:** `.cdf`, `.cga`, `.cgf`, `.chr`, `.skin`; compiled chunks, bones, skins, UVs, MTL, DDS/BC5; `.cdf` can resolve `.chr` + SKIN attachments. Materials are read from plain XML, **CryXmlB** and **pbxml** `.mtl` files (truncated plain XML still recovers the first material).
 - **Mesh tools:** degenerate/multi-face diagnostics, weightless vertices, UV checks, proxies, decals, LODs. `Fix Bone Orientations` restores CryEngine bone axes from stored metadata or a source `.chr` (auto-found or supplied via **Source CHR**). By default it preserves current bone length; disable **Preserve Bone Length** only to restore source lengths. Without `.chr`, it uses a conservative child-bone fallback that preserves length and skips IK/look/helper bones.
-- **Export Check:** CryTools-style pre-export validation: object transforms, materials, close vertices, non-zero shape keys, bone scale, twist-bone parents and weapon-bone children. Runs automatically before export or from **Export → Export Check**.
+- **Export Check:** CryTools-style pre-export validation: object transforms, materials, close vertices, non-zero shape keys, bone scale, twist-bone parents and weapon-bone children. Runs automatically before export or from **Export → Export Check**. The **Target Game** profile adds per-game rules: skin influence limits (5 for Crysis 1/CE2 and Crysis 2/CE3, 8 for Crysis 3/CryEngine) and XSI-style material IDs `_<ID>_<Name>` (0–31, no duplicates or gaps within an export node; IDs are only checked when already present).
+- **Inspect RC Output:** **Export → Inspect RC Output** reads a compiled `.cgf`/`.cga`/`.chr`/`.skin` back without importing it and reports meshes, vertices, indices, bones, nodes and materials.
+- **Restore Last Export Settings:** each export stamps the dialog settings on its export-node collections; **Export → Restore Last Export Settings** reads them back into the configuration.
 - **Morph Tools:** bake shape keys to CryEngine morph meshes, extract/transfer morphs, nearest-vertex LOD morphs, index-preserving X/Y/Z mirror, pose-shape baking.
 - **Batch Export:** folder batch over `.blend` files with subfolder preservation, check-only mode, optional RC and filename bone detection.
 - **Rigging helpers:** helper-bone select/hide, nub-bone comment/remove, weapon-bone mirror, twist-bone reparent, animated vertex deformation bake.
@@ -90,7 +92,7 @@ blender -b --factory-startup --python tests/blender_export_check.py
 blender -b --factory-startup --python tests/blender_max_plugin_tools.py
 blender -b --factory-startup --python tests/blender_cryengine_import.py
 blender -b --factory-startup --python tests/blender_cryengine_rc.py
-python -m pytest tests/test_build_extension.py -q
+python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q
 python -m ruff check .
 python -m ruff format --check .
 python -m compileall io_bcry_exporter tests scripts

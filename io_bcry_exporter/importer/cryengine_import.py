@@ -24,6 +24,10 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from ..utils.scene_state import _attach_restoration_errors, _restore_step
+from . import chunk_reader
+from .mtl_reader import parse_mtl_color as _parse_mtl_color  # noqa: F401 - legacy alias for tests
+from .mtl_reader import parse_mtl_float as _parse_mtl_float  # noqa: F401 - legacy alias for tests
+from .mtl_reader import read_mtl as _read_mtl_file
 
 LOGGER = logging.getLogger("bcry.importer")
 if not LOGGER.handlers:
@@ -738,151 +742,12 @@ def _set_node_input(node, socket_names, value):
     return None
 
 
-def _parse_mtl_float(value, default, name, *, minimum=None, maximum=None):
-    """Parse finite numeric MTL fields without breaking the whole asset."""
-    if value is None or value == "":
-        return default
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        LOGGER.warning("Invalid MTL %s value %r; using %s", name, value, default)
-        return default
-    if not math.isfinite(number):
-        LOGGER.warning("Non-finite MTL %s value %r; using %s", name, value, default)
-        return default
-    if minimum is not None:
-        number = max(minimum, number)
-    if maximum is not None:
-        number = min(maximum, number)
-    return number
+# Material definition parsing lives in the pure-Python mtl_reader
+# (plain XML, CryXmlB, pbxml).
 
 
 def _read_mtl(mtl_path):
-    if not mtl_path or not mtl_path.is_file():
-        LOGGER.warning("Material file not found: %s", mtl_path)
-        return []
-    LOGGER.info("Reading CryEngine material file: %s", mtl_path)
-    try:
-        source = mtl_path.read_text(encoding="utf-8-sig")
-    except OSError as exc:
-        LOGGER.exception("Unable to parse material file")
-        raise RuntimeError(f"Could not read MTL '{mtl_path}': {exc}")
-    try:
-        root = ET.fromstring(source)
-    except ET.ParseError as exc:
-        prefix_end = source.rfind("</Material>")
-        submaterials_start = source.find("<SubMaterials")
-        if (
-            source.lstrip().startswith("<Material")
-            and submaterials_start >= 0
-            and prefix_end > submaterials_start
-        ):
-            recovered_source = (
-                source[: prefix_end + len("</Material>")]
-                + "\n </SubMaterials>\n</Material>"
-            )
-            try:
-                root = ET.fromstring(recovered_source)
-            except ET.ParseError:
-                LOGGER.exception("Unable to recover complete MTL material entries")
-                raise RuntimeError(f"Could not parse MTL '{mtl_path}': {exc}")
-            LOGGER.warning(
-                "MTL '%s' is incomplete (%s); recovered only the complete "
-                "material entries before the truncation",
-                mtl_path,
-                exc,
-            )
-        else:
-            LOGGER.exception("Unable to parse material file")
-            raise RuntimeError(f"Could not parse MTL '{mtl_path}': {exc}")
-
-    if root.tag.casefold() == "material":
-        materials = root.findall("./SubMaterials/Material")
-        if not materials:
-            materials = [root]
-    else:
-        materials = root.findall(".//Material")
-
-    definitions = []
-    for index, element in enumerate(materials):
-        name = element.get("Name") or f"{mtl_path.stem}_Material_{index}"
-        textures = []
-        for texture in element.findall("./Textures/Texture"):
-            reference = (texture.get("File") or "").strip()
-            map_name = (texture.get("Map") or "").strip()
-            if reference:
-                textures.append((map_name, reference))
-        definitions.append(
-            {
-                "name": name,
-                "diffuse": _parse_mtl_color(
-                    element.get("Diffuse"), (0.8, 0.8, 0.8), f"{name}.Diffuse"
-                ),
-                "specular": _parse_mtl_color(
-                    element.get("Specular"), (0.5, 0.5, 0.5), f"{name}.Specular"
-                ),
-                "emissive": _parse_mtl_color(
-                    element.get("Emissive"), (0.0, 0.0, 0.0), f"{name}.Emissive"
-                ),
-                "opacity": _parse_mtl_float(
-                    element.get("Opacity", "1"),
-                    1.0,
-                    "Opacity",
-                    minimum=0.0,
-                    maximum=1.0,
-                ),
-                "shininess": _parse_mtl_float(
-                    element.get("Shininess", "32"),
-                    32.0,
-                    "Shininess",
-                    minimum=0.0,
-                ),
-                "shader": element.get("Shader", ""),
-                # Keep every raw MTL attribute so engine metadata survives
-                # the import as material custom properties.
-                "attributes": {
-                    key: value
-                    for key, value in element.attrib.items()
-                    if key
-                    not in (
-                        "Name",
-                        "Diffuse",
-                        "Specular",
-                        "Emissive",
-                        "Opacity",
-                        "Shininess",
-                        "Shader",
-                    )
-                },
-                "textures": textures,
-            }
-        )
-    LOGGER.info(
-        "Read %d material definition(s) from %s", len(definitions), mtl_path.name
-    )
-    for material in definitions:
-        LOGGER.debug(
-            "Material '%s': shader=%s textures=%s",
-            material["name"],
-            material["shader"],
-            material["textures"],
-        )
-    return definitions
-
-
-def _parse_mtl_color(value, default, context=""):
-    label = f" for {context}" if context else ""
-    if not value:
-        return default
-    try:
-        components = tuple(float(component) for component in value.split(","))
-    except ValueError:
-        LOGGER.warning("Invalid material color value%s: %s", label, value)
-        return default
-    if len(components) != 3 or not all(math.isfinite(c) for c in components):
-        LOGGER.warning("Invalid material color value%s: %s", label, value)
-        return default
-    return tuple(max(0.0, min(component, 1.0)) for component in components)
+    return _read_mtl_file(mtl_path)
 
 
 def _create_collection(name):
@@ -989,7 +854,7 @@ def _read_cgf(path, include_normals=False):
     if asset_type not in ("CGA", "CGF"):
         asset_type = "CGF"
     LOGGER.info("Reading %s geometry chunks: %s", asset_type, path)
-    chunks = _parse_chunks(path)
+    chunks = _chunk_dict(path)
     chunk_index = _cgf_chunk_index(chunks)
     mesh_entries = chunks.get(CHUNK_MESH, [])
     if not mesh_entries:
@@ -1651,188 +1516,19 @@ def _cgf_chunk_index(chunks):
     }
 
 
-def _parse_chunks(path):
-    LOGGER.info("Reading CryEngine chunk file: %s", path)
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        LOGGER.exception("Unable to read asset")
-        raise RuntimeError(f"Could not read CryEngine asset '{path}': {exc}")
-
-    chunks = {}
-    if data[:4] == b"CrCh":
-        if len(data) < 16:
-            raise RuntimeError(f"Truncated CryEngine chunk-file header: {path}")
-        version, chunk_count, table_offset = struct.unpack_from("<III", data, 4)
-        if version != 0x746:
-            raise RuntimeError(
-                f"Unsupported CryEngine chunk format 0x{version:x} in '{path}'"
-            )
-        entry_format = "<HHIII"
-        entry_size = struct.calcsize(entry_format)
-        if chunk_count > 1000000 or table_offset + chunk_count * entry_size > len(data):
-            raise RuntimeError(f"Invalid chunk table in '{path}'")
-        LOGGER.info(
-            "Chunk format 0x746, %d chunks, file size %d bytes", chunk_count, len(data)
-        )
-        for index in range(chunk_count):
-            chunk_type, chunk_version, chunk_id, size, offset = struct.unpack_from(
-                entry_format, data, table_offset + index * entry_size
-            )
-            big_endian = bool(chunk_version & 0x8000)
-            LOGGER.debug(
-                "Chunk id=%d type=0x%04x version=0x%04x size=%d offset=%d endian=%s",
-                chunk_id,
-                chunk_type,
-                chunk_version & 0x7FFF,
-                size,
-                offset,
-                "big" if big_endian else "little",
-            )
-            chunks.setdefault(chunk_type, []).append(
-                _chunk_payload(data, path, offset, size, big_endian)
-                + (chunk_id, chunk_version & 0x7FFF)
-            )
-    elif data[:6] == b"CryTek":
-        if len(data) < 20:
-            raise RuntimeError(f"Truncated CryEngine chunk-file header: {path}")
-        _, _, version, table_offset = struct.unpack_from("<8sIII", data, 0)
-        if version not in (0x744, 0x745):
-            raise RuntimeError(
-                f"Unsupported legacy CryEngine chunk format 0x{version:x} in '{path}'"
-            )
-        if table_offset + 4 > len(data):
-            raise RuntimeError(f"Invalid legacy chunk table in '{path}'")
-        chunk_count = struct.unpack_from("<I", data, table_offset)[0]
-        entry_format = "<IIII" if version == 0x744 else "<IIIII"
-        entry_size = struct.calcsize(entry_format)
-        entries_offset = table_offset + 4
-        if chunk_count > 1000000 or entries_offset + chunk_count * entry_size > len(
-            data
-        ):
-            raise RuntimeError(f"Invalid legacy chunk table in '{path}'")
-        LOGGER.info(
-            "Legacy chunk format 0x%x, %d chunks, file size %d bytes",
-            version,
-            chunk_count,
-            len(data),
-        )
-
-        entries = []
-        for index in range(chunk_count):
-            entry = struct.unpack_from(
-                entry_format, data, entries_offset + index * entry_size
-            )
-            if version == 0x744:
-                raw_type, chunk_version, offset, chunk_id = entry
-                size = None
-            else:
-                raw_type, chunk_version, offset, chunk_id, size = entry
-            big_endian = bool(chunk_version & 0x80000000)
-            chunk_version &= 0x7FFFFFFF
-            entries.append(
-                (
-                    _convert_legacy_chunk_type(raw_type),
-                    chunk_version,
-                    offset,
-                    chunk_id,
-                    size,
-                    big_endian,
-                )
-            )
-
-        if version == 0x744:
-            entries.sort(key=lambda item: item[2])
-            end_of_data = (
-                len(data) if entries and table_offset < entries[0][2] else table_offset
-            )
-            entries = [
-                entry[:4]
-                + (
-                    entries[index + 1][2] - entry[2]
-                    if index + 1 < len(entries)
-                    else end_of_data - entry[2],
-                )
-                + entry[5:]
-                for index, entry in enumerate(entries)
-            ]
-
-        for chunk_type, chunk_version, offset, chunk_id, size, big_endian in entries:
-            if not chunk_type:
-                LOGGER.debug("Skipping unknown legacy chunk id=%d", chunk_id)
-                continue
-            payload = _chunk_payload(data, path, offset, size, big_endian)
-            if _legacy_chunk_contains_header(chunk_type, chunk_version):
-                payload = _strip_legacy_chunk_header(
-                    payload, path, chunk_type, chunk_version, chunk_id
-                )
-            LOGGER.debug(
-                "Chunk id=%d type=0x%04x version=0x%04x size=%d offset=%d endian=%s",
-                chunk_id,
-                chunk_type,
-                chunk_version,
-                len(payload[0]),
-                offset,
-                "big" if big_endian else "little",
-            )
-            chunks.setdefault(chunk_type, []).append(
-                payload + (chunk_id, chunk_version)
-            )
-    else:
-        raise RuntimeError(
-            f"'{path}' is not a supported CryEngine chunk file (expected CrCh or CryTek)"
-        )
-    LOGGER.info("Parsed %d distinct chunk types from %s", len(chunks), path.name)
-    return chunks
+# Chunk table parsing lives in the pure-Python chunk_reader module
+# (CrCh 0x746 and legacy CryTek 0x744/0x745); the Blender importer and
+# plain-Python tools share it.
+_parse_chunks = chunk_reader.parse_chunks
+_convert_legacy_chunk_type = chunk_reader.convert_legacy_chunk_type
+_strip_legacy_chunk_header = chunk_reader._strip_legacy_chunk_header
+_chunk_payload = chunk_reader._chunk_payload
+_legacy_chunk_contains_header = chunk_reader._legacy_chunk_contains_header
 
 
-def _convert_legacy_chunk_type(chunk_type):
-    if chunk_type <= 0xFFFF:
-        return chunk_type
-    prefix = chunk_type & 0xFFFF0000
-    if prefix == 0xCCCC0000:
-        return 0x1000 + (chunk_type & 0x0FFF)
-    if prefix == 0xACDC0000:
-        return 0x2000 + (chunk_type & 0x0FFF)
-    if prefix == 0xAAFC0000:
-        return 0x3000 + (chunk_type & 0x0FFF)
-    return 0
-
-
-def _strip_legacy_chunk_header(payload, path, chunk_type, chunk_version, chunk_id):
-    data, endian = payload
-    if len(data) < 16:
-        raise RuntimeError(f"Truncated legacy chunk header in '{path}'")
-    raw_type, raw_version, _, raw_id = struct.unpack_from("<IIII", data, 0)
-    if (
-        _convert_legacy_chunk_type(raw_type),
-        raw_version & 0x7FFFFFFF,
-        raw_id,
-    ) != (chunk_type, chunk_version, chunk_id):
-        raise RuntimeError(f"Legacy chunk header does not match the table in '{path}'")
-    if bool(raw_version & 0x80000000) != (endian == ">"):
-        raise RuntimeError(
-            f"Legacy chunk endianness does not match its table entry in '{path}'"
-        )
-    return data[16:], endian
-
-
-def _chunk_payload(data, path, offset, size, big_endian):
-    if offset > len(data) or size > len(data) - offset:
-        raise RuntimeError(f"Chunk data is out of bounds in '{path}'")
-    return data[offset : offset + size], ">" if big_endian else "<"
-
-
-def _legacy_chunk_contains_header(chunk_type, chunk_version):
-    if chunk_type == 0x1013:
-        return False
-    if chunk_type == 0x1005:
-        return chunk_version != 0x0745
-    if chunk_type == 0x100D:
-        return chunk_version != 0x0827
-    if chunk_type in (0x1011, 0x1012):
-        return chunk_version != 0x0001
-    return True
+def _chunk_dict(path):
+    """Read a chunk file as the old {type: [(bytes, endian, id, version)]}."""
+    return chunk_reader.parse_chunks(path).to_legacy_dict()
 
 
 def _configure_file_logging(cdf_path):
@@ -2042,7 +1738,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
         extension = skin_path.suffix.casefold()
 
         if extension in (".cgf", ".cga"):
-            material_name = _compiled_material_name(_parse_chunks(skin_path))
+            material_name = _compiled_material_name(_chunk_dict(skin_path))
             material_path = _resolve_mtl_path(
                 material_name,
                 (
@@ -2456,7 +2152,7 @@ def _find_skeleton_for_skin(skin_path, asset_root=None):
 
 def _read_skin(path):
     LOGGER.info("Reading compiled skin: %s", path)
-    chunks = _parse_chunks(path)
+    chunks = _chunk_dict(path)
     chunk_index = _cgf_chunk_index(chunks)
     skin_bones = _read_bones(path)
     vertex_payload, vertex_endian = _single_chunk(
@@ -2721,7 +2417,7 @@ def _single_chunk(chunks, chunk_type, path, description):
 
 def _read_bones(path):
     LOGGER.info("Reading compiled bones: %s", path)
-    chunks = _parse_chunks(path)
+    chunks = _chunk_dict(path)
     payload, endian = _single_chunk(
         chunks, CHUNK_COMPILED_BONES, path, "compiled bones"
     )
@@ -3037,7 +2733,7 @@ def import_skin(skin_file, asset_root=None):
     if not skin_path.is_file():
         raise FileNotFoundError(f"SKIN file does not exist: {skin_path}")
 
-    chunks = _parse_chunks(skin_path)
+    chunks = _chunk_dict(skin_path)
     has_compiled_skin = (
         CHUNK_COMPILED_BONES in chunks
         and CHUNK_COMPILED_SKIN_VERTICES in chunks

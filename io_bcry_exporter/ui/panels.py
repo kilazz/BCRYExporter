@@ -417,6 +417,14 @@ class BCRY_PT_export_panel(View3DPanel, bpy.types.Panel):
             icon="RENDER_ANIMATION",
         )
         col.operator("bcry.export_check", text="Export Check", icon="CHECKMARK")
+        col.operator(
+            "bcry.inspect_rc_output", text="Inspect RC Output", icon="VIEWZOOM"
+        )
+        col.operator(
+            "bcry.restore_last_export_settings",
+            text="Restore Last Export Settings",
+            icon="FILE_REFRESH",
+        )
         col.operator("bcry.batch_export", text="Batch Export", icon="FILE_REFRESH")
         col.separator()
 

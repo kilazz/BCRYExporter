@@ -6,9 +6,10 @@
 from typing import ClassVar
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
 from ..core.logger import bcPrint
+from ..exporter.game_profiles import GAME_PROFILES
 from ..exporter.validation import blocking_issues, validate_scene
 from .export_ops import _report_operator_cancelled
 
@@ -47,6 +48,12 @@ class BCRY_OT_export_check(bpy.types.Operator):
         name="Unlink Weapon Bone Children", default=False
     )
     selected_only: BoolProperty(name="Selected Export Nodes Only", default=False)
+    target_profile: EnumProperty(
+        name="Target Game",
+        description="Game rules: skin influence limit and material IDs.",
+        items=[(key, key, "") for key in GAME_PROFILES],
+        default="cryengine",
+    )
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)
@@ -65,6 +72,7 @@ class BCRY_OT_export_check(bpy.types.Operator):
                 unlink_weapon_children=self.unlink_weapon_children,
                 unlink_weapon_bone_children=self.unlink_weapon_bone_children,
                 selected_only=self.selected_only,
+                target_profile=getattr(self, "target_profile", "cryengine"),
             )
             for issue in issues:
                 bcPrint(issue.format(), "error" if issue.blocking else "warning")

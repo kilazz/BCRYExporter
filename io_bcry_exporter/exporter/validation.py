@@ -16,6 +16,12 @@ from .. import utils
 from ..core.logger import bcPrint
 from ..utils.scene_state import _restore_step
 from .dae_animation import _action_fcurves
+from .game_profiles import (
+    check_material_ids,
+    check_skin_influences,
+    get_profile,
+    parse_material_id,
+)
 from .materials import get_diffuse_texture, get_material_physic
 
 
@@ -206,6 +212,110 @@ _VALID_MATERIAL_PHYSICS = (
     "physObstruct",
     "physNone",
 )
+
+
+def _check_game_profile_materials(obj, issues, target_profile, group_name=None):
+    """XSI-style material ID check (_<ID>_<Name>) for the target game.
+
+    Duplicate IDs are only meaningful across a whole export node, so
+    callers pass all material names of the group at once; the
+    per-object form still checks the range of a single object's IDs.
+    """
+    names = []
+    for slot in obj.material_slots or []:
+        material = getattr(slot, "material", None)
+        name = getattr(material, "name", None)
+        if isinstance(name, str) and name.strip():
+            names.append(name)
+    _check_game_profile_names(names, issues, target_profile, group_name or obj.name)
+
+
+def _check_game_profile_names(names, issues, target_profile, object_name):
+    """Append blocking issues for invalid XSI material IDs in ``names``."""
+    for problem in check_material_ids(list(names), target_profile):
+        issues.append(ValidationIssue("Material", object_name, problem, blocking=True))
+
+
+def _check_game_profile_node(group, issues, target_profile):
+    """Collect material ID names over a whole export node for duplicates."""
+    seen: dict[str, str] = {}
+    profile = get_profile(target_profile)
+    for obj in group.objects:
+        if obj.type != "MESH" or not obj.data:
+            continue
+        for slot in obj.material_slots or []:
+            material = getattr(slot, "material", None)
+            name = getattr(material, "name", None)
+            if not isinstance(name, str) or not name.strip():
+                continue
+            parsed = parse_material_id(name)
+            if parsed is None:
+                continue
+            material_id, _rest = parsed
+            if material_id in seen and seen[material_id] != name:
+                issues.append(
+                    ValidationIssue(
+                        "Material",
+                        group.name,
+                        f"duplicate material ID _{material_id}_: "
+                        f"{seen[material_id]!r} and {name!r}",
+                        blocking=True,
+                    )
+                )
+            else:
+                seen[material_id] = name
+            if not (0 <= material_id <= profile.material_id_max):
+                issues.append(
+                    ValidationIssue(
+                        "Material",
+                        group.name,
+                        f"material ID _{material_id}_ from {name!r} is outside "
+                        f"the '{target_profile}' range 0-{profile.material_id_max}",
+                        blocking=True,
+                    )
+                )
+    ids = sorted(seen)
+    if ids:
+        missing = [i for i in range(ids[0], ids[-1] + 1) if i not in seen]
+        if missing:
+            issues.append(
+                ValidationIssue(
+                    "Material",
+                    group.name,
+                    f"material ID gap(s) in export node: {missing}",
+                    blocking=True,
+                )
+            )
+
+
+def _check_skin_influences(obj, issues, target_profile):
+    """Warn when a skinned mesh exceeds the game's influence limit."""
+    vertex_groups = getattr(obj, "vertex_groups", None)
+    if not vertex_groups:
+        return
+    mesh_data = getattr(obj, "data", None)
+    vertices = getattr(mesh_data, "vertices", None)
+    if not vertices:
+        return
+    weights_by_vertex = []
+    for vertex in vertices:
+        weights = [
+            group_element.weight
+            for group_element in getattr(vertex, "groups", ()) or ()
+        ]
+        weights_by_vertex.append(weights)
+    worst, over = check_skin_influences(weights_by_vertex, target_profile)
+    limit = get_profile(target_profile).skin_influence_limit
+    if over:
+        shown = ", ".join(str(index) for index in over[:8])
+        issues.append(
+            ValidationIssue(
+                "Skin",
+                obj.name,
+                f"{len(over)} vertex(es) exceed the '{target_profile}' limit of "
+                f"{limit} influences (worst {worst}; vertices {shown})",
+            )
+        )
 
 
 def _check_material_name(obj, material, material_name, index, issues):
@@ -1295,6 +1405,8 @@ def validate_scene(
     check_shape_keys=True,
     check_color_layers=True,
     check_bones=True,
+    check_game_profile=True,
+    target_profile=None,
     fix_twist_parents=False,
     unlink_weapon_children=False,
     unlink_weapon_bone_children=False,
@@ -1304,6 +1416,8 @@ def validate_scene(
     issues = []
 
     for group in utils.get_mesh_export_nodes(selected_only):
+        if check_game_profile:
+            _check_game_profile_node(group, issues, target_profile)
         for obj in group.objects:
             if obj.type != "MESH" or not obj.data:
                 continue
@@ -1311,6 +1425,8 @@ def validate_scene(
                 _check_object_transform(obj, issues)
             if check_materials:
                 _check_materials(obj, issues)
+            if check_game_profile:
+                _check_skin_influences(obj, issues, target_profile)
             if check_shape_keys:
                 _check_shape_keys(obj, issues)
             if check_color_layers:

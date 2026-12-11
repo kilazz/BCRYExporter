@@ -10966,8 +10966,12 @@ class AuditFixTests(unittest.TestCase):
             "game_dir",
         }
         fake = SimpleNamespace(**{name: False for name in required})
+        fake.target_profile = "cryengine"
         geometry_config = export_ops.BCRY_OT_export.Config(config=fake)
         animation_config = export_ops.BCRY_OT_export_animations.Config(config=fake)
+        # target_profile is extra on the geometry config; animation config
+        # may or may not carry it depending on operator defaults.
+        assert hasattr(geometry_config, "target_profile")
         for name in required:
             self.assertTrue(hasattr(geometry_config, name), name)
             self.assertTrue(hasattr(animation_config, name), name)
@@ -11121,6 +11125,55 @@ class AuditFixTests(unittest.TestCase):
                 loaded = Configuration._Configuration__load({})
                 self.assertEqual(loaded["GAME_DIR"], "")
                 self.assertFalse(empty_path.exists())
+
+    def test_game_profile_validation_and_stamp(self):
+        from io_bcry_exporter.exporter.export_metadata import (
+            read_metadata,
+            stamp_exports,
+        )
+        from io_bcry_exporter.exporter.validation import validate_scene
+
+        obj = self._mesh("ProfileBox")
+        material = bpy.data.materials.new(name="_0_Body")
+        obj.data.materials.append(material)
+        group = obj.vertex_groups.new(name="Bip01")
+        group.add([0, 1, 2], 1.0, "REPLACE")
+        export_collection = bpy.data.collections.new("ProfileBox.cgf")
+        bpy.context.scene.collection.children.link(export_collection)
+        export_collection.objects.link(obj)
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        root.children.link(export_collection)
+        issues = validate_scene(check_game_profile=True, target_profile="crysis2_ce3")
+        self.assertEqual(
+            [i.format() for i in issues if i.blocking],
+            [],
+            [i.format() for i in issues],
+        )
+        obj2 = self._mesh("ProfileBox2")
+        obj2.data.materials.append(bpy.data.materials.new(name="_0_Hat"))
+        export_collection.objects.link(obj2)
+        issues = validate_scene(check_game_profile=True, target_profile="crysis2_ce3")
+        self.assertTrue(
+            any("duplicate material ID" in i.message for i in issues),
+            [i.format() for i in issues],
+        )
+
+        class _FakeOp:
+            filepath = "C:/out/ProfileBox.dae"
+            apply_modifiers = True
+            legacy_rc = True
+            target_profile = "crysis2_ce3"
+            run_in_profiler = False
+
+        export_collection = bpy.data.collections["ProfileBox.cgf"]
+        self.assertEqual(stamp_exports([export_collection], _FakeOp()), 1)
+        self.assertIsNotNone(read_metadata(export_collection))
+        self.assertEqual(
+            read_metadata(export_collection)["target_profile"], "crysis2_ce3"
+        )
+        self.assertTrue(hasattr(bpy.ops.bcry, "inspect_rc_output"))
+        self.assertTrue(hasattr(bpy.ops.bcry, "restore_last_export_settings"))
 
 
 def main():
