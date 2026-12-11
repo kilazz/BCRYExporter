@@ -236,6 +236,10 @@ class BCRY_OT_super_array(bpy.types.Operator):
             self.report({"ERROR"}, "Select one or more meshes in OBJECT mode.")
             return {"CANCELLED"}
 
+        if self.copy_type == "DISTANCE" and self.copy_distance <= 0.0:
+            self.report({"ERROR"}, "Copy distance must be greater than zero.")
+            return {"CANCELLED"}
+
         active = context.active_object
         selected_pool = [obj for obj in context.selected_objects if obj.type == "MESH"]
         if not selected_pool:

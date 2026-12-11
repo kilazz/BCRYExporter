@@ -5782,6 +5782,21 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i13_super_array_rejects_zero_distance(self):
+        obj = self._mesh("SuperArraySource")
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        object_count = len(bpy.data.objects)
+
+        with self.assertRaises(RuntimeError) as context:
+            bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT", copy_type="DISTANCE", copy_distance=0.0
+            )
+
+        self.assertIn("greater than zero", str(context.exception))
+        self.assertEqual(len(bpy.data.objects), object_count)
+
     def test_i13_abnormals_restores_mode_after_failure(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 
