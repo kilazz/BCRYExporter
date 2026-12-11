@@ -96,7 +96,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 - [x] **D01** `remove_weight` no-op in EDIT; implement BMesh clearing or safe mode switching; selected subset; membership removal; zero vs negative; preserve selection + mode; return cancelled when no selection.
 - [x] **D02** `remove_unused_vertex_groups` check `weight != 0`; positive + negative + NaN + locked + armature + non-armature groups; no active; restore.
-- [~] **D03** `find_weightless` parent + **Armature modifier**; unknown/non-armature groups; positive influence sum; weightless vs weighted; negative + NaN + >1; original mode + selection + active restoration; output mode; operator result.
+- [x] **D03** `find_weightless` parent + **Armature modifier**; unknown/non-armature groups; positive influence sum; weightless vs weighted; negative + NaN + inf + >1 + invalid group indices; original mode + object selection + active + mesh-select-mode restoration; output weightless-vertex selection; original mesh restoration on failure; invalid + no-Armature + operator result; verified Blender 5.2 regressions.
 - [ ] **D04** `remove_unwanted_bones` don't silently drop influence; `drop`, `transfer`, `normalize`, or reject policy; `_` + `nub`; `toehelper`; comments; preserve intentional `_`; children rest/pose; rename/collision.
 - [ ] **D05** `comment_out_nub_bones` matching source names `nub`, `toehelper`, `heel`, BCRY `__`, `.001`, case; `_`; vertex group rename + armature modifier; groups; original `Bip01` vs `Bip01__`; preserve object parent.
 - [ ] **D06** `remove_unwanted_bones` object iteration check `obj.parent` only; check `ARMATURE` modifier + object `parent`; `matrix`; disabled bones; groups; children.

@@ -10,6 +10,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -242,6 +243,212 @@ class AuditFixTests(unittest.TestCase):
         selected = {vert.index for vert in obj.data.vertices if vert.select}
         expected = {index for index in range(len(obj.data.vertices))} - {0}
         self.assertEqual(selected, expected)
+
+    def test_find_weightless_nan_inf_negative_positive_and_invalid_groups(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        nan = float("nan")
+        inf = float("inf")
+
+        def root_group(weight):
+            return SimpleNamespace(group=0, weight=weight)
+
+        scenarios = [
+            ("weighted", [root_group(0.5)], False, ["Root"]),
+            ("unweighted", [], True, ["Root"]),
+            ("negative", [root_group(-0.5)], True, ["Root"]),
+            ("nan", [root_group(nan)], True, ["Root"]),
+            ("inf", [root_group(inf)], True, ["Root"]),
+            ("negative_inf", [root_group(-inf)], True, ["Root"]),
+            (
+                "nan_with_valid_influence",
+                [root_group(nan), root_group(0.5)],
+                False,
+                ["Root"],
+            ),
+            (
+                "inf_with_valid_influence",
+                [root_group(inf), root_group(0.5)],
+                False,
+                ["Root"],
+            ),
+            ("above_one", [root_group(1.2)], False, ["Root"]),
+            ("zero", [root_group(0.0)], True, ["Root"]),
+            ("unknown", [root_group(1.0)], True, ["OtherBone"]),
+            (
+                "invalid_negative_index",
+                [SimpleNamespace(group=-1, weight=1.0)],
+                True,
+                ["Root"],
+            ),
+            (
+                "invalid_large_index",
+                [SimpleNamespace(group=99, weight=1.0)],
+                True,
+                ["Root"],
+            ),
+            (
+                "invalid_type_index",
+                [SimpleNamespace(group="x", weight=1.0)],
+                True,
+                ["Root"],
+            ),
+        ]
+
+        for name, groups, expected, bone_names in scenarios:
+            with self.subTest(name=name):
+                vertex = SimpleNamespace(groups=groups, select=False, index=0)
+                mesh = SimpleNamespace(vertices=[vertex], update=lambda: None)
+                obj = SimpleNamespace(
+                    type="MESH",
+                    data=mesh,
+                    mode="OBJECT",
+                    vertex_groups=[SimpleNamespace(name="Root")],
+                    select_set=lambda _selected: None,
+                )
+                armature = SimpleNamespace(
+                    data=SimpleNamespace(
+                        bones=[SimpleNamespace(name=bone) for bone in bone_names]
+                    )
+                )
+                context = SimpleNamespace(
+                    active_object=obj,
+                    selected_objects=[obj],
+                    view_layer=SimpleNamespace(objects=SimpleNamespace(active=obj)),
+                    tool_settings=SimpleNamespace(
+                        mesh_select_mode=(True, False, False)
+                    ),
+                )
+                reporter = SimpleNamespace(
+                    vert_count=0,
+                    message="",
+                    weight_epsilon=0.0001,
+                    report=lambda _kind, _message: None,
+                )
+
+                with mock.patch.object(
+                    mesh_ops.utils, "get_armature_for_object", return_value=armature
+                ):
+                    result = mesh_ops.BCRY_OT_find_weightless.execute(reporter, context)
+
+                self.assertIn("FINISHED", result)
+                self.assertEqual(vertex.select, expected)
+                self.assertEqual(reporter.vert_count, int(expected))
+
+    def test_find_weightless_restores_scene_and_outputs_in_original_mode(self):
+        armature = self._armature()
+        obj = self._mesh()
+        sentinel = self._mesh("Sentinel")
+        obj.parent = armature
+        obj.vertex_groups.new(name="Root").add([0], 1.0, "REPLACE")
+        obj.vertex_groups.new(name="NotBone").add([1], 1.0, "REPLACE")
+        expected = {index for index in range(len(obj.data.vertices))} - {0}
+
+        for original_mode in ("OBJECT", "EDIT"):
+            with self.subTest(original_mode=original_mode):
+                if bpy.context.object is not None:
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                for scene_object in bpy.data.objects:
+                    scene_object.select_set(False)
+                obj.select_set(True)
+                sentinel.select_set(True)
+                bpy.context.view_layer.objects.active = obj
+                bpy.context.tool_settings.mesh_select_mode = (False, True, False)
+                bpy.ops.object.mode_set(mode=original_mode)
+                originally_selected = {
+                    scene_object.name for scene_object in bpy.context.selected_objects
+                }
+
+                result = bpy.ops.bcry.find_weightless("EXEC_DEFAULT")
+
+                self.assertIn("FINISHED", result)
+                self.assertEqual(obj.mode, original_mode)
+                self.assertEqual(
+                    {
+                        scene_object.name
+                        for scene_object in bpy.context.selected_objects
+                    },
+                    originally_selected,
+                )
+                self.assertIs(bpy.context.view_layer.objects.active, obj)
+                self.assertEqual(
+                    tuple(bpy.context.tool_settings.mesh_select_mode),
+                    (False, True, False),
+                )
+                selected = {vert.index for vert in obj.data.vertices if vert.select}
+                self.assertEqual(selected, expected)
+
+    def test_find_weightless_rejects_non_armature_and_invalid_contexts(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        obj = self._mesh()
+        sentinel = self._mesh("Sentinel")
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        obj.select_set(True)
+        sentinel.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        original_selected = {
+            scene_object.name for scene_object in bpy.context.selected_objects
+        }
+
+        with self.assertRaisesRegex(
+            RuntimeError, "Mesh has no parent or modifier Armature"
+        ):
+            bpy.ops.bcry.find_weightless("EXEC_DEFAULT")
+
+        self.assertEqual(
+            {scene_object.name for scene_object in bpy.context.selected_objects},
+            original_selected,
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, obj)
+
+        reporter = SimpleNamespace(
+            vert_count=3, message="keep", report=lambda _kind, _message: None
+        )
+        for invalid_context in (
+            None,
+            SimpleNamespace(active_object=None),
+            SimpleNamespace(
+                active_object=SimpleNamespace(type="ARMATURE", data=object())
+            ),
+            SimpleNamespace(active_object=SimpleNamespace(type="MESH", data=None)),
+        ):
+            result = mesh_ops.BCRY_OT_find_weightless.execute(reporter, invalid_context)
+            self.assertEqual(result, {"CANCELLED"})
+            self.assertEqual(reporter.vert_count, 3)
+            self.assertEqual(reporter.message, "keep")
+
+    def test_find_weightless_preserves_original_armature_pose(self):
+        armature = self._armature()
+        obj = self._mesh()
+        obj.parent = armature
+        obj.vertex_groups.new(name="Root").add([0], 1.0, "REPLACE")
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="POSE")
+        pose_bone = armature.pose.bones["Root"]
+        pose_bone.location = (0.25, 0.5, 0.75)
+        pose_bone.rotation_mode = "XYZ"
+        pose_bone.rotation_euler = (0.1, 0.2, 0.3)
+        pose_bone.scale = (1.1, 1.2, 1.3)
+        original_matrix_basis = pose_bone.matrix_basis.copy()
+        bpy.context.view_layer.update()
+        original_matrix = pose_bone.matrix.copy()
+
+        bpy.context.view_layer.objects.active = obj
+        result = bpy.ops.bcry.find_weightless("EXEC_DEFAULT")
+
+        self.assertIn("FINISHED", result)
+        self.assertEqual(armature.mode, "POSE")
+        self.assertEqual(pose_bone.matrix_basis, original_matrix_basis)
+        self.assertEqual(pose_bone.matrix, original_matrix)
 
     def test_clear_skeleton_physics_does_not_remove_unrelated_selection(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
