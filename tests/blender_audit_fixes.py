@@ -2358,6 +2358,47 @@ class AuditFixTests(unittest.TestCase):
             self.assertEqual(unrelated.read_bytes(), b"unrelated")
             self.assertEqual(getattr(injected, "__notes__", []), [])
 
+    def test_b41_dae_converter_exception_restores_dae_lyr_and_rcdone(self):
+        import tempfile
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.engine.compiler import _DAEConverter
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "X.dae"
+            lyr = output.with_suffix(".lyr")
+            rcdone = Path(str(output) + ".rcdone")
+            output.write_bytes(b"original dae")
+            lyr.write_bytes(b"original lyr")
+            rcdone.write_bytes(b"original rcdone")
+            unrelated = Path(temp_dir) / "Unrelated.dae"
+            unrelated.write_bytes(b"unrelated")
+            injected = BCryException("injected export failure")
+
+            config = SimpleNamespace(make_layer=True, disable_rc=True, save_dae=True)
+            converter = _DAEConverter(config, Document(), str(output), str(output))
+
+            def fail_after_partial_changes():
+                output.write_bytes(b"partial dae")
+                lyr.write_bytes(b"partial lyr")
+                rcdone.write_bytes(b"partial rcdone")
+                raise injected
+
+            with (
+                mock.patch.object(
+                    converter, "_run", side_effect=fail_after_partial_changes
+                ),
+                self.assertRaises(BCryException) as caught,
+            ):
+                converter()
+
+            self.assertIs(caught.exception, injected)
+            self.assertEqual(output.read_bytes(), b"original dae")
+            self.assertEqual(lyr.read_bytes(), b"original lyr")
+            self.assertEqual(rcdone.read_bytes(), b"original rcdone")
+            self.assertEqual(unrelated.read_bytes(), b"unrelated")
+            self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_generate_materials_exception_removes_created_outputs(self):
         from io_bcry_exporter.exporter import materials as material_utils
 

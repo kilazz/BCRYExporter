@@ -19,6 +19,7 @@ from .. import utils
 # Import modular package dependencies
 from ..core import exceptions
 from ..core.logger import bcPrint
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
 
 class RCInstance:
@@ -235,6 +236,51 @@ class _DAEConverter:
         self.__dae_path = dae_path
 
     def __call__(self):
+        output_paths = [os.path.abspath(self.__filepath)]
+        output_paths.append(os.path.abspath(self.__filepath) + ".rcdone")
+        if self.__config.make_layer:
+            output_paths.append(
+                os.path.splitext(os.path.abspath(self.__filepath))[0] + ".lyr"
+            )
+
+        original_outputs = {}
+        for filepath in output_paths:
+            if not os.path.lexists(filepath):
+                original_outputs[filepath] = None
+                continue
+            if os.path.islink(filepath) or not os.path.isfile(filepath):
+                raise exceptions.BCryException(
+                    f"Export output is not a regular file: {filepath!r}."
+                )
+            with open(filepath, "rb") as output_file:
+                original_outputs[filepath] = output_file.read()
+
+        try:
+            return self._run()
+        except BaseException as original_exception:
+            restoration_errors = []
+            for output_index, filepath in enumerate(output_paths):
+                original_output = original_outputs[filepath]
+
+                def remove_created(filepath=filepath):
+                    if os.path.isfile(filepath) or os.path.islink(filepath):
+                        os.remove(filepath)
+
+                def restore_original(
+                    filepath=filepath, original_output=original_output
+                ):
+                    with open(filepath, "wb") as output_file:
+                        output_file.write(original_output)
+
+                _restore_step(
+                    f"restore export output {output_index}",
+                    remove_created if original_output is None else restore_original,
+                    restoration_errors,
+                )
+            _attach_restoration_errors(original_exception, restoration_errors)
+            raise
+
+    def _run(self):
         # Write the collada document to disk
         utils.generate_xml(self.__filepath, self.__doc, overwrite=True)
 
@@ -259,7 +305,7 @@ class _DAEConverter:
 
         if self.__config.make_layer:
             lyr_contents = self.__make_layer()
-            lyr_path = os.path.splitext(self.__filepath)[0] + ".lyr"
+            lyr_path = os.path.splitext(os.path.abspath(self.__filepath))[0] + ".lyr"
             utils.generate_file(lyr_path, lyr_contents, overwrite=True)
 
         if not self.__config.save_dae:
