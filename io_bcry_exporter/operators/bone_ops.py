@@ -165,18 +165,42 @@ class BCRY_OT_apply_animation_scale(bpy.types.Operator):
     bl_label = "Apply Animation Scaling"
     bl_idname = "bcry.apply_animation_scaling"
 
+    def _cancelled(self, message):
+        self.report({"ERROR"}, str(message))
+        return {"CANCELLED"}
+
     def execute(self, context):
-        utils.apply_animation_scale(context.active_object)
+        try:
+            active_object = context.active_object if context is not None else None
+            if active_object is None:
+                return self._cancelled("No active object selected.")
+            if active_object.type != "ARMATURE":
+                return self._cancelled("Select an armature in OBJECT mode.")
+            if getattr(active_object, "mode", "OBJECT") != "OBJECT":
+                return self._cancelled("Select an armature in OBJECT mode.")
+
+            utils.apply_animation_scale(active_object)
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return self._cancelled(exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if (
-            context.object is None
-            or context.object.type != "ARMATURE"
-            or context.object.mode != "OBJECT"
-        ):
-            self.report({"ERROR"}, "Select an armature in OBJECT mode.")
-            return {"FINISHED"}
+        if context is None:
+            return self._cancelled("No context.")
+        if context.object is None:
+            return self._cancelled("No active object selected.")
+        if context.object.type != "ARMATURE" or context.object.mode != "OBJECT":
+            return self._cancelled("Select an armature in OBJECT mode.")
 
         return self.execute(context)
 

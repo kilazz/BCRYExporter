@@ -5053,6 +5053,62 @@ class AuditFixTests(unittest.TestCase):
                 all(level == {"ERROR"} for level, _message in operator.reports)
             )
 
+    def test_b32_apply_animation_scale_invalid_and_exception_are_cancelled(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import bone_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+            def _cancelled(self, message):
+                return bone_ops.BCRY_OT_apply_animation_scale._cancelled(self, message)
+
+        for context in (
+            None,
+            SimpleNamespace(object=None, active_object=None, mode="OBJECT"),
+            SimpleNamespace(
+                object=SimpleNamespace(type="MESH", mode="OBJECT"),
+                active_object=SimpleNamespace(type="MESH", mode="OBJECT"),
+                mode="OBJECT",
+            ),
+            SimpleNamespace(
+                object=SimpleNamespace(type="ARMATURE", mode="POSE"),
+                active_object=SimpleNamespace(type="ARMATURE", mode="POSE"),
+                mode="POSE",
+            ),
+        ):
+            operator = FakeOperator()
+            output = bone_ops.BCRY_OT_apply_animation_scale.invoke(
+                operator, context, None
+            )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
+        armature = self._armature("Rig")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        injected = BCryException("injected animation scaling failure")
+        operator = FakeOperator()
+        with mock.patch.object(
+            bone_ops.utils, "apply_animation_scale", side_effect=injected
+        ):
+            output = bone_ops.BCRY_OT_apply_animation_scale.execute(
+                operator, bpy.context
+            )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(
+            any(
+                "injected animation scaling failure" in str(m)
+                for _, m in operator.reports
+            )
+        )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
