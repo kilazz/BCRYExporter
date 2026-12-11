@@ -98,6 +98,36 @@ def _matrix_has_only_finite_values(transform):
         return False
 
 
+def _matrix_has_shear(transform):
+    if transform is None:
+        return False
+    try:
+        columns = [
+            [float(transform[row][column]) for row in range(3)] for column in range(3)
+        ]
+    except (TypeError, ValueError, OverflowError, IndexError):
+        return False
+
+    lengths = [
+        math.sqrt(sum(component * component for component in column))
+        for column in columns
+    ]
+    if any(not math.isfinite(length) for length in lengths):
+        return False
+
+    for first in range(3):
+        for second in range(first + 1, 3):
+            if lengths[first] < 1e-12 or lengths[second] < 1e-12:
+                continue
+            dot = sum(
+                columns[first][index] * columns[second][index] for index in range(3)
+            )
+            cosine = dot / (lengths[first] * lengths[second])
+            if math.isfinite(cosine) and abs(cosine) > 1e-4:
+                return True
+    return False
+
+
 def _check_object_transform(obj, issues):
     matrix = obj.matrix_basis
     nonfinite_transforms = []
@@ -142,6 +172,17 @@ def _check_object_transform(obj, issues):
                 "Transform",
                 obj.name,
                 f"object has non-identity scale {tuple(round(v, 5) for v in scale)}; reset Xform before export",
+                blocking=True,
+            )
+        )
+
+    matrix_world = getattr(obj, "matrix_world", None)
+    if _matrix_has_shear(matrix) or _matrix_has_shear(matrix_world):
+        issues.append(
+            ValidationIssue(
+                "Transform",
+                obj.name,
+                "object has inherited shear in transform; reset Xform / clear inherited shear before export",
                 blocking=True,
             )
         )

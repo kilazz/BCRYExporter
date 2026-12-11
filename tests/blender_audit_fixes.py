@@ -1979,6 +1979,28 @@ class AuditFixTests(unittest.TestCase):
         # A valid transform may still have applied rotation/scale findings; no transform error here.
         self.assertFalse(any("NaN or infinite" in issue.message for issue in issues))
 
+    def test_b15_check_object_transform_rejects_inherited_shear(self):
+        import math
+
+        from mathutils import Matrix
+
+        from io_bcry_exporter.exporter.validation import _check_object_transform
+
+        parent = self._mesh("ShearParent")
+        parent.scale = (2.0, 1.0, 1.0)
+        child = self._mesh("ShearChild")
+        child.parent = parent
+        child.matrix_parent_inverse = Matrix.Identity(4)
+        child.rotation_euler = (0.0, 0.0, math.pi / 4.0)
+        bpy.context.view_layer.update()
+
+        issues = []
+        _check_object_transform(child, issues)
+        self.assertTrue(any("shear" in issue.message for issue in issues))
+        self.assertTrue(
+            all(issue.blocking for issue in issues if "shear" in issue.message)
+        )
+
     def test_b08_material_slots_reject_empty_and_unknown_instead_of_dropping(self):
         from io_bcry_exporter.core.exceptions import BCryException
         from io_bcry_exporter.exporter.materials import CrytekMaterialExporter
