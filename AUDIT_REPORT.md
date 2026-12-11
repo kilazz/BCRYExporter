@@ -252,7 +252,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## K. Documentation + packaging
 
-- [ ] **K01** Document actual implemented vs original unimplemented features; don't claim “all” while partial.
+- [x] **K01** Document actual implemented vs original unimplemented features; don't claim “all” while partial. *(README now has a "Not implemented or limited" list and states which checks need game files)*
 - [~] **K02** *(README now lists the audit test suite and `ruff format --check`; Wine and `.cga` usage still undocumented)* README tests, Blender 5.2, `ruff check`, `ruff format`, `compileall`, `git diff`, install + reload + CryEngine + Wine + `.cga`, `.anm`, `.i_caf`, `.chr`, `.skin`, `.cdf`, `.cgf`, morph + batch + rigging usage + safety + logs.
 - [x] **K03** *(`bl_info` authors, GPLv2+ license section and importer provenance warning verified; version `1.3.0` matches `VERSION`)* `bl_info`, version, license header `Mikołaj`, `Özkan`, source license, importer provenance `README` license warning; package name; CryEngine target + Blender target.
 - [x] **K04** `.gitignore`, generated `.import.log`, `.blend1`, `.dae`, `.rcdone`, `.lyr`, `.tif`, `.caf`, `.anm`, `.cryasset`, `__pycache__`, ruff cache, temp; don't commit test artifacts; don't touch `Player_SDK_Test.blend`.

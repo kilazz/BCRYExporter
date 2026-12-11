@@ -27,6 +27,15 @@ Older simple `bcry.assign_abnormal_group`, `bcry.flow_paint`, `bcry.create_decal
 
 Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` layers, not 3ds Max map-channel numbers. Chamfer uses BMesh, not bit-exact Max chamfer. SuperArray uses Blender random streams, not bit-exact Max streams. Custom Max falloff curves need a built-in replacement. SuperArray pool = selected meshes. BCRY DAE currently exports **active UV + active color only**; extra layers need CryEngine-side mapping.
 
+### Not implemented or limited
+
+- No bit-exact parity with 3ds Max results: chamfer, SuperArray random streams and FlowPaint falloff only approximate the original Max plugin.
+- FlowPaint paints the active corner color layer; it has no UV-seam-aware projection painting and no smooth-subdivision stroke interpolation.
+- GeomDecal uses Blender's EXACT Boolean and a temporary projector cube; it does not copy Max sub-object conversion details.
+- SuperArray creates real geometry and stops at 100 copies; it does not create instances or particle-like arrays.
+- CDF import does not simulate physics or cloth, and does not animate `CA_FACE` projections.
+- Export always writes the active UV map and active color attribute; other layers are not exported.
+
 ## Installation
 
 1. Download repository ZIP.
@@ -70,6 +79,8 @@ python -m ruff check .
 python -m ruff format --check .
 python -m compileall io_bcry_exporter tests
 ```
+
+The audit suite covers the fixed findings. Real CryEngine resource compilation, importing production CGF/SKIN/CDF assets and visual 3ds Max parity are not part of automated tests and need manual checks with game files.
 
 ## License
 
