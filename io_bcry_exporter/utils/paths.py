@@ -11,11 +11,20 @@ import bpy
 
 # Import core dependencies safely to maintain hierarchical structure
 from ..core import exceptions
-from ..core.logger import bcPrint
+
+
+def _validate_path_value(path, name="path"):
+    """Reject missing, empty and non-string paths with a clear error."""
+    if not isinstance(path, str):
+        raise TypeError(f"{name} must be a string, got {type(path).__name__}.")
+    if not path.strip():
+        raise ValueError(f"{name} must not be empty.")
+    return path
 
 
 def get_absolute_path(file_path):
     """Converts a Blender relative or system path into an absolute file system path."""
+    file_path = _validate_path_value(file_path, "file_path")
     is_relative, file_path = strip_blender_path_prefix(file_path)
 
     if is_relative:
@@ -103,6 +112,7 @@ def get_extension_from_path(path):
 
 def normalize_path(path):
     """Normalizes path delimiters to standard forward slashes, stripping duplicate bounds."""
+    path = _validate_path_value(path)
     path = path.replace("\\", "/")
 
     multiple_paths = re.compile("/{2,}")
@@ -119,7 +129,11 @@ def normalize_path(path):
 
 def build_path(*components):
     """Aggregates system path components, normalizing standard separator delimiters."""
-    path = "/".join(components)
+    if not components:
+        raise ValueError("build_path needs at least one component.")
+    path = "/".join(
+        _validate_path_value(component, "component") for component in components
+    )
     return normalize_path(path)
 
 
@@ -132,18 +146,12 @@ def get_filename(path):
 
 
 def trim_path_to(path, trim_to):
-    """Trims directories preceding a specified substring in a normalized path layout."""
+    """Trim everything before the first matching component."""
     path_normalized = normalize_path(path)
+    if not isinstance(trim_to, str) or not trim_to:
+        raise ValueError("trim_to must be a non-empty string.")
     components = path_normalized.split("/")
-    index = 0
-    for index, component in enumerate(components):
-        if component == trim_to:
-            bcPrint("FOUND AN INSTANCE")
-            break
-
-    bcPrint(index)
-    components_trimmed = components[index:]
-    bcPrint(components_trimmed)
-    path_trimmed = build_path(*components_trimmed)
-    bcPrint(path_trimmed)
-    return path_trimmed
+    if trim_to in components:
+        return build_path(*components[components.index(trim_to) :])
+    # Keep the path unchanged when there is nothing to trim.
+    return path_normalized

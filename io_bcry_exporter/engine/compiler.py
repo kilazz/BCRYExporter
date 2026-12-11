@@ -387,22 +387,9 @@ class _DAEConverter:
                     raise exceptions.BCryException(
                         f"Resource Compiler produced no output for {out_file!r}."
                     )
-            elif node_type == "i_caf":
-                try:
-                    caf_path = os.path.join(output_path, ".caf")
-                    anim_settings_path = os.path.join(output_path, ".animsettings")
-                    alt_anim_settings_path = os.path.join(output_path, ".$animsettings")
-
-                    if os.path.exists(caf_path):
-                        os.remove(caf_path)
-                    if os.path.exists(anim_settings_path):
-                        os.remove(anim_settings_path)
-                    if os.path.exists(alt_anim_settings_path):
-                        os.remove(alt_anim_settings_path)
-                except OSError as e:
-                    bcPrint(
-                        f"Failed to clean up temporary animation files: {e}", "warning"
-                    )
+            # `.i_caf` nodes are compiled through the animation path; do not
+            # delete `.caf` / `.animsettings` here because those names are
+            # shared with unrelated files in the output folder.
 
     def __rename_anm_files(self, dae_path):
         output_path = os.path.dirname(dae_path)

@@ -6957,6 +6957,29 @@ class AuditFixTests(unittest.TestCase):
             chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
             self.assertEqual(chosen.name, "scene_2.dae")
 
+    def test_i08_path_helpers_validate_and_trim(self):
+        from io_bcry_exporter.utils import paths
+
+        with self.assertRaises(TypeError):
+            paths.get_absolute_path(None)
+        with self.assertRaises(ValueError):
+            paths.get_absolute_path("   ")
+        with self.assertRaises(TypeError):
+            paths.normalize_path(5)
+        with self.assertRaises(ValueError):
+            paths.build_path()
+        with self.assertRaises(ValueError):
+            paths.build_path("a", "")
+
+        self.assertEqual(paths.normalize_path("a\\b/./c"), "a/b/./c")
+        self.assertEqual(
+            paths.trim_path_to("Objects/characters/human/X.cgf", "characters"),
+            "characters/human/X.cgf",
+        )
+        self.assertEqual(
+            paths.trim_path_to("Objects/X.cgf", "missing"), "Objects/X.cgf"
+        )
+
     def test_d08_reparent_twist_bones_handles_aliases_and_side(self):
         armature = self._armature("Rig")
         bpy.context.view_layer.objects.active = armature
