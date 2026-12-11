@@ -1780,7 +1780,19 @@ def _configure_file_logging(cdf_path):
         except OSError:
             LOGGER.exception("Could not reserve import log path '%s'", candidate)
             return
-        os.close(output_fd)
+        try:
+            os.close(output_fd)
+        except BaseException as original_exception:
+            restoration_errors = []
+            _restore_step(
+                "remove created reserved log output",
+                lambda candidate=candidate: (
+                    os.remove(candidate) if os.path.lexists(candidate) else None
+                ),
+                restoration_errors,
+            )
+            _attach_restoration_errors(original_exception, restoration_errors)
+            raise
         log_path = candidate
         break
     if log_path is None:

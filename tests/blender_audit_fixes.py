@@ -2471,6 +2471,49 @@ class AuditFixTests(unittest.TestCase):
                         handler.close()
                 logger.handlers[:] = initial_handlers
 
+    def test_h15_file_logging_close_reservation_failure_removes_output(self):
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            logger = cryengine_import.LOGGER
+            initial_handlers = list(logger.handlers)
+            injected = OSError("injected reservation close failure")
+            real_open = cryengine_import.os.open
+            real_close = cryengine_import.os.close
+
+            def recording_open(*args, **kwargs):
+                output_fd = real_open(*args, **kwargs)
+                return output_fd
+
+            def close_then_fail(output_fd):
+                real_close(output_fd)
+                raise injected
+
+            try:
+                with (
+                    mock.patch.object(
+                        cryengine_import.bpy.utils,
+                        "user_resource",
+                        return_value=temp_dir,
+                    ),
+                    mock.patch.object(
+                        cryengine_import.os, "open", side_effect=recording_open
+                    ),
+                    mock.patch.object(
+                        cryengine_import.os, "close", side_effect=close_then_fail
+                    ),
+                    self.assertRaises(OSError) as caught,
+                ):
+                    cryengine_import._configure_file_logging(Path("X.cdf"))
+
+                self.assertIs(caught.exception, injected)
+                self.assertFalse((Path(temp_dir) / "X.cdf.import.log").exists())
+                self.assertEqual(getattr(injected, "__notes__", []), [])
+            finally:
+                logger.handlers[:] = initial_handlers
+
     def test_h15_file_logging_restoration_errors_are_attached_to_original(self):
         import logging
         import tempfile
