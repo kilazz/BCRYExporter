@@ -634,11 +634,37 @@ def _cryengine_texture_suffix(map_name, *source_names):
 
 
 def _resolve_material_texture(reference, mtl_path, search_roots):
+    if not isinstance(reference, str) or not reference.strip():
+        LOGGER.warning("Texture reference in '%s' is empty", mtl_path)
+        return None
+    if any(ord(character) < 32 for character in reference):
+        LOGGER.warning("Texture reference in '%s' has control characters", mtl_path)
+        return None
+
+    seen = set()
     for candidate in _texture_path_candidates(reference, mtl_path, search_roots):
+        key = str(candidate).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
         if candidate.is_file():
             resolved = candidate.resolve()
             LOGGER.info("Resolved texture '%s' to '%s'", reference, resolved)
             return resolved
+        # Fall back to a case-insensitive directory scan (Linux assets).
+        try:
+            entries = list(candidate.parent.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if (
+                entry.is_file()
+                and entry.name.casefold() == candidate.name.casefold()
+                and entry.suffix.casefold() in TEXTURE_EXTENSIONS
+            ):
+                resolved = entry.resolve()
+                LOGGER.info("Resolved texture '%s' to '%s'", reference, resolved)
+                return resolved
 
     LOGGER.warning("Texture '%s' referenced by '%s' was not found", reference, mtl_path)
     return None

@@ -5744,6 +5744,83 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_h05_texture_resolution_substitutes_extensions(self):
+        import tempfile
+
+        from io_bcry_exporter.importer.cryengine_import import (
+            _resolve_material_texture,
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            mtl_path = root / "X.mtl"
+            mtl_path.write_text("", encoding="utf-8")
+            textures = root / "Textures"
+            textures.mkdir()
+            texture = textures / "Foo.dds"
+            texture.write_text("dds", encoding="utf-8")
+
+            resolved = _resolve_material_texture("Foo", mtl_path, [root])
+            self.assertEqual(resolved, texture.resolve())
+            self.assertIsNone(_resolve_material_texture("", mtl_path, [root]))
+            self.assertIsNone(
+                _resolve_material_texture("bad\x00name", mtl_path, [root])
+            )
+            self.assertIsNone(_resolve_material_texture("Missing", mtl_path, [root]))
+
+    def test_g06_tif_converter_saves_tiffs_and_checks_dds(self):
+        import tempfile
+
+        from io_bcry_exporter.engine import compiler as compiler_module
+        from io_bcry_exporter.engine.compiler import _TIFConverter
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            tmp_dir = root / "tmp"
+            tmp_dir.mkdir()
+            output_dir = root / "out"
+            output_dir.mkdir()
+            tmp_image = tmp_dir / "Texture.tif"
+            tmp_image.write_text("tiff", encoding="utf-8")
+            dest_image = output_dir / "Texture.tif"
+            config = SimpleNamespace(texture_rc_path="rc.exe", save_tiffs=True)
+            prepared = {str(tmp_image): str(dest_image)}
+            converter = _TIFConverter(config, prepared, str(tmp_dir))
+
+            def fake_run_rc(_path, _target, _params):
+                (output_dir / "Texture.dds").write_text("dds", encoding="utf-8")
+                return object()
+
+            with (
+                mock.patch.object(compiler_module, "run_rc", fake_run_rc),
+                mock.patch.object(compiler_module, "_wait_for_rc"),
+            ):
+                converter()
+
+            self.assertTrue(dest_image.is_file())
+            self.assertTrue((output_dir / "Texture.dds").is_file())
+            self.assertFalse(tmp_image.exists())
+            self.assertFalse(tmp_dir.exists())
+
+            tmp_dir.mkdir()
+            tmp_image = tmp_dir / "Missing.tif"
+            tmp_image.write_text("tiff", encoding="utf-8")
+            converter = _TIFConverter(
+                config,
+                {str(tmp_image): str(output_dir / "Missing.tif")},
+                str(tmp_dir),
+            )
+            with (
+                mock.patch.object(
+                    compiler_module,
+                    "run_rc",
+                    side_effect=lambda _p, _t, _params: object(),
+                ),
+                mock.patch.object(compiler_module, "_wait_for_rc"),
+                self.assertRaises(BCryException),
+            ):
+                converter()
+
     def test_g05_wait_for_rc_handles_exit_timeout_and_none(self):
         import subprocess
 

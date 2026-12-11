@@ -33,7 +33,7 @@ class RCInstance:
 
         # 1. MAIN THREAD: Prepare images (save, invert) BEFORE starting the background thread
         # This completely avoids context/thread violations with the Blender API.
-        tmp_dir = tempfile.mkdtemp("CryBlend")
+        tmp_dir = tempfile.mkdtemp(prefix="CryBlend", dir=tempfile.gettempdir())
         prepared_files = {}
 
         for image in source_images:
@@ -584,6 +584,13 @@ class _TIFConverter:
 
                 _wait_for_rc(rc_process, tiff_image_for_rc)
 
+                dds_path = utils.get_path_with_new_extension(dest_image_path, "dds")
+                if not os.path.isfile(dds_path) or os.path.getsize(dds_path) == 0:
+                    raise exceptions.BCryException(
+                        f"Resource Compiler produced no DDS output for "
+                        f"{dest_image_path!r}."
+                    )
+
             if getattr(self.__config, "save_tiffs", False):
                 self.__save_tiffs()
         finally:
@@ -608,11 +615,14 @@ class _TIFConverter:
             # Skip if paths match (image was already a TIF)
             if tmp_image == dest_image:
                 continue
-            bcPrint(f"Moving tmp image: {tmp_image!r} to {dest_image!r}", "debug")
+            if os.path.exists(dest_image):
+                bcPrint(f"Keeping existing TIF output {dest_image!r}.", "warning")
+                continue
+            bcPrint(f"Copying tmp image: {tmp_image!r} to {dest_image!r}", "debug")
             try:
-                shutil.move(tmp_image, dest_image)
+                shutil.copy2(tmp_image, dest_image)
             except OSError as e:
-                bcPrint(f"Failed to move TIF: {e}", "warning")
+                bcPrint(f"Failed to copy TIF: {e}", "warning")
 
     def __remove_tmp_files(self):
         for tmp_image in self.__prepared_files:
@@ -623,11 +633,8 @@ class _TIFConverter:
             except OSError:
                 pass
 
-        try:
-            if os.path.exists(self.__tmp_dir):
-                os.rmdir(self.__tmp_dir)
-        except OSError:
-            pass
+        # The converter owns this directory, so remove leftovers too.
+        shutil.rmtree(self.__tmp_dir, ignore_errors=True)
         self.__prepared_files.clear()
 
 
