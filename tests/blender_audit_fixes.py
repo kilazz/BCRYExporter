@@ -2087,6 +2087,75 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b04_add_proxy_propagates_cancelled_invalid_and_exception(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        class FakeOperator:
+            type_ = "x"
+            child_ = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+
+        mesh = SimpleNamespace(type="MESH", name="X")
+        context = SimpleNamespace(selected_objects=[mesh], active_object=mesh)
+
+        for invalid_context in (
+            None,
+            SimpleNamespace(selected_objects=[], active_object=mesh),
+        ):
+            operator = FakeOperator()
+            output = proxy_ops.BCRY_OT_add_proxy.execute(operator, invalid_context)
+            assert_cancelled(operator, output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        # Patch `__add_proxy` result + exception separately.
+        operator = FakeOperator()
+        with mock.patch.object(
+            proxy_ops.BCRY_OT_add_proxy,
+            "_BCRY_OT_add_proxy__add_proxy",
+            return_value={"CANCELLED"},
+        ):
+            output = proxy_ops.BCRY_OT_add_proxy.execute(operator, context)
+        assert_cancelled(operator, output)
+
+        for exception in (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OSError("x"),
+            OverflowError("x"),
+        ):
+            operator = FakeOperator()
+            with mock.patch.object(
+                proxy_ops.BCRY_OT_add_proxy,
+                "_BCRY_OT_add_proxy__add_proxy",
+                side_effect=exception,
+            ):
+                output = proxy_ops.BCRY_OT_add_proxy.execute(operator, context)
+            assert_cancelled(operator, output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

@@ -78,18 +78,49 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
     errorReport = None
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
+
+        selected_objects = list(context.selected_objects)
+        if not selected_objects:
+            return _report_operator_cancelled(self, "No objects selected.")
+
         save_objs = []
         active_object = bpy.context.active_object
-        for obj in context.selected_objects:
-            self.__add_proxy(obj)
-            save_objs.append(obj)
+        try:
+            for obj in selected_objects:
+                if obj is None or obj.type != "MESH":
+                    return _report_operator_cancelled(
+                        self, "Only mesh objects can receive proxies."
+                    )
+                result = self.__add_proxy(obj)
+                if result == {"CANCELLED"}:
+                    return {"CANCELLED"}
+                if result is not None and result != {"FINISHED"}:
+                    return _report_operator_cancelled(
+                        self, "Add proxy did not report success."
+                    )
+                save_objs.append(obj)
 
-        for obj in save_objs:
-            obj.select_set(True)
-        utils.set_active(active_object)
+            for obj in save_objs:
+                obj.select_set(True)
+            if active_object is not None:
+                utils.set_active(active_object)
 
-        message = f"Adding {self.type_} proxy to active object"
-        self.report({"INFO"}, message)
+            message = f"Adding {self.type_} proxy to active object"
+            self.report({"INFO"}, message)
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
     def __add_proxy(self, object_):
