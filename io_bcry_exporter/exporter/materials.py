@@ -355,6 +355,9 @@ def _generate_mtl_files(config, materials):
 def write_material_information(material_name):
     """Outputs material diagnostic data to the Blender console during processing."""
     parts = material_name.split("__")
+    if len(parts) < 4:
+        bcPrint(f"Material: '{material_name}'")
+        return
     bcPrint(
         f"Subname: '{parts[2]}'  -  Index: '{parts[1]}'  -  Physics Type: '{parts[3]}'"
     )
@@ -592,20 +595,27 @@ def get_normal_texture(material):
     return None
 
 
+def _color_components(color):
+    if isinstance(color, (float, int)):
+        return color, color, color
+    if hasattr(color, "r") and hasattr(color, "g") and hasattr(color, "b"):
+        return color.r, color.g, color.b
+    try:
+        return color[0], color[1], color[2]
+    except (TypeError, IndexError, KeyError) as exc:
+        raise TypeError(f"Unsupported color value: {color!r}") from exc
+
+
 def color_to_string(color, a):
     """Formates color and alpha parameters to an XML text representation."""
-    if isinstance(color, (float, int)):
-        return f"{color:f} {color:f} {color:f} {a:f}"
-    elif type(color).__name__ == "Color":
-        return f"{color.r:f} {color.g:f} {color.b:f} {a:f}"
+    r, g, b = _color_components(color)
+    return f"{r:f} {g:f} {b:f} {a:f}"
 
 
 def color_to_xml_string(color):
     """Formates standard Color vector maps to XML parameter attributes."""
-    if isinstance(color, (float, int)):
-        return f"{color:f},{color:f},{color:f}"
-    elif type(color).__name__ == "Color":
-        return f"{color[0]:f},{color[1]:f},{color[2]:f}"
+    r, g, b = _color_components(color)
+    return f"{r:f},{g:f},{b:f}"
 
 
 def get_material_counter():
@@ -828,7 +838,7 @@ def replace_phys_material(material_name, phys):
 def is_valid_image(image):
     """Checks if a Blender Image object contains loaded pixels and file system paths."""
     try:
-        return image and image.has_data and image.filepath
+        return bool(image and image.has_data and image.filepath)
     except (AttributeError, RuntimeError, ValueError, TypeError, OSError):
         return False
 
@@ -841,4 +851,4 @@ def get_image_path_for_game(image, game_dir):
     image_path = os.path.normpath(bpy.path.abspath(image.filepath))
     image_path = f"{os.path.splitext(image_path)[0]}.dds"
     image_path = os.path.relpath(image_path, game_dir)
-    return image_path
+    return image_path.replace(os.sep, "/")

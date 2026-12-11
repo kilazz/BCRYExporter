@@ -5782,6 +5782,37 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i10_material_helpers_handle_edge_values(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter.materials import (
+            color_to_string,
+            color_to_xml_string,
+            get_image_path_for_game,
+            is_valid_image,
+            write_material_information,
+        )
+
+        self.assertEqual(
+            color_to_string(0.5, 1.0), "0.500000 0.500000 0.500000 1.000000"
+        )
+        self.assertEqual(color_to_xml_string((1, 0, 0.5)), "1.000000,0.000000,0.500000")
+        with self.assertRaises(TypeError):
+            color_to_string(object(), 1.0)
+
+        self.assertIs(is_valid_image(None), False)
+        write_material_information("PlainMaterial")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            game_dir = Path(temp_dir)
+            image = SimpleNamespace(filepath=str(game_dir / "textures" / "X.tga"))
+            result = get_image_path_for_game(image, str(game_dir))
+            self.assertEqual(result, "textures/X.dds")
+
+            outside = SimpleNamespace(filepath=str(Path(temp_dir).parent / "X.tga"))
+            result = get_image_path_for_game(outside, str(game_dir))
+            self.assertNotIn("\\", result)
+
     def test_h14_chunk_parser_rejects_malformed_files(self):
         import struct
         import tempfile
