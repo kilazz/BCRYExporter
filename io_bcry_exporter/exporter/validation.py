@@ -530,6 +530,16 @@ def _check_close_vertices(obj, threshold, max_pairs, issues):
             )
         )
         return
+    if isinstance(max_pairs, bool) or not isinstance(max_pairs, int) or max_pairs < 1:
+        issues.append(
+            ValidationIssue(
+                "Geometry",
+                obj.name,
+                f"max close-vertex pairs must be a positive integer: {max_pairs!r}",
+                blocking=True,
+            )
+        )
+        return
 
     original_coords = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
     finding = _close_vertex_finding(

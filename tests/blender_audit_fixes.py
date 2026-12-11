@@ -727,6 +727,24 @@ class AuditFixTests(unittest.TestCase):
             [vertex.select for vertex in mesh.data.vertices], original_selection
         )
 
+    def test_b20_check_close_vertices_rejects_invalid_max_pairs(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("MaxPairs")
+        for invalid in (None, 0, -1, 1.5, float("nan"), True, "32"):
+            with self.subTest(max_pairs=invalid):
+                issues = []
+                _check_close_vertices(obj, 0.1, invalid, issues)
+                self.assertEqual(len(issues), 1)
+                self.assertTrue(issues[0].blocking)
+                self.assertIn("max close-vertex pairs", issues[0].message)
+
+        issues = []
+        _check_close_vertices(obj, 0.1, 1, issues)
+        self.assertFalse(
+            any("max close-vertex pairs" in issue.message for issue in issues)
+        )
+
     def test_b20_check_close_vertices_reports_nonfinite_evaluated_uvs(self):
         from io_bcry_exporter.exporter.validation import _check_close_vertices
 
