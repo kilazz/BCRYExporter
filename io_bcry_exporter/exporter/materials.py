@@ -41,11 +41,20 @@ class CrytekMaterialExporter:
     def get_material_slots_for_object(self, object_):
         """Maps actual material slot indices to (material, exported name) pairs."""
         names = {material: name for name, material in self._materials.items()}
-        return OrderedDict(
-            (index, (slot.material, names[slot.material]))
-            for index, slot in enumerate(object_.material_slots)
-            if slot.material is not None and slot.material in names
-        )
+        object_name = getattr(object_, "name", "<unnamed>")
+        result = OrderedDict()
+        for index, slot in enumerate(object_.material_slots or []):
+            material = slot.material
+            if material is None:
+                raise exceptions.BCryException(
+                    f"Mesh {object_name!r} material slot {index} is empty."
+                )
+            if material not in names:
+                raise exceptions.BCryException(
+                    f"Mesh {object_name!r} material slot {index} has no exportable material."
+                )
+            result[index] = (material, names[material])
+        return result
 
     def export_library_images(self, library_images):
         """Assembles the COLLADA <library_images> element linking external engine textures."""

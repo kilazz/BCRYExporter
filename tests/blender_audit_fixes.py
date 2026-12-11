@@ -1934,6 +1934,33 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertEqual(len(shared_mesh.materials), 1)
 
+    def test_b08_material_slots_reject_empty_and_unknown_instead_of_dropping(self):
+        from io_bcry_exporter.core.exceptions import BCryException
+        from io_bcry_exporter.exporter.materials import CrytekMaterialExporter
+
+        material = bpy.data.materials.new("Material")
+        unknown_material = bpy.data.materials.new("Unknown")
+        known_name = "X__01__Material__physNone"
+        exporter = CrytekMaterialExporter.__new__(CrytekMaterialExporter)
+        exporter._materials = {known_name: material}
+        object_ = SimpleNamespace(
+            name="X",
+            material_slots=[SimpleNamespace(material=material)],
+        )
+
+        self.assertEqual(
+            exporter.get_material_slots_for_object(object_),
+            {0: (material, known_name)},
+        )
+
+        object_.material_slots = [SimpleNamespace(material=None)]
+        with self.assertRaisesRegex(BCryException, "material slot 0 is empty"):
+            exporter.get_material_slots_for_object(object_)
+
+        object_.material_slots = [SimpleNamespace(material=unknown_material)]
+        with self.assertRaisesRegex(BCryException, "no exportable material"):
+            exporter.get_material_slots_for_object(object_)
+
     def test_b16_check_materials_checks_material_index_and_name(self):
         from io_bcry_exporter.exporter.validation import _check_materials
 
