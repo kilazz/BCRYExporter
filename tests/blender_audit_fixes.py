@@ -3868,6 +3868,45 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(ratios, [0.5, 0.25, 0.125])
         self.assertNotIn("X_LOD1.001", bpy.data.objects)
 
+    def test_generate_lods_actual_face_counts_decrease_per_level(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=32)
+        sphere = bpy.context.active_object
+        for existing in list(sphere.users_collection):
+            existing.objects.unlink(sphere)
+        node.objects.link(sphere)
+        sphere.name = "X"
+        sphere.data.name = "X"
+        sphere.data.materials.append(bpy.data.materials.new("SphereMat"))
+        sphere.select_set(True)
+        bpy.context.view_layer.objects.active = sphere
+
+        result = bpy.ops.bcry.generate_lod_meshes(
+            "EXEC_DEFAULT", lod_count=3, decimate_ratio=0.5, view_offset=0.0
+        )
+        self.assertIn("FINISHED", result)
+
+        def evaluated_face_count(obj):
+            evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            evaluated_mesh = evaluated.to_mesh()
+            count = len(evaluated_mesh.polygons)
+            evaluated.to_mesh_clear()
+            return count
+
+        counts = [evaluated_face_count(sphere)]
+        for index in range(1, 4):
+            counts.append(evaluated_face_count(bpy.data.objects[f"X_LOD{index}"]))
+
+        self.assertGreater(counts[0], 0)
+        for index in range(1, len(counts)):
+            with self.subTest(index=index, counts=counts):
+                self.assertGreater(counts[index], 0)
+                self.assertLess(counts[index], counts[index - 1])
+
     def test_add_remove_fakebones_restores_scene_and_preserves_preexisting(self):
         from io_bcry_exporter.utils.armature import add_fakebones, remove_fakebones
 
