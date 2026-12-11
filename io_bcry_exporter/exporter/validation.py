@@ -89,9 +89,30 @@ def _armatures_for_export(selected_only=False):
     return sorted(armatures, key=lambda item: item.name)
 
 
+def _matrix_has_only_finite_values(transform):
+    if transform is None:
+        return False
+    try:
+        return all(math.isfinite(component) for row in transform for component in row)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _check_object_transform(obj, issues):
     matrix = obj.matrix_basis
-    if not all(math.isfinite(component) for row in matrix for component in row):
+    nonfinite_transforms = []
+    for attribute in (
+        "matrix_basis",
+        "matrix_local",
+        "matrix_parent_inverse",
+        "matrix_world",
+    ):
+        if not hasattr(obj, attribute):
+            continue
+        if not _matrix_has_only_finite_values(getattr(obj, attribute)):
+            nonfinite_transforms.append(attribute)
+
+    if nonfinite_transforms:
         issues.append(
             ValidationIssue(
                 "Transform",

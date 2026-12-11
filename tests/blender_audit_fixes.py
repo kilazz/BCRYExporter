@@ -1934,6 +1934,51 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertEqual(len(shared_mesh.materials), 1)
 
+    def test_b15_check_object_transform_rejects_nonfinite_inherited_transforms(self):
+        from mathutils import Matrix
+
+        from io_bcry_exporter.exporter.validation import _check_object_transform
+
+        identity = Matrix.Identity(4)
+        for attribute in (
+            "matrix_basis",
+            "matrix_local",
+            "matrix_parent_inverse",
+            "matrix_world",
+        ):
+            for invalid in (float("nan"), float("inf"), float("-inf"), None):
+                with self.subTest(attribute=attribute, invalid=invalid):
+                    transforms = {
+                        "matrix_basis": Matrix.Identity(4),
+                        "matrix_local": Matrix.Identity(4),
+                        "matrix_parent_inverse": Matrix.Identity(4),
+                        "matrix_world": Matrix.Identity(4),
+                    }
+                    if invalid is None:
+                        transforms[attribute] = None
+                    else:
+                        transforms[attribute][0][0] = invalid
+                    obj = SimpleNamespace(name="X", **transforms)
+                    issues = []
+                    _check_object_transform(obj, issues)
+                    self.assertEqual(len(issues), 1)
+                    self.assertTrue(issues[0].blocking)
+                    self.assertIn("NaN or infinite", issues[0].message)
+
+        issues = []
+        _check_object_transform(
+            SimpleNamespace(
+                name="X",
+                matrix_basis=identity,
+                matrix_local=identity,
+                matrix_parent_inverse=identity,
+                matrix_world=identity,
+            ),
+            issues,
+        )
+        # A valid transform may still have applied rotation/scale findings; no transform error here.
+        self.assertFalse(any("NaN or infinite" in issue.message for issue in issues))
+
     def test_b08_material_slots_reject_empty_and_unknown_instead_of_dropping(self):
         from io_bcry_exporter.core.exceptions import BCryException
         from io_bcry_exporter.exporter.materials import CrytekMaterialExporter
