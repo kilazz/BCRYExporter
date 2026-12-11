@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import uuid
 from xml.dom.minidom import Document
 
 import bpy
@@ -113,6 +114,117 @@ class RCInstance:
         converter()
 
 
+def _remove_file(path):
+    if os.path.lexists(path):
+        os.remove(path)
+
+
+def _backup_path(path):
+    directory = os.path.dirname(path)
+    basename = os.path.basename(path)
+    return os.path.join(directory, f".{basename}.bcry_backup_{uuid.uuid4().hex}")
+
+
+def _rollback_renamed_pair(moves, backups):
+    """Best-effort transactional rollback; return independently collected errors."""
+    restoration_errors = []
+
+    def attempt(label, restoration):
+        try:
+            restoration()
+        except BaseException as error:  # noqa: BLE001 - preserve original
+            restoration_errors.append((label, error))
+
+    for source, destination in reversed(moves):
+        if os.path.lexists(destination):
+            if os.path.lexists(source):
+                attempt(
+                    f"remove created {destination!r}",
+                    lambda destination=destination: _remove_file(destination),
+                )
+            else:
+                attempt(
+                    f"restore source {source!r}",
+                    lambda source=source, destination=destination: os.rename(
+                        destination, source
+                    ),
+                )
+
+    for backup, original in reversed(backups):
+        if not os.path.lexists(backup):
+            continue
+        if os.path.lexists(original):
+            attempt(
+                f"remove created {original!r}",
+                lambda original=original: _remove_file(original),
+            )
+        attempt(
+            f"restore original {original!r}",
+            lambda backup=backup, original=original: os.rename(backup, original),
+        )
+
+    return restoration_errors
+
+
+def _rename_pair_with_rollback(
+    source_anm, destination_anm, source_cryasset, destination_cryasset
+):
+    """Rename `.anm` + `.anm.cryasset`, preserving originals on any failure."""
+    for source in (source_anm, source_cryasset):
+        if not os.path.isfile(source):
+            raise exceptions.BCryException(
+                f"Resource Compiler produced no source output for {source!r}."
+            )
+
+    moves = []
+    backups = []
+    try:
+        for destination in (destination_anm, destination_cryasset):
+            if not os.path.lexists(destination):
+                continue
+            if not os.path.isfile(destination):
+                raise exceptions.BCryException(
+                    f"Animation output destination is not a file: {destination!r}."
+                )
+            backup = _backup_path(destination)
+            backups.append((backup, destination))
+            os.rename(destination, backup)
+
+        moves.append((source_anm, destination_anm))
+        os.rename(source_anm, destination_anm)
+        moves.append((source_cryasset, destination_cryasset))
+        os.rename(source_cryasset, destination_cryasset)
+
+        for created in (destination_anm, destination_cryasset):
+            if not os.path.isfile(created):
+                raise exceptions.BCryException(
+                    f"Resource Compiler produced no created output for {created!r}."
+                )
+            if os.path.getsize(created) == 0:
+                raise exceptions.BCryException(
+                    f"Resource Compiler produced empty output for {created!r}."
+                )
+    except BaseException as original_exception:
+        restoration_errors = _rollback_renamed_pair(moves, backups)
+        for label, restoration_error in restoration_errors:
+            message = (
+                f"Restoration failed for {label}: "
+                f"{type(restoration_error).__name__}: {restoration_error}"
+            )
+            add_note = getattr(original_exception, "add_note", None)
+            if add_note is None:
+                print(message)
+            else:
+                try:
+                    add_note(message)
+                except BaseException:  # noqa: BLE001,S110 - preserve original
+                    pass
+        raise
+
+    for backup, _original in backups:
+        _remove_file(backup)
+
+
 class _DAEConverter:
     """Handles the writing of DAE files and calls rc.exe to compile assets."""
 
@@ -199,29 +311,40 @@ class _DAEConverter:
         output_path = os.path.dirname(dae_path)
 
         for collection in utils.get_export_nodes():
-            if utils.get_node_type(collection) == "anm":
-                node_name = utils.get_node_name(collection)
-                src_name = f"{node_name}_{collection.name}"
-                src_name = os.path.join(output_path, src_name)
-                src_cryasset_name = "{}_{}".format(
-                    node_name, collection.name + ".cryasset"
-                )
-                src_cryasset_name = os.path.join(output_path, src_cryasset_name)
+            if utils.get_node_type(collection) != "anm":
+                continue
 
-                if os.path.exists(src_name):
-                    dest_name = utils.get_geometry_animation_file_name(collection)
-                    dest_name = os.path.join(output_path, dest_name)
-                    dest_cryasset_name = utils.get_cryasset_animation_file_name(
-                        collection
+            node_name = utils.get_node_name(collection)
+            src_name = os.path.join(output_path, f"{node_name}_{collection.name}")
+            src_cryasset_name = os.path.join(
+                output_path, f"{node_name}_{collection.name + '.cryasset'}"
+            )
+
+            source_anm_exists = os.path.lexists(src_name)
+            source_cryasset_exists = os.path.lexists(src_cryasset_name)
+            if not source_anm_exists:
+                if source_cryasset_exists:
+                    raise exceptions.BCryException(
+                        f"Orphan animation `.cryasset` output for {src_name!r}."
                     )
-                    dest_cryasset_name = os.path.join(output_path, dest_cryasset_name)
+                continue
+            if not source_cryasset_exists:
+                raise exceptions.BCryException(
+                    f"Animation `.cryasset` output is missing for {src_name!r}."
+                )
 
-                    if os.path.exists(dest_name):
-                        os.remove(dest_name)
-                        os.remove(dest_cryasset_name)
-
-                    os.rename(src_name, dest_name)
-                    os.rename(src_cryasset_name, dest_cryasset_name)
+            dest_name = os.path.join(
+                output_path, utils.get_geometry_animation_file_name(collection)
+            )
+            dest_cryasset_name = os.path.join(
+                output_path, utils.get_cryasset_animation_file_name(collection)
+            )
+            _rename_pair_with_rollback(
+                src_name,
+                dest_name,
+                src_cryasset_name,
+                dest_cryasset_name,
+            )
 
     def __get_mtl_files_in_directory(self, directory):
         MTL_MATCH_STRING = "*.{!s}".format("mtl")

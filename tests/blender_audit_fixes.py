@@ -6,6 +6,7 @@ Run:
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -699,6 +700,103 @@ class AuditFixTests(unittest.TestCase):
                 contents = Path(output).read_text(encoding="utf-8")
                 self.assertIn("<Material", contents)
                 self.assertIn("<SubMaterials", contents)
+
+    def test_anm_cryasset_rename_rollback_preserves_originals_and_sources(self):
+        from itertools import product
+        from unittest import mock
+
+        from io_bcry_exporter.engine.compiler import _rename_pair_with_rollback
+
+        with __import__("tempfile").TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+
+            for case, (existing_anm, existing_cryasset) in enumerate(
+                product((False, True), repeat=2)
+            ):
+                with self.subTest(
+                    existing_anm=existing_anm, existing_cryasset=existing_cryasset
+                ):
+                    case_dir = root / f"success_{case}"
+                    case_dir.mkdir()
+                    source_anm = case_dir / "source.anm"
+                    source_anm.write_bytes(b"new anm")
+                    source_cryasset = case_dir / "source.anm.cryasset"
+                    source_cryasset.write_bytes(b"new cryasset")
+                    dest_anm = case_dir / "X_Walk.anm"
+                    dest_cryasset = case_dir / "X_Walk.anm.cryasset"
+                    if existing_anm:
+                        dest_anm.write_bytes(b"old anm")
+                    if existing_cryasset:
+                        dest_cryasset.write_bytes(b"old cryasset")
+
+                    _rename_pair_with_rollback(
+                        str(source_anm),
+                        str(dest_anm),
+                        str(source_cryasset),
+                        str(dest_cryasset),
+                    )
+                    self.assertEqual(dest_anm.read_bytes(), b"new anm")
+                    self.assertEqual(dest_cryasset.read_bytes(), b"new cryasset")
+                    self.assertFalse(source_anm.exists())
+                    self.assertFalse(source_cryasset.exists())
+                    self.assertFalse(
+                        any("backup" in p.name for p in case_dir.iterdir())
+                    )
+
+            failure_dir = root / "failure"
+            failure_dir.mkdir()
+            source_anm = failure_dir / "source.anm"
+            source_anm.write_bytes(b"new anm")
+            source_cryasset = failure_dir / "source.anm.cryasset"
+            source_cryasset.write_bytes(b"new cryasset")
+            dest_anm = failure_dir / "X_Walk.anm"
+            dest_anm.write_bytes(b"old anm")
+            dest_cryasset = failure_dir / "X_Walk.anm.cryasset"
+            dest_cryasset.write_bytes(b"old cryasset")
+
+            real_rename = os.rename
+            rename_calls = []
+            injected = False
+
+            def flaky_rename(source, destination):
+                nonlocal injected
+                rename_calls.append((Path(source).name, Path(destination).name))
+                # Backup `.anm`, backup `.cryasset`, source `.anm`, source `.cryasset`.
+                if len(rename_calls) == 4 and not injected:
+                    injected = True
+                    raise RuntimeError("original injected rename")
+                return real_rename(source, destination)
+
+            with (
+                mock.patch.object(os, "rename", side_effect=flaky_rename),
+                self.assertRaisesRegex(RuntimeError, "original injected rename"),
+            ):
+                _rename_pair_with_rollback(
+                    str(source_anm),
+                    str(dest_anm),
+                    str(source_cryasset),
+                    str(dest_cryasset),
+                )
+
+            self.assertEqual(source_anm.read_bytes(), b"new anm")
+            self.assertEqual(source_cryasset.read_bytes(), b"new cryasset")
+            self.assertEqual(dest_anm.read_bytes(), b"old anm")
+            self.assertEqual(dest_cryasset.read_bytes(), b"old cryasset")
+            self.assertFalse(any("backup" in p.name for p in failure_dir.iterdir()))
+
+            incomplete_dir = root / "incomplete"
+            incomplete_dir.mkdir()
+            incomplete_source = incomplete_dir / "source.anm"
+            incomplete_source.write_bytes(b"x")
+            incomplete_dest = incomplete_dir / "dest.anm"
+            incomplete_dest_cryasset = incomplete_dir / "dest.anm.cryasset"
+            with self.assertRaises(BCryException):
+                _rename_pair_with_rollback(
+                    str(incomplete_source),
+                    str(incomplete_dest),
+                    str(incomplete_source.with_suffix(".anm.cryasset")),
+                    str(incomplete_dest_cryasset),
+                )
 
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
