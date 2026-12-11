@@ -39,6 +39,7 @@ Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` laye
 - These Max tools are not ported: Delete Faces From Targets, Mirror Eye Animation, Morph Transfer with suffixes, Move Aside, Compile, Pose Driven Morphs (head and eye shapes), Bake Deformation to Morphs, and the full FacialTools set.
 - These CryRiggingTools helpers are not ported: bone navigator and hierarchy diagnostics, Match Pivot, Zero Out, Clamp Timeline, Copy/Paste Controller, Reduce Keys, Biped figure mode and conversions, Wire FP Hands Twist, Select Weapon, LocoMan, CDF Data, Smart Objects, CGF Metadata and Blend All Bones.
 - Morph tools do not register their output in `cry_export_nodes`; add the output to an export node before export.
+- Transform policy: the exporter writes object transforms as node transforms and does not reset them. **Export Check** treats non-zero rotation or scale on an export node as a blocking issue and asks for **Apply → Rotation & Scale**. Meshes with already applied transforms pass.
 
 ## Installation
 
