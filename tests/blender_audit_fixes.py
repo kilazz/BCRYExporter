@@ -5109,6 +5109,165 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_a09_apply_animation_scale_requires_existing_animation_data_and_action(
+        self,
+    ):
+        armature = self._armature("Rig")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        original_selected = list(bpy.context.selected_objects)
+        original_active = bpy.context.view_layer.objects.active
+        original_active_layer_collection = (
+            bpy.context.view_layer.active_layer_collection
+        )
+        original_frame = bpy.context.scene.frame_current
+        original_mode = armature.mode
+
+        if armature.animation_data is None:
+            with self.assertRaisesRegex(RuntimeError, "no animation data"):
+                utils.apply_animation_scale(armature)
+            self.assertEqual(list(bpy.context.selected_objects), original_selected)
+            self.assertIs(bpy.context.view_layer.objects.active, original_active)
+            self.assertEqual(
+                bpy.context.view_layer.active_layer_collection.name,
+                original_active_layer_collection.name,
+            )
+            self.assertEqual(bpy.context.scene.frame_current, original_frame)
+            self.assertEqual(armature.mode, original_mode)
+
+        armature.animation_data_create()
+        armature.animation_data.action = None
+        with self.assertRaisesRegex(RuntimeError, "no action"):
+            utils.apply_animation_scale(armature)
+        self.assertEqual(list(bpy.context.selected_objects), original_selected)
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(
+            bpy.context.view_layer.active_layer_collection.name,
+            original_active_layer_collection.name,
+        )
+        self.assertEqual(bpy.context.scene.frame_current, original_frame)
+        self.assertEqual(armature.mode, original_mode)
+
+    def test_a09_apply_animation_scale_real_output_removes_only_created_bcry(self):
+        for action in list(bpy.data.actions):
+            bpy.data.actions.remove(action)
+        armature = self._armature("Rig")
+        armature.scale = (2.0, 1.0, 1.0)
+        armature.animation_data_create()
+        original_action = bpy.data.actions.new("Walk")
+        original_action_name = original_action.name
+        armature.animation_data.action = original_action
+        pose_bone = armature.pose.bones[0]
+        pose_bone.location = (0.0, 0.0, 0.0)
+        pose_bone.keyframe_insert("location", frame=1)
+        pose_bone.location = (1.0, 0.0, 0.0)
+        pose_bone.keyframe_insert("location", frame=10)
+
+        preexisting_bcry = bpy.data.actions.new("Preserve+bcry")
+        preexisting_bcry.use_fake_user = True
+        unrelated = self._mesh("Unrelated")
+        unrelated.select_set(True)
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        original_objects = {obj.name for obj in bpy.data.objects}
+        original_selected = {obj.name for obj in bpy.context.selected_objects}
+        original_active = bpy.context.view_layer.objects.active
+        original_mode = armature.mode
+        original_frame = bpy.context.scene.frame_current
+        original_subframe = bpy.context.scene.frame_subframe
+        original_active_layer = bpy.context.view_layer.active_layer_collection.name
+
+        utils.apply_animation_scale(armature)
+
+        self.assertIn("Preserve+bcry", [action.name for action in bpy.data.actions])
+        remaining_bcry = [
+            action.name
+            for action in bpy.data.actions
+            if "+bcry" in action.name and action.name != preexisting_bcry.name
+        ]
+        self.assertFalse(
+            any(
+                name.startswith(original_action_name + "+bcry")
+                for name in remaining_bcry
+            )
+        )
+        self.assertIn(
+            original_action_name + "_scaled",
+            [action.name for action in bpy.data.actions],
+        )
+        self.assertIsNotNone(bpy.data.objects.get(unrelated.name))
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selected
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(armature.mode, original_mode)
+        self.assertEqual(bpy.context.scene.frame_current, original_frame)
+        self.assertEqual(bpy.context.scene.frame_subframe, original_subframe)
+        self.assertEqual(
+            bpy.context.view_layer.active_layer_collection.name, original_active_layer
+        )
+        generated_helpers = [
+            obj.name for obj in bpy.data.objects if obj.name not in original_objects
+        ]
+        self.assertFalse(pose_bone.name in generated_helpers, generated_helpers)
+
+    def test_a09_apply_animation_scale_failure_removes_created_helpers_and_restores_context(
+        self,
+    ):
+        from unittest import mock
+
+        armature = self._armature("Rig")
+        armature.scale = (2.0, 1.0, 1.0)
+        armature.animation_data_create()
+        original_action = bpy.data.actions.new("Walk")
+        armature.animation_data.action = original_action
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        original_selected = {obj.name for obj in bpy.context.selected_objects}
+        original_objects = {obj.name for obj in bpy.data.objects}
+        original_frame = bpy.context.scene.frame_current
+        injected = BCryException("injected NLA bake failure")
+
+        def fail_bake(**_kwargs):
+            original_action_name = original_action.name
+            bpy.data.actions.new(original_action_name + "+bcry")
+            output_action = bpy.data.actions.new(original_action_name + "_scaled")
+            armature.animation_data.action = output_action
+            raise injected
+
+        with (
+            mock.patch.object(bpy.ops, "nla", SimpleNamespace(bake=fail_bake)),
+            self.assertRaises(BCryException) as caught,
+        ):
+            utils.apply_animation_scale(armature)
+
+        self.assertIs(caught.exception, injected)
+        self.assertEqual({obj.name for obj in bpy.data.objects}, original_objects)
+        self.assertIs(armature.animation_data.action, original_action)
+        self.assertFalse(
+            any(
+                "+bcry" in action.name
+                for action in bpy.data.actions
+                if action != original_action
+            )
+        )
+        self.assertNotIn(
+            original_action.name + "_scaled",
+            [action.name for action in bpy.data.actions],
+        )
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selected
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, armature)
+        self.assertEqual(bpy.context.scene.frame_current, original_frame)
+        self.assertIs(armature.animation_data.action, original_action)
+        restoration_notes = list(getattr(injected, "__notes__", []))
+        self.assertTrue(
+            all("Restoration failed" in note for note in restoration_notes)
+            if restoration_notes
+            else True
+        )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

@@ -9,7 +9,6 @@ import bpy
 
 from ..core.logger import bcPrint
 from .math import transform_animation_matrix, transform_bone_matrix
-from .mesh import remove_unused_actions
 from .scene_state import (
     _attach_restoration_errors,
     _error_message,
@@ -518,15 +517,117 @@ def set_keyframe(armature, frame, location_list, rotation_list):
 
 
 def apply_animation_scale(armature):
+    """Apply animation scaling while restoring scene context and created-only cleanup."""
+    scene = bpy.context.scene
+    view_layer = bpy.context.view_layer
+    original_selected = list(bpy.context.selected_objects)
+    original_active = view_layer.objects.active
+    original_mode = original_active.mode if original_active is not None else "OBJECT"
+    original_frame = scene.frame_current
+    original_subframe = scene.frame_subframe
+    original_active_layer_collection = view_layer.active_layer_collection
+    original_objects = list(bpy.data.objects)
+    original_actions = list(bpy.data.actions)
+    original_action = None
+    if armature is not None and armature.type == "ARMATURE":
+        animation_data = armature.animation_data
+        if animation_data is not None:
+            original_action = animation_data.action
+    original_exception = None
+
+    try:
+        return _apply_animation_scale(armature)
+    except BaseException as exception:
+        original_exception = exception
+        raise
+    finally:
+        restoration_errors = []
+
+        def remove_created_objects():
+            if original_exception is None:
+                return
+            for obj in list(bpy.data.objects):
+                if obj in original_objects:
+                    continue
+                bpy.data.objects.remove(obj, do_unlink=True)
+
+        _restore_step(
+            "remove created objects on failure",
+            remove_created_objects,
+            restoration_errors,
+        )
+
+        def restore_original_action_and_remove_created():
+            if original_exception is None:
+                return
+            if armature is not None and armature.animation_data is not None:
+                armature.animation_data.action = original_action
+            for action in list(bpy.data.actions):
+                if action in original_actions or action == original_action:
+                    continue
+                bpy.data.actions.remove(action)
+
+        _restore_step(
+            "restore original action + remove created actions",
+            restore_original_action_and_remove_created,
+            restoration_errors,
+        )
+
+        def restore_frame():
+            scene.frame_set(original_frame, subframe=original_subframe)
+
+        def restore_active_layer_collection():
+            view_layer.active_layer_collection = original_active_layer_collection
+
+        def restore_active_and_mode():
+            view_layer.objects.active = original_active
+            if original_active is not None and original_active.mode != original_mode:
+                bpy.ops.object.mode_set(mode=original_mode)
+
+        def restore_selection():
+            for obj in bpy.data.objects:
+                obj.select_set(False)
+            for obj in original_selected:
+                if obj is not None and obj.name in bpy.data.objects:
+                    obj.select_set(True)
+
+        _restore_step("restore original frame", restore_frame, restoration_errors)
+        _restore_step(
+            "restore original active layer collection",
+            restore_active_layer_collection,
+            restoration_errors,
+        )
+        _restore_step(
+            "restore original active + mode",
+            restore_active_and_mode,
+            restoration_errors,
+        )
+        _restore_step(
+            "restore original selection", restore_selection, restoration_errors
+        )
+        if original_exception is not None:
+            _attach_restoration_errors(original_exception, restoration_errors)
+        elif restoration_errors:
+            restoration_exception = RuntimeError("Scene restoration failed.")
+            _attach_restoration_errors(restoration_exception, restoration_errors)
+            raise restoration_exception
+
+
+def _apply_animation_scale(armature):
     """Bakes skeletal scaling operations across a NLA track pipeline."""
     scene = bpy.context.scene
-    x = bpy.context.view_layer.layer_collection
-    bpy.context.view_layer.active_layer_collection = x
 
     if armature is None or armature.type != "ARMATURE":
         return
+    if armature.animation_data is None:
+        raise RuntimeError("Armature has no animation data.")
+    if armature.animation_data.action is None:
+        raise RuntimeError("Armature has no action.")
 
+    x = bpy.context.view_layer.layer_collection
+    bpy.context.view_layer.active_layer_collection = x
     original_action = armature.animation_data.action
+    original_actions = list(bpy.data.actions)
     empties = []
 
     deselect_all()
@@ -582,7 +683,7 @@ def apply_animation_scale(armature):
                 pose_bone.constraints["Copy Rotation"].target = empty
                 break
 
-        pose_bone.bone.select = True
+        pose_bone.select = True
 
     bcPrint("Baking corrected scale animation back to skeleton...")
     bpy.ops.nla.bake(
@@ -606,10 +707,12 @@ def apply_animation_scale(armature):
 
     bcPrint("Cleaning up plain axes animation trackers...")
     for empty in empties:
-        empty.select_set(True)
+        bpy.data.objects.remove(empty, do_unlink=True)
 
-    bpy.ops.object.delete()
-    remove_unused_actions()
+    for action in list(bpy.data.actions):
+        if action in original_actions or "+bcry" not in action.name:
+            continue
+        bpy.data.actions.remove(action)
 
     bcPrint("Animation scale application completed successfully.")
 
