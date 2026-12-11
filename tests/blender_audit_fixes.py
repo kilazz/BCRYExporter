@@ -160,10 +160,14 @@ class AuditFixTests(unittest.TestCase):
         source = self._mesh("Source")
         source.shape_key_add(name="Basis")
         key = source.shape_key_add(name="Smile")
-        key.data[0].co.x += 0.25
+        key_coordinate = key.data[0].co.copy()
+        key_coordinate.x += 0.25
+        key.data[0].co = key_coordinate
         target = self._mesh("Target", size=1.5)
         # Shift one target rest vertex, keeping exactly the same topology.
-        target.data.vertices[0].co.y += 0.4
+        target_coordinate = target.data.vertices[0].co.copy()
+        target_coordinate.y += 0.4
+        target.data.vertices[0].co = target_coordinate
         target_rest = target.data.vertices[0].co.copy()
 
         bpy.ops.object.select_all(action="DESELECT")
@@ -641,6 +645,34 @@ class AuditFixTests(unittest.TestCase):
                         any("NaN or infinite" in issue.message for issue in issues),
                         [issue.message for issue in issues],
                     )
+
+    def test_b23_check_shape_keys_reports_nonzero_basis_data(self):
+        obj = self._mesh()
+        basis = obj.shape_key_add(name="Basis")
+        obj.shape_key_add(name="Smile").value = 0.0
+
+        issues = []
+        _check_shape_keys(obj, issues)
+        self.assertFalse(any("non-zero basis" in issue.message for issue in issues))
+
+        basis_coordinate = basis.data[0].co.copy()
+        basis_coordinate.x += 0.25
+        basis.data[0].co = basis_coordinate
+        # Reset rest mesh independently; Basis key data itself is non-zero.
+        rest_coordinate = obj.data.vertices[0].co.copy()
+        rest_coordinate.x -= 0.25
+        obj.data.vertices[0].co = rest_coordinate
+
+        issues = []
+        _check_shape_keys(obj, issues)
+        self.assertTrue(any("non-zero basis" in issue.message for issue in issues))
+        self.assertTrue(
+            all(
+                not issue.blocking
+                for issue in issues
+                if "non-zero basis" in issue.message
+            )
+        )
 
     def test_c02_basis_uses_relative_key_not_name_and_keyed_basis_name(self):
         from io_bcry_exporter.operators.morph_ops import _basis_key, _key_blocks

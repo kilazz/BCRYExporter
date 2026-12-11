@@ -286,6 +286,27 @@ def _check_shape_keys(obj, issues):
             )
         )
 
+    basis_differs = False
+    if basis is not None:
+        mesh_data = getattr(obj, "data", None)
+        rest_vertices = list(getattr(mesh_data, "vertices", None) or [])
+        basis_vertices = list(getattr(basis, "data", None) or [])
+        if len(rest_vertices) != len(basis_vertices):
+            basis_differs = True
+        else:
+            basis_differs = any(
+                (basis_vertex.co - rest_vertex.co).length > 1e-6
+                for rest_vertex, basis_vertex in zip(rest_vertices, basis_vertices)
+            )
+    if basis_differs:
+        issues.append(
+            ValidationIssue(
+                "Morph",
+                obj.name,
+                "non-zero basis shape key data differs from rest mesh",
+            )
+        )
+
 
 def _check_close_vertices(obj, threshold, max_pairs, issues):
     vertices = obj.data.vertices
