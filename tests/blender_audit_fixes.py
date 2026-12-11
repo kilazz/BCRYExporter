@@ -2931,6 +2931,66 @@ class AuditFixTests(unittest.TestCase):
                 all(level == {"ERROR"} for level, _message in operator.reports)
             )
 
+    def test_b33_fix_wheel_transforms_recenters_origin_preserving_world(self):
+        from mathutils import Vector
+
+        from io_bcry_exporter.operators.proxy_ops import BCRY_OT_fix_wheel_transforms
+
+        obj = self._mesh("Wheel")
+        mesh = obj.data
+        mesh.clear_geometry()
+        mesh.from_pydata([(1, 2, 3), (3, 4, 5), (5, 6, 7), (2, 5, 4)], [], [])
+        mesh.update()
+        obj.location = (3, 4, 5)
+        obj.rotation_mode = "XYZ"
+        obj.rotation_euler = (0.2, -0.3, 0.4)
+        obj.scale = (1.2, 0.8, 1.5)
+        bpy.context.view_layer.update()
+
+        original_matrix_world = obj.matrix_world.copy()
+        original_world_vertices = [
+            original_matrix_world @ vertex.co for vertex in mesh.vertices
+        ]
+        original_local_vertices = [vertex.co.copy() for vertex in mesh.vertices]
+        minimum = [min(co[axis] for co in original_local_vertices) for axis in range(3)]
+        maximum = [max(co[axis] for co in original_local_vertices) for axis in range(3)]
+        local_center = Vector(
+            (minimum[axis] + maximum[axis]) * 0.5 for axis in range(3)
+        )
+        expected_origin = original_matrix_world @ local_center
+
+        context = SimpleNamespace(active_object=obj)
+        reported = []
+        fake_operator = SimpleNamespace(
+            report=lambda kind, message: reported.append((kind, message))
+        )
+        result = BCRY_OT_fix_wheel_transforms.execute(fake_operator, context)
+
+        self.assertIn("FINISHED", result)
+        self.assertEqual(obj.matrix_world.translation, expected_origin)
+        bpy.context.view_layer.update()
+        restored_world_vertices = [
+            obj.matrix_world @ vertex.co for vertex in mesh.vertices
+        ]
+        for original, restored in zip(original_world_vertices, restored_world_vertices):
+            for component in range(3):
+                self.assertAlmostEqual(
+                    original[component], restored[component], places=5
+                )
+        self.assertEqual(reported, [])
+
+        empty = self._mesh("EmptyWheel")
+        empty_mesh = empty.data
+        empty_mesh.clear_geometry()
+        empty_context = SimpleNamespace(active_object=empty)
+        empty_reported = []
+        empty_operator = SimpleNamespace(
+            report=lambda kind, message: empty_reported.append((kind, message))
+        )
+        result = BCRY_OT_fix_wheel_transforms.execute(empty_operator, empty_context)
+        self.assertEqual(result, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _message in empty_reported))
+
     def test_b34_render_mesh_pieces_float_alias_boolean_and_raw_udp(self):
         from xml.dom.minidom import Document
 

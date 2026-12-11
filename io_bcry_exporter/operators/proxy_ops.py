@@ -950,17 +950,21 @@ class BCRY_OT_fix_wheel_transforms(bpy.types.Operator):
             self.report({"ERROR"}, "Vehicle wheel mesh has no vertices.")
             return {"CANCELLED"}
 
-        coordinates = [vertex.co for vertex in ob.data.vertices]
+        coordinates = [vertex.co.copy() for vertex in ob.data.vertices]
         minimum = [min(co[axis] for co in coordinates) for axis in range(3)]
         maximum = [max(co[axis] for co in coordinates) for axis in range(3)]
         local_center = Vector(
             (minimum[axis] + maximum[axis]) * 0.5 for axis in range(3)
         )
-        world_center = ob.matrix_world @ local_center
-        if ob.parent is None:
-            ob.location = world_center
-        else:
-            ob.location = ob.parent.matrix_world.inverted() @ world_center
+        original_matrix_world = ob.matrix_world.copy()
+        world_center = original_matrix_world @ local_center
+
+        for vertex in ob.data.vertices:
+            vertex.co -= local_center
+        matrix_world = original_matrix_world.copy()
+        matrix_world.translation = world_center
+        ob.matrix_world = matrix_world
+        ob.data.update()
         return {"FINISHED"}
 
 
