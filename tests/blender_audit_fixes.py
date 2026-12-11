@@ -1200,6 +1200,106 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("X__01__X__physDefault", material.name)
         self.assertEqual(material.name, "X")
 
+    def test_b04_mesh_scans_invalid_contexts_and_exception_restore(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        for operator_type in (
+            mesh_ops.BCRY_OT_find_degenerate_faces,
+            mesh_ops.BCRY_OT_find_multiface_lines,
+        ):
+            for context in (None, SimpleNamespace()):
+                operator = FakeOperator()
+                output = operator_type.execute(operator, context)
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+                self.assertTrue(operator.reports)
+                self.assertTrue(
+                    all(level == {"ERROR"} for level, _message in operator.reports)
+                )
+
+        mesh = self._mesh("X")
+        valid_context = bpy.context
+        original_selection = [vert.select for vert in mesh.data.vertices]
+        original_vertex_select = tuple(valid_context.tool_settings.mesh_select_mode)
+        for operator_type in (
+            mesh_ops.BCRY_OT_find_degenerate_faces,
+            mesh_ops.BCRY_OT_find_multiface_lines,
+        ):
+            operator = FakeOperator()
+            with mock.patch.object(
+                mesh_ops, "_clear_mesh_vertex_selection", side_effect=BCryException("x")
+            ):
+                output = operator_type.execute(operator, valid_context)
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertEqual(
+                [vert.select for vert in mesh.data.vertices], original_selection
+            )
+            self.assertEqual(
+                tuple(valid_context.tool_settings.mesh_select_mode),
+                original_vertex_select,
+            )
+
+    def test_b04_find_degenerate_faces_real_output(self):
+        mesh = self._mesh("X")
+        bm = bmesh.new()
+        try:
+            a = bm.verts.new((0, 0, 0))
+            b = bm.verts.new((1, 0, 0))
+            c = bm.verts.new((1, 1, 0))
+            d = bm.verts.new((0, 1, 0))
+            bm.faces.new((a, b, c, d))
+            # Separate collinear triangle has zero area.
+            e = bm.verts.new((3, 0, 0))
+            f = bm.verts.new((4, 0, 0))
+            bm.faces.new((a, e, f))
+            bm.to_mesh(mesh.data)
+        finally:
+            bm.free()
+        mesh.data.update()
+        bpy.context.view_layer.objects.active = mesh
+        mesh.select_set(True)
+
+        result = bpy.ops.bcry.find_degenerate_faces("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        selected = {vert.index for vert in mesh.data.vertices if vert.select}
+        self.assertTrue(selected)
+        self.assertTrue(selected.issubset({0, 1, 2, 3, 4, 5}))
+
+    def test_b04_find_multiface_lines_real_output(self):
+        mesh = self._mesh("X")
+        bm = bmesh.new()
+        try:
+            center_start = bm.verts.new((0, 0, 0))
+            center_end = bm.verts.new((0, 1, 0))
+            for index in range(3):
+                angle = index * 1.2
+                outer = bm.verts.new((0.5, 0.5, 0.5 + angle * 0.01))
+                bm.faces.new((center_start, center_end, outer))
+            bm.to_mesh(mesh.data)
+        finally:
+            bm.free()
+        mesh.data.update()
+        bpy.context.view_layer.objects.active = mesh
+        mesh.select_set(True)
+
+        result = bpy.ops.bcry.find_multiface_lines("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        selected = {vert.index for vert in mesh.data.vertices if vert.select}
+        self.assertIn(0, selected)
+        self.assertIn(1, selected)
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

@@ -14,6 +14,7 @@ from .. import utils
 
 # Modular package imports
 from ..core.logger import bcPrint
+from .export_ops import _report_operator_cancelled
 
 
 class BCRY_OT_apply_transforms(bpy.types.Operator):
@@ -229,9 +230,95 @@ class BCRY_OT_generate_lods(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
 
+def _mesh_scan_state(context, obj):
+    mesh = obj.data
+    return {
+        "original_active": context.view_layer.objects.active
+        if context.view_layer
+        else None,
+        "original_selected": list(context.selected_objects),
+        "original_vertex_selection": [vert.select for vert in mesh.vertices],
+        "original_edge_selection": [edge.select for edge in mesh.edges],
+        "original_face_selection": [face.select for face in mesh.polygons],
+        "original_mesh_select_mode": tuple(context.tool_settings.mesh_select_mode)
+        if context.tool_settings
+        else (True, False, False),
+    }
+
+
+def _restore_mesh_scan(context, obj, state):
+    mesh = obj.data
+    for vertex, selected in zip(mesh.vertices, state["original_vertex_selection"]):
+        vertex.select = selected
+    for edge, selected in zip(mesh.edges, state["original_edge_selection"]):
+        edge.select = selected
+    for face, selected in zip(mesh.polygons, state["original_face_selection"]):
+        face.select = selected
+    mesh.update()
+    if context.tool_settings:
+        context.tool_settings.mesh_select_mode = state["original_mesh_select_mode"]
+    if context.view_layer:
+        for original_obj in context.selected_objects:
+            original_obj.select_set(False)
+        for original_obj in state["original_selected"]:
+            if original_obj is not None:
+                original_obj.select_set(True)
+        context.view_layer.objects.active = state["original_active"]
+    return mesh
+
+
+def _clear_mesh_vertex_selection(mesh):
+    for vertex in mesh.vertices:
+        vertex.select = False
+    for edge in mesh.edges:
+        edge.select = False
+    for face in mesh.polygons:
+        face.select = False
+
+
+def _validate_mesh_scan_context(operator, context):
+    try:
+        active_object = context.active_object if context is not None else None
+    except (
+        RuntimeError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        IndexError,
+        OSError,
+    ) as exception:
+        return _report_operator_cancelled(operator, exception)
+    if active_object is None:
+        return _report_operator_cancelled(operator, "No active object selected.")
+    if active_object.type != "MESH":
+        return _report_operator_cancelled(operator, "Select a mesh.")
+    if active_object.data is None:
+        return _report_operator_cancelled(operator, "Mesh has no data.")
+    if context.mode != "OBJECT":
+        return _report_operator_cancelled(operator, "Select a mesh in OBJECT mode.")
+    return None
+
+
+def _mesh_scan_exception(operator, context, obj, state, exception):
+    try:
+        _restore_mesh_scan(context, obj, state)
+    except (
+        RuntimeError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        IndexError,
+        OSError,
+    ):
+        # Preserve original exception while reporting scan failure.
+        pass
+    return _report_operator_cancelled(operator, exception)
+
+
 class BCRY_OT_find_degenerate_faces(bpy.types.Operator):
-    """Select the object to test in object mode with nothing selected in \
-    it's mesh before running this."""
+    """Select vertices belonging to degenerate (zero-area) faces."""
 
     bl_label = "Find Degenerate Faces"
     bl_idname = "bcry.find_degenerate_faces"
@@ -239,77 +326,111 @@ class BCRY_OT_find_degenerate_faces(bpy.types.Operator):
     area_epsilon = 0.000001
 
     def execute(self, context):
-        saved_mode = context.object.mode
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="DESELECT")
+        invalid = _validate_mesh_scan_context(self, context)
+        if invalid is not None:
+            return invalid
 
-        bpy.ops.object.mode_set(mode="OBJECT")
-        mesh = context.active_object.data
+        obj = context.active_object
+        mesh = obj.data
+        state = _mesh_scan_state(context, obj)
+        try:
+            _clear_mesh_vertex_selection(mesh)
+            if context.tool_settings:
+                context.tool_settings.mesh_select_mode = (True, False, False)
+            bcPrint("Locating degenerate faces.")
+            degenerate_count = 0
 
-        vert_list = [vert for vert in mesh.vertices]
-        context.tool_settings.mesh_select_mode = (True, False, False)
-        bcPrint("Locating degenerate faces.")
-        degenerate_count = 0
+            for poly in mesh.polygons:
+                if poly.area < self.area_epsilon:
+                    bcPrint("Found a degenerate face.")
+                    degenerate_count += 1
+                    for vertex_index in poly.vertices:
+                        bcPrint("Selecting face vertices.")
+                        mesh.vertices[vertex_index].select = True
+            mesh.update()
 
-        for poly in mesh.polygons:
-            if poly.area < self.area_epsilon:
-                bcPrint("Found a degenerate face.")
-                degenerate_count += 1
-                for v in poly.vertices:
-                    bcPrint("Selecting face vertices.")
-                    vert_list[v].select = True
-
-        if degenerate_count > 0:
-            bpy.ops.object.mode_set(mode="EDIT")
-            self.report({"WARNING"}, f"Found {degenerate_count} degenerate faces")
-        else:
-            self.report({"INFO"}, "No degenerate faces found")
-            bpy.ops.object.mode_set(mode=saved_mode)
+            if degenerate_count > 0:
+                self.report({"WARNING"}, f"Found {degenerate_count} degenerate faces")
+            else:
+                self.report({"INFO"}, "No degenerate faces found")
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ) as exception:
+            return _mesh_scan_exception(self, context, obj, state, exception)
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if context.object is None or context.object.type != "MESH":
-            self.report({"ERROR"}, "Select a mesh in OBJECT mode.")
-            return {"FINISHED"}
-
+        invalid = _validate_mesh_scan_context(self, context)
+        if invalid is not None:
+            return invalid
         return self.execute(context)
 
 
 class BCRY_OT_find_multiface_lines(bpy.types.Operator):
-    """Select the object to test in object mode with nothing selected in \
-    it's mesh before running this."""
+    """Select vertices on edges shared by three or more faces."""
 
     bl_label = "Find Lines with 3+ Faces."
     bl_idname = "bcry.find_multiface_lines"
 
     def execute(self, context):
-        mesh = context.active_object.data
-        vert_list = [vert for vert in mesh.vertices]
-        context.tool_settings.mesh_select_mode = (True, False, False)
-        bpy.ops.object.mode_set(mode="OBJECT")
-        bcPrint("Locating degenerate faces.")
-        for i in mesh.edges:
-            counter = 0
-            for polygon in mesh.polygons:
-                if (
-                    i.vertices[0] in polygon.vertices
-                    and i.vertices[1] in polygon.vertices
-                ):
-                    counter += 1
-            if counter > 2:
-                bcPrint("Found a multi-face line")
-                for v in i.vertices:
-                    bcPrint("Selecting line vertices.")
-                    vert_list[v].select = True
-        bpy.ops.object.mode_set(mode="EDIT")
+        invalid = _validate_mesh_scan_context(self, context)
+        if invalid is not None:
+            return invalid
+
+        obj = context.active_object
+        mesh = obj.data
+        state = _mesh_scan_state(context, obj)
+        try:
+            _clear_mesh_vertex_selection(mesh)
+            if context.tool_settings:
+                context.tool_settings.mesh_select_mode = (True, False, False)
+            bcPrint("Locating multi-face lines.")
+
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(mesh)
+                multi_face_edges = [
+                    edge for edge in bm.edges if len(edge.link_faces) > 2
+                ]
+                for edge in multi_face_edges:
+                    bcPrint("Found a multi-face line")
+                    for vert in edge.verts:
+                        bcPrint("Selecting line vertices.")
+                        mesh.vertices[vert.index].select = True
+            finally:
+                bm.free()
+            mesh.update()
+
+            if multi_face_edges:
+                self.report(
+                    {"WARNING"}, f"Found {len(multi_face_edges)} multi-face line(s)"
+                )
+            else:
+                self.report({"INFO"}, "No multi-face lines found")
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+        ) as exception:
+            return _mesh_scan_exception(self, context, obj, state, exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if context.object is None or context.object.type != "MESH":
-            self.report({"ERROR"}, "Select a mesh in OBJECT mode.")
-            return {"FINISHED"}
-
+        invalid = _validate_mesh_scan_context(self, context)
+        if invalid is not None:
+            return invalid
         return self.execute(context)
 
 
