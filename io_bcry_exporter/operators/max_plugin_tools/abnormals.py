@@ -436,6 +436,21 @@ class BCRY_OT_abnormals(bpy.types.Operator):
 
     def execute(self, context):
         obj = context.active_object
+        original_mode = obj.mode if obj is not None else "OBJECT"
+        try:
+            return self._execute(context)
+        finally:
+            # A failed chamfer or channel write must not leave the user in OBJECT mode.
+            if (
+                obj is not None
+                and original_mode != "OBJECT"
+                and getattr(obj, "mode", "OBJECT") == "OBJECT"
+            ):
+                with suppress(RuntimeError):
+                    bpy.ops.object.mode_set(mode=original_mode)
+
+    def _execute(self, context):
+        obj = context.active_object
         if obj is None or obj.type != "MESH":
             self.report({"ERROR"}, "Please select a mesh object.")
             return {"CANCELLED"}

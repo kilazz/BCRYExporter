@@ -5782,6 +5782,30 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i13_abnormals_restores_mode_after_failure(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalFail")
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        try:
+            with (
+                mock.patch.object(
+                    abnormals,
+                    "_apply_auto_chamfer",
+                    side_effect=RuntimeError("chamfer failed"),
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                bpy.ops.bcry.abnormals(
+                    "EXEC_DEFAULT", auto_chamfer=True, clear_smoothing=False
+                )
+            self.assertEqual(obj.mode, "EDIT")
+        finally:
+            if obj.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+
     def test_i11_operator_contract_and_poll(self):
         import inspect
 
