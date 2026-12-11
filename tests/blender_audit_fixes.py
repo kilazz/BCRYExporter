@@ -9300,6 +9300,94 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("line 0" + chr(10), message)
         self.assertIn("line 10", message)
 
+    def test_multi_root_armature_writes_all_bone_nodes_and_matrices(self):
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        armature = self._armature("RigMultiRoot")
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        root = armature.data.edit_bones["Root"]
+        child = armature.data.edit_bones.new("Child")
+        child.head = (0, 1, 0)
+        child.tail = (0, 2, 0)
+        child.parent = root
+        orphan = armature.data.edit_bones.new("Orphan")
+        orphan.head = (5, 0, 0)
+        orphan.tail = (5, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        mesh = self._mesh("cell_sniper_Mesh")
+        mesh.data.materials.append(bpy.data.materials.new("M"))
+        for bone_name in ("Root", "Child", "Orphan"):
+            mesh.vertex_groups.new(name=bone_name).add(list(range(8)), 1.0, "REPLACE")
+        modifier = mesh.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("cell_sniper.chr")
+        export_root.children.link(node)
+        for obj in (armature, mesh):
+            for collection in list(obj.users_collection):
+                collection.objects.unlink(obj)
+            node.objects.link(obj)
+
+        config = SimpleNamespace(
+            export_selected_nodes=False,
+            apply_modifiers=False,
+            include_material_textures=False,
+            custom_normals=False,
+            legacy_rc=False,
+            fix_weights=False,
+            generate_materials=False,
+            export_for_lumberyard=False,
+            merge_all_nodes=False,
+        )
+        exporter = CrytekDaeExporter(config)
+
+        self.assertEqual(
+            [bone.name for bone in utils.get_root_bones(armature)],
+            ["Root", "Orphan"],
+        )
+
+        library = exporter._doc.createElement("library_controllers")
+        exporter._export_library_controllers(library)
+        xml = library.toprettyxml()
+        # 3 joints and 3 inverse bind matrices (48 floats).
+        self.assertIn('-joints-array" count="3"', xml)
+        self.assertIn('-matrices-array" count="48"', xml)
+        self.assertIn(
+            'accessor source="#RigMultiRoot_cell_sniper_Mesh-matrices-array" count="3"',
+            xml,
+        )
+
+        parent = exporter._doc.createElement("node")
+        utils.add_fakebones()
+        try:
+            exporter._write_bone_list(
+                utils.get_root_bones(armature), mesh, parent, node
+            )
+        finally:
+            utils.remove_fakebones()
+        visual_xml = parent.toprettyxml()
+        for bone_name in ("Root", "Child", "Orphan"):
+            self.assertIn(f"{bone_name}%cell_sniper", visual_xml)
+
+        # A bone without a pose bone must fail loudly, not be skipped silently.
+        fake_armature = SimpleNamespace(
+            name="FakeRig",
+            data=SimpleNamespace(),
+            pose=SimpleNamespace(bones=SimpleNamespace(get=lambda _name: None)),
+        )
+        fake_bone = SimpleNamespace(name="Missing")
+        skin = exporter._doc.createElement("skin")
+        with (
+            mock.patch.object(utils, "get_bones", return_value=[fake_bone]),
+            self.assertRaises(BCryException) as context,
+        ):
+            exporter._process_bone_matrices(mesh, fake_armature, skin)
+        self.assertIn("Missing", str(context.exception))
+
     def test_d13_add_locator_locomotion_builds_constraints(self):
         armature = self._armature("LocomotionRig")
         bpy.context.view_layer.objects.active = armature

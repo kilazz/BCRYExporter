@@ -492,9 +492,13 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         bones = utils.get_bones(armature)
         for bone in bones:
             pose_bone = armature.pose.bones.get(bone.name)
-            if pose_bone:
-                bone_matrix = utils.transform_bone_matrix(pose_bone)
-                bone_matrices.extend(utils.matrix_to_array(bone_matrix))
+            if pose_bone is None:
+                raise exceptions.BCryException(
+                    f"Bone {bone.name!r} of armature {armature.name!r} has no pose "
+                    "bone; cannot write its inverse bind matrix."
+                )
+            bone_matrix = utils.transform_bone_matrix(pose_bone)
+            bone_matrices.extend(utils.matrix_to_array(bone_matrix))
 
         id_ = f"{armature.name}_{_object.name}-matrices"
         source = utils.write_source(id_, "float4x4", bone_matrices, [])
@@ -741,13 +745,13 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 armature = utils.get_armature_for_object(object_)
                 if node_type in ("chr", "skin") and armature:
                     self._write_bone_list(
-                        [utils.get_root_bone(armature)], object_, parent_node, group
+                        utils.get_root_bones(armature), object_, parent_node, group
                     )
 
                     armature_physic = utils.get_armature_physic(armature)
                     if armature_physic:
                         self._write_bone_list(
-                            [utils.get_root_bone(armature_physic)],
+                            utils.get_root_bones(armature_physic),
                             armature_physic,
                             parent_node,
                             group,

@@ -1174,6 +1174,11 @@ def get_root_bone(armature):
     return None
 
 
+def get_root_bones(armature):
+    """Return every root bone (no parent) of the armature, in bone order."""
+    return [bone for bone in get_bones(armature) if bone.parent is None]
+
+
 def count_root_bones(armature):
     """Counts the number of independent root hierarchies in the armature."""
     count = 0
