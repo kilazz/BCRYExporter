@@ -828,6 +828,11 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
         description="Just exports selected animation nodes.",
         default=False,
     )
+    export_check: BoolProperty(
+        name="Run Export Check",
+        description="Validate export nodes with CryTools Export Check before compiling.",
+        default=True,
+    )
     export_for_lumberyard: BoolProperty(
         name="Export for LumberYard",
         description="Export for LumberYard engine instead of CryEngine.",
@@ -892,6 +897,8 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug")
         try:
+            if _run_export_check(self):
+                return {"CANCELLED"}
             if not self.disable_rc and not Configuration.configured():
                 return _report_operator_cancelled(
                     self, "Resource Compiler path not set."
@@ -902,6 +909,14 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 return _report_operator_cancelled(
                     self, "No animation CryExportNode groups found in scene."
                 )
+
+            Configuration.export_check = self.export_check
+            Configuration.export_selected_nodes = self.export_selected_nodes
+            Configuration.export_for_lumberyard = self.export_for_lumberyard
+            Configuration.disable_rc = self.disable_rc
+            Configuration.save_dae = self.save_dae
+            Configuration.run_in_profiler = self.run_in_profiler
+            Configuration.save()
 
             config = BCRY_OT_export_animations.Config(config=self)
             if self.run_in_profiler:
@@ -939,11 +954,23 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 self, "No animation CryExportNode groups found in scene."
             )
 
+        self.export_selected_nodes = Configuration.export_selected_nodes
+        self.export_check = Configuration.export_check
+        self.export_for_lumberyard = Configuration.export_for_lumberyard
+        self.disable_rc = Configuration.disable_rc
+        self.save_dae = Configuration.save_dae
+        self.run_in_profiler = Configuration.run_in_profiler
+
         return ExportHelper.invoke(self, context, event)
 
     def draw(self, context):
         layout = self.layout
         col = layout.column()
+
+        box = col.box()
+        box.label(text="General", icon="WORLD")
+        box.prop(self, "export_check")
+        box.prop(self, "export_selected_nodes")
 
         box = col.box()
         box.label(text="LumberYard", icon="PLUGIN")

@@ -6480,6 +6480,72 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f12_animation_operator_runs_export_check_and_persists(self):
+        from io_bcry_exporter.operators import export_ops
+
+        class FakeOperator:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        base = {
+            "filepath": "x.dae",
+            "disable_rc": True,
+            "export_selected_nodes": False,
+            "export_check": True,
+            "export_for_lumberyard": False,
+            "save_dae": True,
+            "run_in_profiler": False,
+            "merge_all_nodes": True,
+            "vcloth_pre_process": False,
+            "generate_materials": False,
+            "is_animation_process": True,
+            "make_layer": False,
+            "apply_modifiers": False,
+            "custom_normals": False,
+            "use_f32_vertex_format": False,
+            "eight_weights_per_vertex": False,
+            "fix_weights": False,
+            "include_material_textures": False,
+            "convert_textures": False,
+            "save_tiffs": False,
+            "legacy_rc": False,
+            "make_chrparams": False,
+            "make_cdf": False,
+        }
+
+        # Blocking export check cancels before save() is reached.
+        op = FakeOperator(**base)
+        with (
+            mock.patch.object(export_ops, "_run_export_check", return_value=True),
+            mock.patch.object(export_ops.export_animations, "save") as save,
+            mock.patch.object(export_ops.Configuration, "save"),
+        ):
+            output = export_ops.BCRY_OT_export_animations.execute(op, bpy.context)
+        self.assertEqual(output, {"CANCELLED"})
+        save.assert_not_called()
+
+        # Passing check + nodes present: settings persisted and save called.
+        op = FakeOperator(**base)
+        with (
+            mock.patch.object(export_ops, "_run_export_check", return_value=False),
+            mock.patch.object(
+                export_ops.utils, "get_animation_export_nodes", return_value=[1]
+            ),
+            mock.patch.object(export_ops.export_animations, "save") as save,
+            mock.patch.object(export_ops.Configuration, "save") as persist,
+        ):
+            output = export_ops.BCRY_OT_export_animations.execute(op, bpy.context)
+        self.assertEqual(output, {"FINISHED"})
+        save.assert_called_once()
+        self.assertEqual(save.call_args.args[0].export_check, True)
+        persist.assert_called_once()
+        self.assertTrue(export_ops.Configuration.export_check)
+        self.assertTrue(export_ops.Configuration.save_dae)
+
     def test_f13_exporter_constructors_tolerate_minimal_config(self):
         from io_bcry_exporter.exporter import (
             dae_animation,
