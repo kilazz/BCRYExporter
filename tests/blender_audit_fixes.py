@@ -727,6 +727,16 @@ class AuditFixTests(unittest.TestCase):
             [vertex.select for vertex in mesh.data.vertices], original_selection
         )
 
+    def test_b09_sanitizes_leading_dots_repeated_dots_and_reserved_names(self):
+        self.assertEqual(utils.replace_invalid_rc_characters("...X..Y..."), "X.Y")
+        self.assertEqual(utils.replace_invalid_rc_characters(".001"), "001")
+        self.assertEqual(utils.replace_invalid_rc_characters("CON.cgf"), "_CON.cgf")
+        self.assertEqual(utils.replace_invalid_rc_characters("com9"), "_com9")
+        self.assertEqual(
+            utils.replace_invalid_rc_characters("a^b!c$d_e.f X"), "abc$d_e.f__X"
+        )
+        self.assertEqual(utils.replace_invalid_rc_characters("  "), "")
+
     def test_b20_check_close_vertices_rejects_invalid_max_pairs(self):
         from io_bcry_exporter.exporter.validation import _check_close_vertices
 

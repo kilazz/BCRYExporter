@@ -110,6 +110,15 @@ def replace_invalid_rc_characters(string):
 
     # Eliminate invalid characters; retain periods, underscores, and dollar signs.
     string = re.sub("[^.A-Za-z0-9_$]", "", string)
+    string = re.sub(r"\.+", ".", string).strip(".")
+    if not string:
+        return string
+
+    reserved_names = {"CON", "PRN", "AUX", "NUL"}
+    reserved_names.update(f"COM{index}" for index in range(1, 10))
+    reserved_names.update(f"LPT{index}" for index in range(1, 10))
+    if string.split(".", 1)[0].upper() in reserved_names:
+        return f"_{string}"
     return string
 
 
