@@ -7485,6 +7485,38 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_g09_path_helpers_round_trip(self):
+        import tempfile
+
+        from io_bcry_exporter.utils import paths
+
+        self.assertEqual(paths.normalize_path("/a//b/c/"), "a/b/c")
+        self.assertEqual(paths.normalize_path("a\\b\\c"), "a/b/c")
+        with self.assertRaises(ValueError):
+            paths.normalize_path("")
+        self.assertEqual(paths.build_path("a", "b", "c"), "a/b/c")
+        with self.assertRaises(ValueError):
+            paths.build_path()
+        self.assertEqual(
+            paths.trim_path_to("root/char/tex/a.tif", "char"), "char/tex/a.tif"
+        )
+        self.assertEqual(paths.get_filename("root\\char\\Hero.tif"), "Hero")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            blend_path = Path(temp_dir) / "Scene.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
+            absolute = Path(paths.get_absolute_path("//tex/A.tif"))
+            self.assertEqual(absolute, Path(temp_dir) / "tex" / "A.tif")
+            rc_path = paths.get_absolute_path_for_rc("//tex/A.tif")
+            self.assertTrue(Path(rc_path).is_absolute())
+            self.assertIn("A.tif", rc_path)
+            if sys.platform == "win32":
+                self.assertFalse(rc_path.casefold().startswith("z:"))
+            unicode_path = Path(temp_dir) / "текстуры" / "a.tif"
+            self.assertTrue(
+                paths.get_absolute_path(str(unicode_path)).endswith("a.tif")
+            )
+
     def test_g13_normal_map_detection_and_green_inversion(self):
         from types import SimpleNamespace
 
