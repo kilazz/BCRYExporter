@@ -14,6 +14,7 @@ from .. import utils
 
 # Modular package imports
 from ..core.logger import bcPrint
+from ..utils.scene_state import _restore_step
 from .export_ops import _report_operator_cancelled
 
 
@@ -29,22 +30,44 @@ class BCRY_OT_apply_transforms(bpy.types.Operator):
     scale: BoolProperty(name="Scale", default=True)
 
     def execute(self, context):
-        selected = context.selected_objects
-        if not selected:
-            self.report({"ERROR"}, "No Object Selected.")
-            return {"CANCELLED"}
-        if context.mode != "OBJECT":
-            self.report({"ERROR"}, "Select one or more objects in OBJECT mode.")
-            return {"CANCELLED"}
+        try:
+            selected = list(context.selected_objects) if context is not None else []
+            if not selected:
+                return _report_operator_cancelled(self, "No Object Selected.")
+            if context.mode != "OBJECT":
+                return _report_operator_cancelled(
+                    self, "Select one or more objects in OBJECT mode."
+                )
 
-        message = "Applying object transforms."
-        result = bpy.ops.object.transform_apply(
-            location=self.loc, rotation=self.rot, scale=self.scale
-        )
-        if "CANCELLED" in result:
-            self.report({"ERROR"}, "Blender refused to apply transforms.")
-            return {"CANCELLED"}
-        self.report({"INFO"}, message)
+            message = "Applying object transforms."
+            result = bpy.ops.object.transform_apply(
+                location=self.loc, rotation=self.rot, scale=self.scale
+            )
+            if result is None:
+                return _report_operator_cancelled(
+                    self, "Blender returned no result when applying transforms."
+                )
+            if not isinstance(result, (set, list, tuple, frozenset)):
+                return _report_operator_cancelled(
+                    self, "Blender returned invalid result when applying transforms."
+                )
+            if "CANCELLED" in result or "FINISHED" not in result:
+                return _report_operator_cancelled(
+                    self, "Blender refused to apply transforms."
+                )
+            self.report({"INFO"}, message)
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):
@@ -536,26 +559,87 @@ class BCRY_OT_remove_all_weight(bpy.types.Operator):
     bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        object_ = context.active_object
-        if object_ is None or object_.type != "MESH" or object_.mode != "EDIT":
-            self.report({"ERROR"}, "Select mesh vertices in EDIT mode.")
-            return {"CANCELLED"}
+        try:
+            object_ = context.active_object if context is not None else None
+            if (
+                object_ is None
+                or object_.type != "MESH"
+                or object_.mode != "EDIT"
+                or object_.data is None
+            ):
+                return _report_operator_cancelled(
+                    self, "Select mesh vertices in EDIT mode."
+                )
 
-        bmesh_ = bmesh.from_edit_mesh(object_.data)
-        selected_vertices = [vert for vert in bmesh_.verts if vert.select]
-        if not selected_vertices:
-            self.report({"ERROR"}, "No vertices selected.")
-            return {"CANCELLED"}
+            bmesh_ = bmesh.from_edit_mesh(object_.data)
+            selected_vertices = [vert for vert in bmesh_.verts if vert.select]
+            if not selected_vertices:
+                return _report_operator_cancelled(self, "No vertices selected.")
 
-        deform_layer = bmesh_.verts.layers.deform.active
-        if deform_layer is None:
-            deform_layer = bmesh_.verts.layers.deform.new("Group")
-        for vert in selected_vertices:
-            vert[deform_layer].clear()
-        bmesh.update_edit_mesh(object_.data)
-        self.report(
-            {"INFO"}, f"Cleared weights on {len(selected_vertices)} vertex(es)."
-        )
+            deform_layer = bmesh_.verts.layers.deform.active
+            if deform_layer is None:
+                bmesh.update_edit_mesh(object_.data)
+                self.report(
+                    {"INFO"},
+                    f"Cleared weights on {len(selected_vertices)} vertex(es).",
+                )
+                return {"FINISHED"}
+
+            original_weights = [
+                [
+                    (group_index, weight)
+                    for group_index, weight in vert[deform_layer].items()
+                ]
+                for vert in bmesh_.verts
+            ]
+            try:
+                for vert in selected_vertices:
+                    vert[deform_layer].clear()
+                bmesh.update_edit_mesh(object_.data)
+            except BaseException as original_exception:
+                restoration_errors = []
+                for index, (vert, weights) in enumerate(
+                    zip(bmesh_.verts, original_weights)
+                ):
+
+                    def restore_vertex(vert=vert, weights=weights):
+                        vert[deform_layer].clear()
+                        for group_index, weight in weights:
+                            vert[deform_layer][group_index] = weight
+
+                    _restore_step(
+                        f"vertex {index} weights", restore_vertex, restoration_errors
+                    )
+                _restore_step(
+                    "BMesh update after restore",
+                    lambda: bmesh.update_edit_mesh(object_.data),
+                    restoration_errors,
+                )
+                for label, restoration_error in restoration_errors:
+                    try:
+                        original_exception.add_note(
+                            f"Restoration failed for {label}: "
+                            f"{type(restoration_error).__name__}: {restoration_error}"
+                        )
+                    except Exception:  # noqa: BLE001,S110 - preserve original
+                        pass
+                raise
+
+            self.report(
+                {"INFO"}, f"Cleared weights on {len(selected_vertices)} vertex(es)."
+            )
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):

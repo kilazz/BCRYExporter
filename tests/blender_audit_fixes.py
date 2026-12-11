@@ -1495,6 +1495,223 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("FINISHED", output)
         self.assertTrue(all(level == {"ERROR"} for level, _message in invalid.reports))
 
+    def test_b04_apply_transforms_invalid_injected_and_real(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            loc = True
+            rot = True
+            scale = True
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        valid_context = SimpleNamespace(selected_objects=[1], mode="OBJECT")
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        for context in (
+            None,
+            SimpleNamespace(selected_objects=[], mode="OBJECT"),
+            SimpleNamespace(selected_objects=[1], mode="EDIT"),
+        ):
+            operator = FakeOperator()
+            output = mesh_ops.BCRY_OT_apply_transforms.execute(operator, context)
+            assert_cancelled(operator, output)
+
+        invalid_results = (
+            None,
+            {},
+            {"CANCELLED"},
+            {"FINISHED", "CANCELLED"},
+            "FINISHED",
+            123,
+            {"OTHER"},
+        )
+        for invalid_result in invalid_results:
+            operator = FakeOperator()
+            with mock.patch.object(
+                mesh_ops.bpy.ops.object, "transform_apply", return_value=invalid_result
+            ):
+                output = mesh_ops.BCRY_OT_apply_transforms.execute(
+                    operator, valid_context
+                )
+            assert_cancelled(operator, output)
+
+        exceptions = (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OSError("x"),
+            OverflowError("x"),
+        )
+        for exception in exceptions:
+            operator = FakeOperator()
+            with mock.patch.object(
+                mesh_ops.bpy.ops.object, "transform_apply", side_effect=exception
+            ):
+                output = mesh_ops.BCRY_OT_apply_transforms.execute(
+                    operator, valid_context
+                )
+            assert_cancelled(operator, output)
+
+        mesh = self._mesh("X")
+        mesh.location = (1, 2, 3)
+        mesh.rotation_euler = (0.1, 0.2, 0.3)
+        mesh.scale = (1.1, 1.2, 1.3)
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        result = bpy.ops.bcry.apply_transforms(
+            "EXEC_DEFAULT", loc=True, rot=True, scale=True
+        )
+        self.assertIn("FINISHED", result)
+        for component in mesh.location:
+            self.assertAlmostEqual(component, 0.0, places=4)
+        for component in mesh.rotation_euler:
+            self.assertAlmostEqual(component, 0.0, places=4)
+        for component in mesh.scale:
+            self.assertAlmostEqual(component, 1.0, places=4)
+
+    def test_b04_remove_all_weight_invalid_exception_and_selected_real(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        for context in (None, SimpleNamespace(active_object=None)):
+            operator = FakeOperator()
+            output = mesh_ops.BCRY_OT_remove_all_weight.execute(operator, context)
+            assert_cancelled(operator, output)
+
+        mesh = self._mesh("X")
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        invalid_mode_operator = FakeOperator()
+        output = mesh_ops.BCRY_OT_remove_all_weight.execute(
+            invalid_mode_operator, bpy.context
+        )
+        assert_cancelled(invalid_mode_operator, output)
+
+        root = mesh.vertex_groups.new(name="Root")
+        other = mesh.vertex_groups.new(name="Other")
+        root_index = root.index
+        other_index = other.index
+        all_vertices = list(range(len(mesh.data.vertices)))
+        root.add(all_vertices, 0.4, "REPLACE")
+        other.add(all_vertices, 0.6, "REPLACE")
+
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="DESELECT")
+        no_selected_operator = FakeOperator()
+        output = mesh_ops.BCRY_OT_remove_all_weight.execute(
+            no_selected_operator, bpy.context
+        )
+        assert_cancelled(no_selected_operator, output)
+
+        edit_mesh = bmesh.from_edit_mesh(mesh.data)
+        edit_mesh.verts.ensure_lookup_table()
+        edit_mesh.verts[0].select = True
+        edit_mesh.verts[1].select = True
+        bmesh.update_edit_mesh(mesh.data)
+
+        result = bpy.ops.bcry.remove_weight("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        edit_mesh = bmesh.from_edit_mesh(mesh.data)
+        edit_mesh.verts.ensure_lookup_table()
+        deform_layer = edit_mesh.verts.layers.deform.active
+        for index, vert in enumerate(edit_mesh.verts):
+            root_weight = vert[deform_layer].get(root_index, 0.0)
+            other_weight = vert[deform_layer].get(other_index, 0.0)
+            if index < 2:
+                self.assertEqual(root_weight, 0.0)
+                self.assertEqual(other_weight, 0.0)
+            else:
+                self.assertAlmostEqual(root_weight, 0.4)
+                self.assertAlmostEqual(other_weight, 0.6)
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    def test_b04_remove_all_weight_rollback_does_not_replace_original(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        mesh = self._mesh("X")
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        group = mesh.vertex_groups.new(name="Root")
+        group.add(list(range(len(mesh.data.vertices))), 0.4, "REPLACE")
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        reported = []
+
+        def capture_cancelled(operator, exception):
+            reported.append(str(exception))
+            return {"CANCELLED"}
+
+        update_calls = [
+            RuntimeError("original injected"),
+            RuntimeError("restore injected"),
+            RuntimeError("restore2"),
+        ]
+        with (
+            mock.patch.object(
+                mesh_ops.bmesh, "update_edit_mesh", side_effect=update_calls
+            ),
+            mock.patch.object(
+                mesh_ops, "_report_operator_cancelled", side_effect=capture_cancelled
+            ),
+        ):
+            output = mesh_ops.BCRY_OT_remove_all_weight.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(reported)
+        self.assertEqual(reported[0], "original injected")
+        self.assertNotEqual(reported[0], "restore injected")
+        bpy.ops.object.mode_set(mode="OBJECT")
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
