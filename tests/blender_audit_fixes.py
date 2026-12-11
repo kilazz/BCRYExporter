@@ -974,6 +974,232 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("__physNone", material.name)
         self.assertIn("__physDefault", material.name)
 
+    def test_b04_add_material_guards_exceptions_and_appends(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        class FakeOperator:
+            def __init__(self, **kwargs):
+                self.material_name = kwargs.pop("material_name", "X")
+                self.physics_type = kwargs.pop("physics_type", "physDefault")
+                self.exportNode = kwargs.pop("exportNode", None)
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                any(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        export_node = SimpleNamespace(name="X.cgf", objects=[])
+        invalid_cases = (
+            {"material_name": None, "exportNode": export_node},
+            {"material_name": "", "exportNode": export_node},
+            {"material_name": "X", "exportNode": None},
+            {"material_name": "X", "exportNode": SimpleNamespace()},
+            {"material_name": "X", "exportNode": export_node, "physics_type": None},
+        )
+        mesh = self._mesh("X")
+        selected_context = SimpleNamespace(selected_objects=[mesh])
+        for kwargs in invalid_cases:
+            operator = FakeOperator(**kwargs)
+            output = material_ops.BCRY_OT_add_material.execute(
+                operator, selected_context
+            )
+            assert_cancelled(operator, output)
+
+        for context in (
+            None,
+            SimpleNamespace(selected_objects=[]),
+            SimpleNamespace(selected_objects=[None]),
+        ):
+            operator = FakeOperator(exportNode=export_node)
+            output = material_ops.BCRY_OT_add_material.execute(operator, context)
+            assert_cancelled(operator, output)
+
+        injected = BCryException("x")
+        operator = FakeOperator(exportNode=export_node)
+        with mock.patch.object(
+            material_ops.material_utils, "get_materials_per_group", side_effect=injected
+        ):
+            output = material_ops.BCRY_OT_add_material.execute(
+                operator, selected_context
+            )
+        assert_cancelled(operator, output)
+
+    def test_b04_add_material_real_append(self):
+        from io_bcry_exporter.operators import material_ops
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        export_node = bpy.data.collections.new("X.cgf")
+        root.children.link(export_node)
+        mesh = self._mesh("X", collection=export_node)
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+
+        material_ops.BCRY_OT_add_material.exportNode = export_node
+        result = bpy.ops.bcry.add_cry_material(
+            "EXEC_DEFAULT", material_name="X", physics_type="physDefault"
+        )
+        self.assertIn("FINISHED", result)
+        self.assertTrue(mesh.data.materials)
+        self.assertIn("X__01__X__physDefault", mesh.data.materials.keys())
+
+    def test_b04_add_material_properties_guards_exceptions_and_renames(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        class FakeOperator:
+            def __init__(self, **kwargs):
+                self.errorReport = kwargs.pop("errorReport", None)
+                self.exportNode = kwargs.pop("exportNode", None)
+                self.material_name = kwargs.pop("material_name", "X")
+                self.material_phys = kwargs.pop("material_phys", "physDefault")
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+
+        invalid_cases = (
+            {"exportNode": None},
+            {"exportNode": SimpleNamespace()},
+            {"material_name": None},
+            {"material_phys": None},
+            {"errorReport": "x"},
+        )
+        for kwargs in invalid_cases:
+            operator_kwargs = {"exportNode": SimpleNamespace(name="X.cgf", objects=[])}
+            operator_kwargs.update(kwargs)
+            operator = FakeOperator(**operator_kwargs)
+            output = material_ops.BCRY_OT_add_material_properties.execute(
+                operator, None
+            )
+            assert_cancelled(operator, output)
+
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X__01__X__physNone")
+        mesh.data.materials.append(material)
+        export_node = SimpleNamespace(
+            name="X.cgf",
+            objects=[mesh],
+        )
+        injected_cases = (
+            {
+                "target": "material_utils.get_material_physics",
+                "side_effect": BCryException("x"),
+            },
+            {
+                "target": "material_utils.get_material_counter",
+                "side_effect": RuntimeError("x"),
+            },
+            {
+                "target": "material_utils.remove_bcry_properties",
+                "side_effect": ValueError("x"),
+            },
+            {"target": "material_utils.remove_bcry_properties", "return_value": None},
+            {"target": "material_utils.remove_bcry_properties", "return_value": ""},
+        )
+        for case in injected_cases:
+            operator = FakeOperator(exportNode=export_node, material_name="X")
+            with mock.patch(
+                f"io_bcry_exporter.operators.material_ops.{case['target']}",
+                **{key: value for key, value in case.items() if key != "target"},
+            ):
+                output = material_ops.BCRY_OT_add_material_properties.execute(
+                    operator, None
+                )
+            assert_cancelled(operator, output)
+
+    def test_b04_discard_material_properties_guards_exceptions_and_renames(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+
+        for context in (
+            None,
+            SimpleNamespace(active_object=None),
+            SimpleNamespace(active_object=SimpleNamespace(active_material=None)),
+            SimpleNamespace(
+                active_object=SimpleNamespace(active_material=SimpleNamespace(name=""))
+            ),
+        ):
+            operator = FakeOperator()
+            output = material_ops.BCRY_OT_discard_material_properties.execute(
+                operator, context
+            )
+            assert_cancelled(operator, output)
+
+        active_object = SimpleNamespace(
+            active_material=SimpleNamespace(name="X__01__X__physDefault")
+        )
+        context = SimpleNamespace(active_object=active_object)
+        for injected in (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            OSError("x"),
+        ):
+            operator = FakeOperator()
+            with mock.patch.object(
+                material_ops.material_utils,
+                "remove_bcry_properties",
+                side_effect=injected,
+            ):
+                output = material_ops.BCRY_OT_discard_material_properties.execute(
+                    operator, context
+                )
+            assert_cancelled(operator, output)
+
+        for invalid_result in (None, "", 123):
+            operator = FakeOperator()
+            with mock.patch.object(
+                material_ops.material_utils,
+                "remove_bcry_properties",
+                return_value=invalid_result,
+            ):
+                output = material_ops.BCRY_OT_discard_material_properties.execute(
+                    operator, context
+                )
+            assert_cancelled(operator, output)
+
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X__01__X__physDefault")
+        mesh.data.materials.append(material)
+        mesh.active_material_index = len(mesh.data.materials) - 1
+        bpy.context.view_layer.objects.active = mesh
+        result = bpy.ops.bcry.discard_material_properties("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertNotIn("X__01__X__physDefault", material.name)
+        self.assertEqual(material.name, "X")
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

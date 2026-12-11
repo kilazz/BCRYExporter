@@ -45,40 +45,74 @@ class BCRY_OT_add_material(bpy.types.Operator):
     exportNode = None
 
     def execute(self, context):
-        if not bpy.context.selected_objects:
-            self.report({"ERROR"}, "No Objects Selected")
-            return {"CANCELLED"}
-        if not self.material_name.strip():
-            self.report({"ERROR"}, "Material name cannot be empty.")
-            return {"CANCELLED"}
-        if self.exportNode is None:
-            self.report({"ERROR"}, "No Cry Export Node selected.")
-            return {"CANCELLED"}
+        try:
+            selected_objects = list(context.selected_objects) if context else []
+            if not selected_objects:
+                return _report_operator_cancelled(self, "No Objects Selected")
+            if (
+                not isinstance(self.material_name, str)
+                or not self.material_name.strip()
+            ):
+                return _report_operator_cancelled(
+                    self, "Material name cannot be empty."
+                )
+            if self.exportNode is None:
+                return _report_operator_cancelled(self, "No Cry Export Node selected.")
+            if not hasattr(self.exportNode, "name") or not hasattr(
+                self.exportNode, "objects"
+            ):
+                return _report_operator_cancelled(self, "No Cry Export Node selected.")
+            if not isinstance(self.physics_type, str) or not self.physics_type:
+                return _report_operator_cancelled(
+                    self, "Material physics type cannot be empty."
+                )
 
-        selected_meshes = [
-            obj
-            for obj in bpy.context.selected_objects
-            if obj.type == "MESH" and obj.data is not None
-        ]
-        if not selected_meshes:
-            self.report({"ERROR"}, "No mesh objects selected.")
-            return {"CANCELLED"}
+            selected_meshes = [
+                obj
+                for obj in selected_objects
+                if obj is not None and obj.type == "MESH" and obj.data is not None
+            ]
+            if not selected_meshes:
+                return _report_operator_cancelled(self, "No mesh objects selected.")
 
-        # Get new index for material in this group (export node)
-        # CryEngine material slot starts with 01 instead of 00 (matches 3ds Max indexes)
-        index = len(material_utils.get_materials_per_group(self.exportNode.name)) + 1
+            # Get new index for material in this group (export node).
+            # CryEngine material slot starts with 01 instead of 00.
+            existing_materials = material_utils.get_materials_per_group(
+                self.exportNode.name
+            )
+            if existing_materials is None:
+                existing_materials = []
+            index = len(existing_materials) + 1
 
-        # Generate new material with standard physical naming structure
-        material = bpy.data.materials.new(
-            f"{utils.get_node_name(self.exportNode)}__{index:02d}__{self.material_name.strip()}__{self.physics_type}"
-        )
+            # Generate new material with standard physical naming structure.
+            material = bpy.data.materials.new(
+                f"{utils.get_node_name(self.exportNode)}__{index:02d}__{self.material_name.strip()}__{self.physics_type}"
+            )
+            if material is None:
+                return _report_operator_cancelled(self, "Could not create material.")
 
-        for _object in selected_meshes:
-            _object.data.materials.append(material)
-            message = f"Assigned material: {material.name} to {_object.name}"
-            bcPrint(message)
+            for _object in selected_meshes:
+                if _object.data.materials is None:
+                    return _report_operator_cancelled(
+                        self, f"No material slots on object {_object.name!r}."
+                    )
+                _object.data.materials.append(material)
+                message = f"Assigned material: {material.name} to {_object.name}"
+                bcPrint(message)
 
-        self.report({"INFO"}, "Assigned material successfully.")
+            self.report({"INFO"}, "Assigned material successfully.")
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):
@@ -138,43 +172,90 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
     material_name = None
 
     def execute(self, context):
-        if self.errorReport is not None:
-            self.report({"ERROR"}, self.errorReport)
-            return {"CANCELLED"}
-
-        # Fetch active physical parameters across all registry settings
-        physics_properties = material_utils.get_material_physics()
-        material_counter = material_utils.get_material_counter()
-
-        handled_sub_mat_names = {}
-        for obj in self.exportNode.objects:
-            for slot in obj.material_slots:
-                if not slot.material:
-                    continue
-                material_old_name = slot.material.name
-                material_old_name_no_props = material_utils.remove_bcry_properties(
-                    material_old_name
+        try:
+            if self.errorReport is not None:
+                return _report_operator_cancelled(self, self.errorReport)
+            if self.exportNode is None:
+                return _report_operator_cancelled(self, "No Cry Export node selected.")
+            if not hasattr(self.exportNode, "objects") or not hasattr(
+                self.exportNode, "name"
+            ):
+                return _report_operator_cancelled(self, "No Cry Export node selected.")
+            if (
+                not isinstance(self.material_name, str)
+                or not self.material_name.strip()
+            ):
+                return _report_operator_cancelled(
+                    self, "Material name cannot be empty."
+                )
+            if not isinstance(self.material_phys, str) or not self.material_phys:
+                return _report_operator_cancelled(
+                    self, "Physical proxy cannot be empty."
                 )
 
-                if handled_sub_mat_names.get(material_old_name_no_props) is None:
-                    material_counter[self.exportNode.name] += 1
-                    handled_sub_mat_names[material_old_name_no_props] = 1
+            # Fetch active physical parameters across all registry settings.
+            physics_properties = material_utils.get_material_physics() or {}
+            material_counter = material_utils.get_material_counter() or {}
+            export_node_name = self.exportNode.name
+            material_counter[export_node_name] = material_counter.get(
+                export_node_name, 0
+            )
 
-                    # Load physical descriptors or fallback to active choice
-                    if physics_properties.get(material_old_name_no_props):
-                        physics = physics_properties[material_old_name_no_props]
-                    else:
-                        physics = self.material_phys
-                        message = f"Assigned physics '{physics}' to material '{material_old_name}'"
-                        self.report({"INFO"}, message)
+            handled_sub_mat_names = {}
+            for obj in self.exportNode.objects:
+                if obj is None:
+                    continue
+                for slot in obj.material_slots:
+                    if not slot or not slot.material:
+                        continue
+                    material_old_name = slot.material.name
+                    if not isinstance(material_old_name, str) or not material_old_name:
+                        return _report_operator_cancelled(
+                            self, "Active material has no name."
+                        )
+                    material_old_name_no_props = material_utils.remove_bcry_properties(
+                        material_old_name
+                    )
+                    if (
+                        not isinstance(material_old_name_no_props, str)
+                        or not material_old_name_no_props
+                    ):
+                        return _report_operator_cancelled(
+                            self, "Could not remove BCry material properties."
+                        )
+
+                    if handled_sub_mat_names.get(material_old_name_no_props) is None:
+                        material_counter[export_node_name] += 1
+                        handled_sub_mat_names[material_old_name_no_props] = 1
+
+                        # Load physical descriptors or fallback to active choice.
+                        if physics_properties.get(material_old_name_no_props):
+                            physics = physics_properties[material_old_name_no_props]
+                        else:
+                            physics = self.material_phys
+                            message = f"Assigned physics '{physics}' to material '{material_old_name}'"
+                            self.report({"INFO"}, message)
+                            bcPrint(message)
+
+                        safe_material_old_name = utils.replace_invalid_rc_characters(
+                            material_old_name_no_props
+                        )
+                        slot.material.name = f"{self.material_name.strip()}__{material_counter[export_node_name]:02d}__{safe_material_old_name}__{physics}"
+                        message = f"Renamed {material_old_name} -> {slot.material.name}"
                         bcPrint(message)
-
-                    # Update slot name mapping
-                    slot.material.name = f"{self.material_name}__{material_counter[self.exportNode.name]:02d}__{utils.replace_invalid_rc_characters(material_old_name_no_props)}__{physics}"
-                    message = f"Renamed {material_old_name} -> {slot.material.name}"
-                    bcPrint(message)
-                else:
-                    handled_sub_mat_names[material_old_name_no_props] += 1
+                    else:
+                        handled_sub_mat_names[material_old_name_no_props] += 1
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
 
         return {"FINISHED"}
 
@@ -214,26 +295,46 @@ class BCRY_OT_discard_material_properties(bpy.types.Operator):
     bl_idname = "bcry.discard_material_properties"
 
     def execute(self, context):
-        active_object = context.active_object
-        if active_object is None:
-            self.report({"ERROR"}, "No active object selected.")
-            return {"CANCELLED"}
-        active_mat = active_object.active_material
-        if active_mat is None:
-            self.report({"ERROR"}, "No active material slot found on object.")
-            return {"CANCELLED"}
+        try:
+            active_object = context.active_object if context is not None else None
+            if active_object is None:
+                return _report_operator_cancelled(self, "No active object selected.")
+            active_mat = active_object.active_material
+            if active_mat is None:
+                return _report_operator_cancelled(
+                    self, "No active material slot found on object."
+                )
+            if not isinstance(active_mat.name, str) or not active_mat.name:
+                return _report_operator_cancelled(self, "Active material has no name.")
 
-        new_name = material_utils.remove_bcry_properties(active_mat.name)
-        if new_name == active_mat.name:
-            message = "No BCry Exporter properties found in material name"
-            self.report({"WARNING"}, message)
-            bcPrint(message, "warning")
-            return {"CANCELLED"}
+            original_name = active_mat.name
+            new_name = material_utils.remove_bcry_properties(original_name)
+            if not isinstance(new_name, str) or not new_name:
+                return _report_operator_cancelled(
+                    self, "Could not remove BCry material properties."
+                )
+            if new_name == original_name:
+                message = "No BCry Exporter properties found in material name"
+                self.report({"WARNING"}, message)
+                bcPrint(message, "warning")
+                return {"CANCELLED"}
 
-        active_mat.name = new_name
-        message = "Removed BCry Exporter properties from material names"
-        self.report({"INFO"}, message)
-        bcPrint(message)
+            active_mat.name = new_name
+            message = "Removed BCry Exporter properties from material names"
+            self.report({"INFO"}, message)
+            bcPrint(message)
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
 
