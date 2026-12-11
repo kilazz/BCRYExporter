@@ -804,6 +804,35 @@ class AuditFixTests(unittest.TestCase):
             any("evaluated mesh" in issue.message for issue in issues), issues
         )
 
+    def test_b27_scene_frame_rate_is_accurate_and_finite(self):
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter.dae_base import CrytekDaeExporterBase
+
+        render = bpy.context.scene.render
+        original_fps = render.fps
+        original_fps_base = render.fps_base
+        try:
+            render.fps = 30000
+            render.fps_base = 1001.0
+            document = Document()
+            parent = document.createElement("COLLADA")
+            document.appendChild(parent)
+            exporter = SimpleNamespace(
+                _doc=document,
+                _config=SimpleNamespace(bcry_version="test"),
+            )
+            CrytekDaeExporterBase._create_file_header(exporter, parent)
+            node = document.getElementsByTagName("scene_frame_rate")[0]
+            self.assertAlmostEqual(
+                float(node.getAttribute("samples_per_second")),
+                30000.0 / 1001.0,
+                places=5,
+            )
+        finally:
+            render.fps = original_fps
+            render.fps_base = original_fps_base
+
     def test_b28_check_color_layers_rejects_extra_and_alpha_layers(self):
         from io_bcry_exporter.exporter.validation import _check_color_layers
 

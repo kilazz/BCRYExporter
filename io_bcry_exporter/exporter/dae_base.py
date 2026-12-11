@@ -3,6 +3,7 @@
 # Purpose:     Base COLLADA exporter containing shared structures and writers
 # ------------------------------------------------------------------------------
 
+import math
 from datetime import UTC, datetime
 from xml.dom.minidom import Document
 
@@ -60,11 +61,17 @@ class CrytekDaeExporterBase:
         asset.appendChild(up_axis)
 
         # Write scene framerate to metadata so the Resource Compiler can parse tracks accurately
+        render = bpy.context.scene.render
+        fps_base = render.fps_base
+        fps = render.fps
+        if not isinstance(fps_base, (int, float)) or not isinstance(fps, (int, float)):
+            raise TypeError("COLLADA scene frame rate must be numeric.")
+        frame_rate = fps / fps_base if fps_base != 0 else float("nan")
+        if not math.isfinite(frame_rate) or frame_rate <= 0.0:
+            raise ValueError("COLLADA scene frame rate must be finite and positive.")
+
         scene_framerate = self._doc.createElement("scene_frame_rate")
-        scene_framerate.setAttribute(
-            "samples_per_second",
-            f"{bpy.context.scene.render.fps / bpy.context.scene.render.fps_base:f}",
-        )
+        scene_framerate.setAttribute("samples_per_second", f"{frame_rate:f}")
         asset.appendChild(scene_framerate)
 
     def _export_library_cameras(self, root_element):
