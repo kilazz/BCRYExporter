@@ -798,6 +798,79 @@ class AuditFixTests(unittest.TestCase):
                     str(incomplete_dest_cryasset),
                 )
 
+    def test_b04_export_check_cancels_on_blocking_and_exceptions_with_error(self):
+        from unittest import mock
+
+        from io_bcry_exporter.exporter.validation import ValidationIssue
+        from io_bcry_exporter.operators import validation_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+                self.min_vertex_distance = 0.0008
+                self.max_close_vertex_pairs = 32
+                self.check_transforms = False
+                self.check_materials = False
+                self.check_vertices = False
+                self.check_shape_keys = False
+                self.check_bones = False
+                self.fix_twist_parents = False
+                self.unlink_weapon_children = False
+                self.unlink_weapon_bone_children = False
+                self.selected_only = False
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def check_output(op):
+            output = validation_ops.BCRY_OT_export_check.execute(op, bpy.context)
+            self.assertNotIn("FINISHED", output)
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertTrue(op.reports)
+            self.assertTrue(all(level == {"ERROR"} for level, _message in op.reports))
+
+        # Real blocking findings cancel + report `ERROR`, not `FINISHED`.
+        op = FakeOperator()
+        with mock.patch.object(
+            validation_ops,
+            "validate_scene",
+            return_value=[ValidationIssue("Rig", "Rig", "bad", blocking=True)],
+        ):
+            check_output(op)
+
+        # `BCryException` + shared exporter exceptions cancel + report `ERROR`.
+        for exception in (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            OSError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OverflowError("x"),
+        ):
+            op = FakeOperator()
+            with mock.patch.object(
+                validation_ops, "validate_scene", side_effect=exception
+            ):
+                check_output(op)
+
+        # Warnings + clean checks complete + report but do not falsely cancel.
+        for findings, expected_level in (
+            ([ValidationIssue("Rig", "Rig", "warning")], {"WARNING"}),
+            ([], {"INFO"}),
+        ):
+            op = FakeOperator()
+            with mock.patch.object(
+                validation_ops, "validate_scene", return_value=findings
+            ):
+                output = validation_ops.BCRY_OT_export_check.execute(op, bpy.context)
+            self.assertEqual(output, {"FINISHED"})
+            self.assertTrue(
+                any(level == expected_level for level, _message in op.reports)
+            )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

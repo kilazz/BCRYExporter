@@ -10,6 +10,7 @@ from bpy.props import BoolProperty, FloatProperty, IntProperty
 
 from ..core.logger import bcPrint
 from ..exporter.validation import blocking_issues, validate_scene
+from .export_ops import _report_operator_cancelled
 
 
 class BCRY_OT_export_check(bpy.types.Operator):
@@ -51,36 +52,50 @@ class BCRY_OT_export_check(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        issues = validate_scene(
-            min_vertex_distance=self.min_vertex_distance,
-            max_close_vertex_pairs=self.max_close_vertex_pairs,
-            check_transforms=self.check_transforms,
-            check_materials=self.check_materials,
-            check_vertices=self.check_vertices,
-            check_shape_keys=self.check_shape_keys,
-            check_bones=self.check_bones,
-            fix_twist_parents=self.fix_twist_parents,
-            unlink_weapon_children=self.unlink_weapon_children,
-            unlink_weapon_bone_children=self.unlink_weapon_bone_children,
-            selected_only=self.selected_only,
-        )
-        for issue in issues:
-            bcPrint(issue.format(), "error" if issue.blocking else "warning")
+        try:
+            issues = validate_scene(
+                min_vertex_distance=self.min_vertex_distance,
+                max_close_vertex_pairs=self.max_close_vertex_pairs,
+                check_transforms=self.check_transforms,
+                check_materials=self.check_materials,
+                check_vertices=self.check_vertices,
+                check_shape_keys=self.check_shape_keys,
+                check_bones=self.check_bones,
+                fix_twist_parents=self.fix_twist_parents,
+                unlink_weapon_children=self.unlink_weapon_children,
+                unlink_weapon_bone_children=self.unlink_weapon_bone_children,
+                selected_only=self.selected_only,
+            )
+            for issue in issues:
+                bcPrint(issue.format(), "error" if issue.blocking else "warning")
 
-        blocking = blocking_issues(issues)
-        if blocking:
-            message = (
-                f"Export Check found {len(blocking)} blocking issue(s) and "
-                f"{len(issues) - len(blocking)} warning(s). See console for details."
-            )
-            self.report({"WARNING"}, message)
-        elif issues:
-            self.report(
-                {"WARNING"},
-                f"Export Check found {len(issues)} warning(s); no blocking issues.",
-            )
-        else:
-            self.report({"INFO"}, "Export Check passed with no issues.")
+            blocking = blocking_issues(issues)
+            if blocking:
+                message = (
+                    f"Export Check found {len(blocking)} blocking issue(s) and "
+                    f"{len(issues) - len(blocking)} warning(s). See console for details."
+                )
+                self.report({"ERROR"}, message)
+                return {"CANCELLED"}
+            elif issues:
+                self.report(
+                    {"WARNING"},
+                    f"Export Check found {len(issues)} warning(s); no blocking issues.",
+                )
+            else:
+                self.report({"INFO"}, "Export Check passed with no issues.")
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
 
