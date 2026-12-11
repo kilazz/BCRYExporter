@@ -2467,6 +2467,40 @@ class AuditFixTests(unittest.TestCase):
                     set(bpy.data.materials.keys()), original_material_names
                 )
 
+    def test_b31_add_material_appends_without_reassigning_faces(self):
+        mesh = self._mesh("X")
+        original_material = bpy.data.materials.new("Original")
+        mesh.data.materials.append(original_material)
+        original_material_indices = [
+            polygon.material_index for polygon in mesh.data.polygons
+        ]
+        original_slots = list(mesh.data.materials)
+
+        class FakeOperator:
+            material_name = "X"
+            physics_type = "physDefault"
+            exportNode = SimpleNamespace(name="X.cgf", objects=[mesh])
+
+            def report(self, *_args):
+                pass
+
+        from io_bcry_exporter.operators import material_ops
+
+        output = material_ops.BCRY_OT_add_material.execute(
+            FakeOperator(), SimpleNamespace(selected_objects=[mesh])
+        )
+
+        self.assertEqual(output, {"FINISHED"})
+        self.assertEqual(len(mesh.data.materials), len(original_slots) + 1)
+        self.assertEqual(
+            list(mesh.data.materials)[: len(original_slots)], original_slots
+        )
+        self.assertEqual(mesh.data.materials[-1].name, "X__01__X__physDefault")
+        self.assertEqual(
+            [polygon.material_index for polygon in mesh.data.polygons],
+            original_material_indices,
+        )
+
     def test_b31_add_material_slots_full_rolls_back(self):
         from io_bcry_exporter.operators import material_ops
 
