@@ -5268,6 +5268,126 @@ class AuditFixTests(unittest.TestCase):
             else True
         )
 
+    def test_a09_apply_animation_scale_failure_restores_pose_constraints_rest_transform(
+        self,
+    ):
+        from unittest import mock
+
+        armature = self._armature("Rig")
+        armature.location = (1.0, 2.0, 3.0)
+        armature.rotation_euler = (0.1, 0.2, 0.3)
+        armature.scale = (2.0, 1.5, 1.2)
+        armature.animation_data_create()
+        original_action = bpy.data.actions.new("Walk")
+        armature.animation_data.action = original_action
+        pose_bone = armature.pose.bones[0]
+        pose_bone.location = (0.1, 0.2, 0.3)
+        pose_bone.rotation_euler = (0.1, 0.1, 0.1)
+        pose_bone.scale = (1.1, 1.2, 1.3)
+        original_constraint = pose_bone.constraints.new(type="COPY_LOCATION")
+        original_constraint.name = "OriginalConstraint"
+        original_constraint.influence = 0.4
+        original_constraint.target = armature
+        original_constraint.subtarget = pose_bone.name
+        pose_bone.keyframe_insert("location", frame=1)
+        pose_bone.location = (1.0, 0.0, 0.0)
+        pose_bone.keyframe_insert("location", frame=10)
+        pose_bone.location = (0.1, 0.2, 0.3)
+        bpy.context.view_layer.update()
+
+        original_object_location = armature.location.copy()
+        original_object_rotation = armature.rotation_euler.copy()
+        original_object_scale = armature.scale.copy()
+        original_pose_location = pose_bone.location.copy()
+        original_pose_rotation = pose_bone.rotation_euler.copy()
+        original_pose_scale = pose_bone.scale.copy()
+        original_pose_matrix = pose_bone.matrix.copy()
+        original_pose_basis = pose_bone.matrix_basis.copy()
+        original_rest_matrix = armature.data.bones[0].matrix_local.copy()
+        original_action_name = original_action.name
+        injected = RuntimeError("injected after transform + constraints")
+
+        real_bake = bpy.ops.nla.bake
+
+        def fail_pose_bake(**kwargs):
+            if kwargs.get("bake_types") != {"POSE"}:
+                return real_bake(**kwargs)
+            armature.location.x += 1.0
+            armature.scale.x += 0.5
+            pose_bone.location.x += 0.5
+            pose_bone.scale.x += 0.5
+            pose_bone.matrix_basis = original_pose_basis.copy()
+            pose_bone.matrix = original_pose_matrix.copy()
+            for constraint in list(pose_bone.constraints):
+                pose_bone.constraints.remove(constraint)
+            extra_constraint = pose_bone.constraints.new(type="COPY_ROTATION")
+            extra_constraint.name = "InjectedCreated"
+            original_action.name = "ChangedName"
+            raise injected
+
+        with (
+            mock.patch.object(bpy.ops, "nla", SimpleNamespace(bake=fail_pose_bake)),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            utils.apply_animation_scale(armature)
+
+        self.assertIs(caught.exception, injected)
+        self.assertEqual(original_action.name, original_action_name)
+        for component in range(3):
+            self.assertAlmostEqual(
+                armature.location[component],
+                original_object_location[component],
+                places=4,
+            )
+            self.assertAlmostEqual(
+                armature.rotation_euler[component],
+                original_object_rotation[component],
+                places=4,
+            )
+            self.assertAlmostEqual(
+                armature.scale[component], original_object_scale[component], places=4
+            )
+            self.assertAlmostEqual(
+                pose_bone.location[component],
+                original_pose_location[component],
+                places=4,
+            )
+            self.assertAlmostEqual(
+                pose_bone.rotation_euler[component],
+                original_pose_rotation[component],
+                places=4,
+            )
+            self.assertAlmostEqual(
+                pose_bone.scale[component], original_pose_scale[component], places=4
+            )
+        for row in range(4):
+            for column in range(4):
+                self.assertAlmostEqual(
+                    pose_bone.matrix[row][column],
+                    original_pose_matrix[row][column],
+                    places=4,
+                )
+                self.assertAlmostEqual(
+                    pose_bone.matrix_basis[row][column],
+                    original_pose_basis[row][column],
+                    places=4,
+                )
+                self.assertAlmostEqual(
+                    armature.data.bones[0].matrix_local[row][column],
+                    original_rest_matrix[row][column],
+                    places=4,
+                )
+        constraint_names = [constraint.name for constraint in pose_bone.constraints]
+        self.assertIn("OriginalConstraint", constraint_names)
+        self.assertNotIn("InjectedCreated", constraint_names)
+        original_constraint_restored = pose_bone.constraints.get("OriginalConstraint")
+        self.assertIsNotNone(original_constraint_restored)
+        self.assertAlmostEqual(original_constraint_restored.influence, 0.4, places=5)
+        self.assertIs(original_constraint_restored.target, armature)
+        self.assertTrue(original_constraint_restored.use_x)
+        self.assertTrue(original_constraint_restored.use_y)
+        self.assertTrue(original_constraint_restored.use_z)
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

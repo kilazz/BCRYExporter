@@ -516,6 +516,52 @@ def set_keyframe(armature, frame, location_list, rotation_list):
             fakebone.keyframe_insert("rotation_euler", index=-1, frame=frame)
 
 
+def _copy_animation_value(value):
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, bpy.types.ID):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_copy_animation_value(item) for item in value]
+    try:
+        return value.copy()
+    except (AttributeError, TypeError, RuntimeError):
+        return value
+
+
+def _snapshot_constraint(constraint):
+    saved_properties = []
+    for prop in constraint.bl_rna.properties:
+        if prop.is_readonly or prop.identifier in {"name", "type", "rna_type"}:
+            continue
+        try:
+            value = getattr(constraint, prop.identifier)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            continue
+        if prop.type in {
+            "BOOLEAN",
+            "INT",
+            "FLOAT",
+            "STRING",
+            "ENUM",
+            "POINTER",
+            "BOOLEAN_ARRAY",
+            "INT_ARRAY",
+            "FLOAT_ARRAY",
+            "STRING_ARRAY",
+            "ENUM_SET",
+            "FLOAT_MATRIX",
+        }:
+            if prop.type in {"BOOLEAN_ARRAY", "INT_ARRAY", "FLOAT_ARRAY"}:
+                value = list(value)
+            saved_properties.append((prop.identifier, _copy_animation_value(value)))
+    return {
+        "name": constraint.name,
+        "type": constraint.type,
+        "properties": saved_properties,
+    }
+
+
 def apply_animation_scale(armature):
     """Apply animation scaling while restoring scene context and created-only cleanup."""
     scene = bpy.context.scene
@@ -529,10 +575,57 @@ def apply_animation_scale(armature):
     original_objects = list(bpy.data.objects)
     original_actions = list(bpy.data.actions)
     original_action = None
+    original_object_transform = None
+    original_rest_bones = []
+    original_pose_bones = []
+    original_constraints = []
+    original_action_name = original_action.name if original_action is not None else None
     if armature is not None and armature.type == "ARMATURE":
         animation_data = armature.animation_data
         if animation_data is not None:
             original_action = animation_data.action
+            original_action_name = (
+                original_action.name if original_action is not None else None
+            )
+        original_object_transform = {
+            "matrix_world": armature.matrix_world.copy(),
+            "matrix_basis": armature.matrix_basis.copy(),
+            "matrix_parent_inverse": armature.matrix_parent_inverse.copy(),
+            "location": armature.location.copy(),
+            "rotation_mode": armature.rotation_mode,
+            "rotation_euler": armature.rotation_euler.copy(),
+            "rotation_quaternion": armature.rotation_quaternion.copy(),
+            "rotation_axis_angle": list(armature.rotation_axis_angle),
+            "scale": armature.scale.copy(),
+        }
+        for bone in armature.data.bones:
+            original_rest_bones.append((bone.name, bone.matrix_local.copy()))
+        for pose_bone in armature.pose.bones:
+            original_pose_bones.append(
+                (
+                    pose_bone.name,
+                    pose_bone.matrix.copy(),
+                    pose_bone.matrix_basis.copy(),
+                    pose_bone.location.copy(),
+                    pose_bone.rotation_mode,
+                    pose_bone.rotation_euler.copy(),
+                    pose_bone.rotation_quaternion.copy(),
+                    list(pose_bone.rotation_axis_angle),
+                    pose_bone.scale.copy(),
+                )
+            )
+            original_constraints.append(
+                (
+                    pose_bone.name,
+                    [
+                        _snapshot_constraint(constraint)
+                        for constraint in pose_bone.constraints
+                    ],
+                    pose_bone.constraints.active.name
+                    if pose_bone.constraints.active is not None
+                    else None,
+                )
+            )
     original_exception = None
 
     try:
@@ -557,19 +650,186 @@ def apply_animation_scale(armature):
             restoration_errors,
         )
 
-        def restore_original_action_and_remove_created():
+        def restore_original_action_name():
+            if original_exception is None:
+                return
+            if original_action is not None and original_action_name is not None:
+                original_action.name = original_action_name
+
+        def restore_original_active_action():
             if original_exception is None:
                 return
             if armature is not None and armature.animation_data is not None:
                 armature.animation_data.action = original_action
+
+        def remove_created_actions():
+            if original_exception is None:
+                return
             for action in list(bpy.data.actions):
                 if action in original_actions or action == original_action:
                     continue
                 bpy.data.actions.remove(action)
 
         _restore_step(
-            "restore original action + remove created actions",
-            restore_original_action_and_remove_created,
+            "restore original action name",
+            restore_original_action_name,
+            restoration_errors,
+        )
+        _restore_step(
+            "restore original active action",
+            restore_original_active_action,
+            restoration_errors,
+        )
+        _restore_step(
+            "remove created actions", remove_created_actions, restoration_errors
+        )
+
+        def restore_original_armature_transform():
+            if original_exception is None or original_object_transform is None:
+                return
+            if armature is None or armature.type != "ARMATURE":
+                return
+            saved = original_object_transform
+            armature.rotation_mode = saved["rotation_mode"]
+            armature.location = saved["location"]
+            armature.rotation_euler = saved["rotation_euler"]
+            armature.rotation_quaternion = saved["rotation_quaternion"]
+            armature.rotation_axis_angle = saved["rotation_axis_angle"]
+            armature.scale = saved["scale"]
+            armature.matrix_parent_inverse = saved["matrix_parent_inverse"]
+            armature.matrix_basis = saved["matrix_basis"]
+            armature.matrix_world = saved["matrix_world"]
+
+        def restore_original_rest_bones():
+            if original_exception is None or armature is None:
+                return
+            original_mode = armature.mode
+            original_active = bpy.context.view_layer.objects.active
+            if original_mode != "EDIT":
+                bpy.context.view_layer.objects.active = armature
+                armature.select_set(True)
+                bpy.ops.object.mode_set(mode="EDIT")
+            for name, matrix_local in original_rest_bones:
+                bone = armature.data.edit_bones.get(name)
+                if bone is None:
+                    continue
+                bone.matrix = matrix_local
+            if original_mode != "EDIT":
+                bpy.ops.object.mode_set(mode=original_mode)
+                bpy.context.view_layer.objects.active = original_active
+
+        _restore_step(
+            "restore original rest bones",
+            restore_original_rest_bones,
+            restoration_errors,
+        )
+
+        def restore_original_constraints(
+            pose_bone_name, saved_constraints, active_name
+        ):
+            if armature is None or armature.pose.bones.get(pose_bone_name) is None:
+                return
+            constraints = armature.pose.bones[pose_bone_name].constraints
+
+            def clear_constraints():
+                for constraint in list(constraints):
+                    constraints.remove(constraint)
+
+            _restore_step(
+                f"clear original constraints {pose_bone_name!r}",
+                clear_constraints,
+                restoration_errors,
+            )
+            for saved in saved_constraints:
+                created = []
+
+                def create_constraint(saved=saved, created=created):
+                    constraint = constraints.new(type=saved["type"])
+                    created.append(constraint)
+                    constraint.name = saved["name"]
+
+                _restore_step(
+                    f"create original constraint {saved['name']!r}",
+                    create_constraint,
+                    restoration_errors,
+                )
+                if not created:
+                    continue
+                constraint = created[0]
+                for property_name, value in saved["properties"]:
+                    if property_name == "active":
+                        continue
+                    _restore_step(
+                        f"restore constraint {saved['name']!r} property {property_name!r}",
+                        lambda constraint=constraint, property_name=property_name, value=value: (
+                            setattr(constraint, property_name, value)
+                        ),
+                        restoration_errors,
+                    )
+            if active_name is not None:
+
+                def restore_active_constraint():
+                    active_constraint = constraints.get(active_name)
+                    if active_constraint is not None:
+                        constraints.active = active_constraint
+
+                _restore_step(
+                    f"restore active constraint {active_name!r}",
+                    restore_active_constraint,
+                    restoration_errors,
+                )
+
+        def restore_original_pose_bone(saved_pose_bone):
+            if armature is None:
+                return
+            (
+                name,
+                matrix,
+                matrix_basis,
+                location,
+                rotation_mode,
+                rotation_euler,
+                rotation_quaternion,
+                rotation_axis_angle,
+                scale,
+            ) = saved_pose_bone
+            pose_bone = armature.pose.bones.get(name)
+            if pose_bone is None:
+                return
+            pose_bone.rotation_mode = rotation_mode
+            pose_bone.location = location
+            pose_bone.rotation_euler = rotation_euler
+            pose_bone.rotation_quaternion = rotation_quaternion
+            pose_bone.rotation_axis_angle = rotation_axis_angle
+            pose_bone.scale = scale
+            pose_bone.matrix_basis = matrix_basis
+            pose_bone.matrix = matrix
+
+        if original_exception is not None:
+            for saved_pose_bone in original_pose_bones:
+                name = saved_pose_bone[0]
+                _restore_step(
+                    f"restore original pose bone {name!r}",
+                    lambda saved_pose_bone=saved_pose_bone: restore_original_pose_bone(
+                        saved_pose_bone
+                    ),
+                    restoration_errors,
+                )
+            for name, saved_constraints, active_name in original_constraints:
+                restore_original_constraints(name, saved_constraints, active_name)
+            for saved_pose_bone in original_pose_bones:
+                name = saved_pose_bone[0]
+                _restore_step(
+                    f"restore original evaluated pose {name!r}",
+                    lambda saved_pose_bone=saved_pose_bone: restore_original_pose_bone(
+                        saved_pose_bone
+                    ),
+                    restoration_errors,
+                )
+
+        _restore_step(
+            "restore original armature transform",
+            restore_original_armature_transform,
             restoration_errors,
         )
 
