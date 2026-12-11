@@ -5514,6 +5514,55 @@ class AuditFixTests(unittest.TestCase):
         self.assertIs(armature.animation_data.action, original_action)
         self.assertEqual(collision.name, "UniqueWalk_scaled")
 
+    def test_a09_apply_animation_scale_failure_restores_bone_selection_and_pose_mode(
+        self,
+    ):
+        from unittest import mock
+
+        armature = self._armature("Rig")
+        armature.animation_data_create()
+        original_action = bpy.data.actions.new("Walk")
+        armature.animation_data.action = original_action
+        armature.data.pose_position = "POSE"
+        for pose_bone in armature.pose.bones:
+            pose_bone.select = False
+        armature.pose.bones[0].select = True
+        armature.data.bones.active = armature.data.bones[0]
+        original_selected = {
+            pose_bone.name: pose_bone.select for pose_bone in armature.pose.bones
+        }
+        original_active_bone_name = armature.data.bones.active.name
+        original_pose_position = armature.data.pose_position
+        injected = RuntimeError("injected bone-selection failure")
+
+        real_bake = bpy.ops.nla.bake
+
+        def fail_pose_bake(**kwargs):
+            if kwargs.get("bake_types") != {"POSE"}:
+                return real_bake(**kwargs)
+            armature.data.pose_position = "REST"
+            for pose_bone in armature.pose.bones:
+                pose_bone.select = False
+            armature.pose.bones[0].select = not original_selected[
+                armature.pose.bones[0].name
+            ]
+            armature.data.bones.active = armature.data.bones[-1]
+            raise injected
+
+        with (
+            mock.patch.object(bpy.ops, "nla", SimpleNamespace(bake=fail_pose_bake)),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            utils.apply_animation_scale(armature)
+
+        self.assertIs(caught.exception, injected)
+        self.assertEqual(armature.data.pose_position, original_pose_position)
+        self.assertEqual(
+            {pose_bone.name: pose_bone.select for pose_bone in armature.pose.bones},
+            original_selected,
+        )
+        self.assertEqual(armature.data.bones.active.name, original_active_bone_name)
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

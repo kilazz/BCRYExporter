@@ -636,8 +636,19 @@ def apply_animation_scale(armature):
     original_rest_bones = []
     original_pose_bones = []
     original_constraints = []
+    original_pose_position = None
+    original_bone_selection = []
+    original_active_bone_name = None
     original_action_name = original_action.name if original_action is not None else None
     if armature is not None and armature.type == "ARMATURE":
+        original_pose_position = armature.data.pose_position
+        original_bone_selection = [
+            (pose_bone.name, pose_bone.select) for pose_bone in armature.pose.bones
+        ]
+        original_active_bone = armature.data.bones.active
+        original_active_bone_name = (
+            original_active_bone.name if original_active_bone is not None else None
+        )
         animation_data = armature.animation_data
         if animation_data is not None:
             original_action = animation_data.action
@@ -937,6 +948,29 @@ def apply_animation_scale(armature):
             pose_bone.matrix_basis = matrix_basis
             pose_bone.matrix = matrix
 
+        def restore_original_pose_position():
+            if original_exception is None or original_pose_position is None:
+                return
+            if armature is not None and armature.type == "ARMATURE":
+                armature.data.pose_position = original_pose_position
+
+        def restore_original_bone_selection():
+            if original_exception is None or armature is None:
+                return
+            for name, selected in original_bone_selection:
+                pose_bone = armature.pose.bones.get(name)
+                if pose_bone is not None:
+                    pose_bone.select = selected
+            if original_active_bone_name is not None:
+                active_bone = armature.data.bones.get(original_active_bone_name)
+                if active_bone is not None:
+                    armature.data.bones.active = active_bone
+            else:
+                armature.data.bones.active = None
+
+        def restore_frame():
+            scene.frame_set(original_frame, subframe=original_subframe)
+
         if original_exception is not None:
             for saved_pose_bone in original_pose_bones:
                 name = saved_pose_bone[0]
@@ -964,9 +998,22 @@ def apply_animation_scale(armature):
             restore_original_armature_transform,
             restoration_errors,
         )
-
-        def restore_frame():
-            scene.frame_set(original_frame, subframe=original_subframe)
+        _restore_step("restore original frame", restore_frame, restoration_errors)
+        if original_exception is not None:
+            for saved_pose_bone in original_pose_bones:
+                name = saved_pose_bone[0]
+                _restore_step(
+                    f"restore original pose {name!r} after frame",
+                    lambda saved_pose_bone=saved_pose_bone: restore_original_pose_bone(
+                        saved_pose_bone
+                    ),
+                    restoration_errors,
+                )
+        _restore_step(
+            "restore original pose position",
+            restore_original_pose_position,
+            restoration_errors,
+        )
 
         def restore_active_layer_collection():
             view_layer.active_layer_collection = original_active_layer_collection
@@ -983,7 +1030,6 @@ def apply_animation_scale(armature):
                 if obj is not None and obj.name in bpy.data.objects:
                     obj.select_set(True)
 
-        _restore_step("restore original frame", restore_frame, restoration_errors)
         _restore_step(
             "restore original active layer collection",
             restore_active_layer_collection,
@@ -992,6 +1038,11 @@ def apply_animation_scale(armature):
         _restore_step(
             "restore original active + mode",
             restore_active_and_mode,
+            restoration_errors,
+        )
+        _restore_step(
+            "restore original bone selection + active",
+            restore_original_bone_selection,
             restoration_errors,
         )
         _restore_step(
