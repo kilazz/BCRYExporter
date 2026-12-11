@@ -7786,6 +7786,75 @@ class AuditFixTests(unittest.TestCase):
         self.assertIs(child_proxy.parent, src)
         assert_proxy_matches(child_proxy)
 
+    def test_b38_material_attributes_use_linked_principled_values(self):
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter import materials as mat_mod
+
+        def attrs_for(material):
+            doc = Document()
+            node = doc.createElement("Material")
+            mat_mod.set_material_attributes(material, "Hero__01__Body__default", node)
+            return node
+
+        mat = bpy.data.materials.new("HeroMat")
+        mat.use_nodes = True
+        tree = mat.node_tree
+        bsdf = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+        bsdf.inputs["Base Color"].default_value = (1.0, 0.0, 0.0, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.25
+        bsdf.inputs["Alpha"].default_value = 0.8
+        bsdf.inputs["Metallic"].default_value = 0.0
+        bsdf.inputs["Specular IOR Level"].default_value = 0.4
+        bsdf.inputs["Emission Color"].default_value = (0.0, 1.0, 0.0, 1.0)
+        bsdf.inputs["Emission Strength"].default_value = 2.0
+
+        mix = tree.nodes.new("ShaderNodeMixRGB")
+        mix.inputs[0].default_value = 0.0
+        mix.inputs[1].default_value = (0.0, 0.0, 1.0, 1.0)
+        tree.links.new(mix.outputs["Color"], bsdf.inputs["Base Color"])
+
+        node = attrs_for(mat)
+        # Linked MixRGB (Fac 0 -> blue) wins over the red default.
+        self.assertEqual(node.getAttribute("Diffuse"), "0.000000,0.000000,1.000000")
+        # Dielectric specular from Specular IOR Level, clamped green emissive.
+        self.assertEqual(node.getAttribute("Specular"), "0.400000,0.400000,0.400000")
+        self.assertEqual(node.getAttribute("Emissive"), "0.000000,1.000000,0.000000")
+        self.assertAlmostEqual(float(node.getAttribute("Opacity")), 0.8, places=5)
+        self.assertAlmostEqual(float(node.getAttribute("Shininess")), 191.25, places=3)
+
+        # Metallic reflects the base color into specular.
+        bsdf.inputs["Metallic"].default_value = 1.0
+        bsdf.inputs["Specular IOR Level"].default_value = 0.0
+        metal_node = attrs_for(mat)
+        self.assertEqual(
+            metal_node.getAttribute("Specular"), "0.000000,0.000000,1.000000"
+        )
+
+        # No emission strength -> no Emissive attribute.
+        bsdf.inputs["Emission Strength"].default_value = 0.0
+        dark_node = attrs_for(mat)
+        self.assertEqual(dark_node.getAttribute("Emissive"), "")
+
+        # Classic (non-node) material falls back to diffuse_color/roughness.
+        plain = bpy.data.materials.new("PlainMat")
+        plain.use_nodes = True
+        for n in list(plain.node_tree.nodes):
+            plain.node_tree.nodes.remove(n)
+        plain.diffuse_color = (0.25, 0.5, 0.75, 0.6)
+        plain.roughness = 0.5
+        plain_node = attrs_for(plain)
+        self.assertEqual(
+            plain_node.getAttribute("Diffuse"), "0.250000,0.500000,0.750000"
+        )
+        self.assertEqual(
+            plain_node.getAttribute("Specular"), "1.000000,1.000000,1.000000"
+        )
+        self.assertAlmostEqual(float(plain_node.getAttribute("Opacity")), 0.6, places=5)
+        self.assertAlmostEqual(
+            float(plain_node.getAttribute("Shininess")), 127.5, places=3
+        )
+
     def test_b39_texture_lookup_uses_principled_links(self):
         import tempfile
 

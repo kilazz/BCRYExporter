@@ -417,8 +417,70 @@ def get_materials(just_selected=False, include_textures=True):
     return sort_materials_by_names(materials)
 
 
+def _socket_value(input_socket):
+    """Constant value of a socket, following simple constant source nodes.
+
+    Linked inputs win over `default_value` when the source is a plain
+    constant producer (Value, RGB, MixRGB with Fac 0/1, Combine Color).
+    Texture/image links are not constants and return the default.
+    """
+    if input_socket is None:
+        return None
+    if not input_socket.links:
+        return input_socket.default_value
+    source = input_socket.links[0].from_node
+    output = input_socket.links[0].from_socket
+    try:
+        if source.type == "VALUE":
+            return output.default_value
+        if source.type == "RGB":
+            return source.outputs["Color"].default_value
+        if source.type in ("MIX", "MIX_RGB"):
+            fac = (
+                source.inputs["Factor"].default_value
+                if "Factor" in source.inputs
+                else source.inputs[0].default_value
+            )
+            # MixRGB: Fac 0 -> Color1, Fac 1 -> Color2 (constant halves only)
+            try:
+                fac_value = float(fac)
+            except (TypeError, ValueError):
+                return input_socket.default_value
+            if fac_value <= 0.0:
+                return source.inputs[1].default_value
+            if fac_value >= 1.0:
+                return source.inputs[2].default_value
+            return input_socket.default_value
+        if source.type == "COMBINE_COLOR":
+            return output.default_value
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
+        return input_socket.default_value
+    return input_socket.default_value
+
+
+def _clamp01(value):
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _color3(value, fallback=(1.0, 1.0, 1.0)):
+    try:
+        return (float(value[0]), float(value[1]), float(value[2]))
+    except (TypeError, IndexError, KeyError) as exc:
+        raise TypeError(f"Unsupported color value: {value!r}") from exc
+
+
 def set_material_attributes(material, material_name, material_node):
-    """Maps custom physical material parameters to target XML properties."""
+    """Maps custom physical material parameters to target XML properties.
+
+    Principled values are read through `_socket_value`, so simple
+    constant node chains (Value/RGB/MixRGB) override the socket defaults.
+    Specular comes from Specular IOR Level scaled by Metallic; Emissive
+    from Emission Color scaled by Emission Strength. Without nodes the
+    classic material properties are used.
+    """
     material_node.setAttribute("Name", get_material_name(material_name))
     material_node.setAttribute("MtlFlags", "524416")
 
@@ -434,21 +496,58 @@ def set_material_attributes(material, material_name, material_node):
     material_node.setAttribute("SurfaceType", "")
     material_node.setAttribute("MatTemplate", "")
 
+    emissive = None
+    specular = Color((1.0, 1.0, 1.0))
     use_default = True
+    bsdf = None
     if material.use_nodes and material.node_tree:
         bsdf = material.node_tree.nodes.get("Principled BSDF")
-        if bsdf is not None:
-            diffuse = Color(
-                (
-                    bsdf.inputs["Base Color"].default_value[0],
-                    bsdf.inputs["Base Color"].default_value[1],
-                    bsdf.inputs["Base Color"].default_value[2],
-                )
-            )
-            specular = 1.0
-            opacity = bsdf.inputs["Alpha"].default_value
-            shininess = (1.0 - bsdf.inputs["Roughness"].default_value) * 255.0
-            use_default = False
+    if bsdf is not None:
+
+        def sock(name, default=None):
+            socket = bsdf.inputs.get(name) if hasattr(bsdf.inputs, "get") else None
+            if socket is None:
+                try:
+                    socket = bsdf.inputs[name]
+                except KeyError:
+                    return default
+            value = _socket_value(socket)
+            return default if value is None else value
+
+        diffuse = Color(_color3(sock("Base Color", (1.0, 1.0, 1.0))))
+        roughness = _clamp01(sock("Roughness", 0.5))
+        opacity = _clamp01(sock("Alpha", 1.0))
+        shininess = (1.0 - roughness) * 255.0
+
+        specular_level = _clamp01(sock("Specular IOR Level", 0.5))
+        metallic = _clamp01(sock("Metallic", 0.0))
+        tint = sock("Specular Tint", (1.0, 1.0, 1.0))
+        try:
+            tint_rgb = _color3(tint, (1.0, 1.0, 1.0))
+        except TypeError:
+            tint_rgb = (1.0, 1.0, 1.0)
+        # Dielectrics use the IOR level; metals reflect in the base color.
+        base = (diffuse.r, diffuse.g, diffuse.b)
+        spec_rgb = tuple(
+            (tint_rgb[i] * specular_level + base[i] * metallic) for i in range(3)
+        )
+        spec_rgb = tuple(max(0.0, min(1.0, v)) for v in spec_rgb)
+        specular = Color(spec_rgb)
+
+        emission_strength = _clamp01(sock("Emission Strength", 0.0))
+        emission_color = sock("Emission Color", (0.0, 0.0, 0.0))
+        try:
+            er, eg, eb = _color3(emission_color, (0.0, 0.0, 0.0))
+        except TypeError:
+            er = eg = eb = 0.0
+        emitted = (
+            er * emission_strength,
+            eg * emission_strength,
+            eb * emission_strength,
+        )
+        if max(emitted) > 0.0:
+            emissive = Color(emitted)
+        use_default = False
 
     if use_default:
         diffuse = Color(
@@ -458,12 +557,14 @@ def set_material_attributes(material, material_name, material_node):
                 material.diffuse_color[2],
             )
         )
-        specular = 1.0
+        specular = Color((1.0, 1.0, 1.0))
         opacity = material.diffuse_color[3]
         shininess = (1.0 - material.roughness) * 255.0
 
     material_node.setAttribute("Diffuse", color_to_xml_string(diffuse))
     material_node.setAttribute("Specular", color_to_xml_string(specular))
+    if emissive is not None:
+        material_node.setAttribute("Emissive", color_to_xml_string(emissive))
     material_node.setAttribute("Opacity", str(opacity))
     material_node.setAttribute("Shininess", str(shininess))
     material_node.setAttribute("vertModifType", "0")
