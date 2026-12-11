@@ -7485,6 +7485,35 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_g15_resource_compiler_errors_are_reported(self):
+        import shutil
+        import tempfile
+
+        from io_bcry_exporter.engine import compiler
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing = str(Path(temp_dir) / "no_rc.exe")
+            with self.assertRaises(compiler.exceptions.NoRcSelectedException):
+                compiler.run_rc(missing, "asset.dae")
+
+        python = shutil.which("python")
+        if python is None:
+            self.skipTest("python executable not available")
+
+        failing = compiler.run_rc(python, ["-c", "import sys; sys.exit(3)"])
+        with self.assertRaises(compiler.exceptions.BCryException) as context:
+            compiler._wait_for_rc(failing, "asset.dae", timeout=30)
+        self.assertIn("exit code 3", str(context.exception))
+
+        slow = compiler.run_rc(python, ["-c", "import time; time.sleep(10)"])
+        with self.assertRaises(compiler.exceptions.BCryException) as context:
+            compiler._wait_for_rc(slow, "asset.dae", timeout=0.3)
+        self.assertIn("timed out", str(context.exception))
+
+        with self.assertRaises(compiler.exceptions.BCryException) as context:
+            compiler._wait_for_rc(None, "asset.dae")
+        self.assertIn("did not start", str(context.exception))
+
     def test_d13_add_locator_locomotion_builds_constraints(self):
         armature = self._armature("LocomotionRig")
         bpy.context.view_layer.objects.active = armature
