@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **57** `[x]`, **56** `[~]`, **40** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **57** `[x]`, **57** `[~]`, **39** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 207 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 208 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -209,7 +209,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 
 - [x] **I01** `BCryException` call `super().__init__(message)`, `.args`, `what`, `__str__`, `__repr__`, pickle + copy + chaining + Blender report + logger `!r`; message type.
 - [x] *(levels are case-insensitive, unknown levels log a warning instead of failing, values are converted safely even when `__str__` raises; noisy blank/status prints removed from exporters and importer; regression covers levels and unprintable values)* `bcPrint`, `OutPipe`, `logger`: print plain message, multiline, quotes, Unicode, non-string, `repr`, level validation, original error preservation, output + `report`; remove noisy prints.
-- [ ] **I03** `restore_scene_state`: full restore + no failure mask; property + mode + `EDIT_MESH`, active + selected + collection + frame + hidden + name; generated outputs.
+- [~] *(round trip restores transforms, rotation mode, visibility, selection, active object, active collection and the frame range; an object removed by the export no longer causes a restoration failure; mode switching and collections still have partial coverage)* `restore_scene_state`: full restore + no failure mask; property + mode + `EDIT_MESH`, active + selected + collection + frame + hidden + name; generated outputs.
 - [~] *(texture cache keys now include file mtime and size, the cache is bounded and no longer mutates shared user images; `clean_file` keeps fully invalid node/object/bone names instead of writing an empty or `.cgf` name; regressions cover cache hits, file changes, pruning and invalid names; transform pass still pending)* `scene_state`, `_snapshot_origin_transforms`, `_write_transforms`, `_prepare_for_export`, `add_fakebones`, `remove_fakebones`, `clean_file`, `_export_meshes`, `_MATERIAL_IMAGE_CACHE`, generated + temporary + original name maps.
 - [x] **I05** Legacy `.cfg` **unrestricted `pickle.load`**, `os.remove`, `.cfg`, `bcry.json`; `RestrictedUnpickler` or drop; schema; malicious pickle; atomic; backup; legacy only on validated success; type + allowed key; read-only + save errors.
 - [x] **I06** `Configuration`, `_CONFIG_PATH`, `_CONFIG_FILEPATH`, `RC_PATH`, `GAME_DIR`, `TEXTURE_RC_PATH`, `texture_rc_path`, `rc_path`, `configured`, `save`, `__load`, `__getattr__`, `__setattr__`, `VERSION`, type checks; `bpy.utils.user_resource(create=True)` at import. *(JSON values with the wrong type are ignored with a warning; save validates types and returns success/failure; invalid-type and save-failure regressions verify)*

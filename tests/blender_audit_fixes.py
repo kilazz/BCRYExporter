@@ -8379,6 +8379,58 @@ class AuditFixTests(unittest.TestCase):
                     pose_bone.matrix[row][col], original_matrix[row][col], places=4
                 )
 
+    def test_i03_restore_scene_state_round_trip(self):
+        from io_bcry_exporter.utils.scene_state import restore_scene_state
+
+        first = self._mesh("SceneFirst")
+        second = self._mesh("SceneSecond")
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 50
+        scene.frame_set(7)
+        first.rotation_mode = "QUATERNION"
+        first.location = (1.0, 2.0, 3.0)
+        first.hide_set(True)
+        second.hide_set(False)
+        second.select_set(True)
+        first.select_set(False)
+        view_layer = bpy.context.view_layer
+        view_layer.objects.active = second
+
+        @restore_scene_state
+        def export():
+            first.location = (9.0, 9.0, 9.0)
+            first.hide_set(False)
+            second.hide_set(True)
+            first.select_set(True)
+            second.select_set(False)
+            view_layer.objects.active = first
+            scene.frame_start = 2
+            scene.frame_end = 9
+            scene.frame_set(3)
+            return "done"
+
+        self.assertEqual(export(), "done")
+        self.assertEqual(tuple(first.location), (1.0, 2.0, 3.0))
+        self.assertEqual(first.rotation_mode, "QUATERNION")
+        self.assertTrue(first.hide_get())
+        self.assertFalse(second.hide_get())
+        self.assertTrue(second.select_get())
+        self.assertFalse(first.select_get())
+        self.assertIs(view_layer.objects.active, second)
+        self.assertEqual(scene.frame_current, 7)
+        self.assertEqual(scene.frame_start, 1)
+        self.assertEqual(scene.frame_end, 50)
+
+        @restore_scene_state
+        def export_removes_object():
+            bpy.data.objects.remove(first, do_unlink=True)
+            return "removed"
+
+        self.assertEqual(export_removes_object(), "removed")
+        self.assertNotIn("SceneFirst", bpy.data.objects)
+        self.assertIs(view_layer.objects.active, second)
+
     def test_restore_scene_state_preserves_original_and_restores_independently(self):
         from types import SimpleNamespace
 

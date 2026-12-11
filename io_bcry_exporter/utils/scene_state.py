@@ -26,6 +26,13 @@ def _safe_print(message: str) -> None:
         pass
 
 
+def _object_alive(target) -> bool:
+    try:
+        return bool(target.name) or target.name == ""
+    except BaseException:  # noqa: BLE001 - removed objects raise ReferenceError
+        return False
+
+
 def _object_is_present(objects, target) -> bool:
     if target is None:
         return False
@@ -171,6 +178,9 @@ def restore_scene_state(function):
                 restoration_errors,
             )
             for object_index, state in enumerate(object_states):
+                if not _object_alive(state[0]):
+                    # The export removed the object; nothing is left to restore.
+                    continue
                 (
                     object_,
                     location,
