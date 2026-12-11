@@ -5859,6 +5859,35 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_h10_import_cgf_reports_bad_inputs(self):
+        import struct
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with self.assertRaises(FileNotFoundError) as context:
+                cryengine_import.import_cgf(root / "Missing.cgf")
+            self.assertIn("CGF file does not exist", str(context.exception))
+
+            truncated = root / "Truncated.cgf"
+            truncated.write_bytes(b"CrCh" + struct.pack("<II", 0x746, 0))
+            with self.assertRaises(RuntimeError) as context:
+                cryengine_import.import_cgf(truncated)
+            self.assertIn("Truncated", str(context.exception))
+
+            unsupported = root / "Old.cgf"
+            unsupported.write_bytes(b"CrCh" + struct.pack("<III", 0x999, 0, 16))
+            with self.assertRaises(RuntimeError) as context:
+                cryengine_import.import_cgf(unsupported)
+            self.assertIn("Unsupported CryEngine chunk format", str(context.exception))
+
+            empty_cga = root / "Empty.cga"
+            empty_cga.write_bytes(b"")
+            with self.assertRaises(RuntimeError):
+                cryengine_import.import_cgf(empty_cga)
+
     def test_h13_create_armature_keeps_hierarchy_and_heads(self):
         import json
 
