@@ -8594,6 +8594,38 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNotNone(mirrored_constraint)
         self.assertAlmostEqual(mirrored_constraint.influence, 0.7)
 
+    def test_e12_batch_check_only_leaves_source_untouched(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+
+            original_path = root / "session.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(original_path))
+            for name in ("BatchA", "BatchB"):
+                self._mesh(name)
+                bpy.ops.wm.save_as_mainfile(filepath=str(source / f"{name}.blend"))
+            bpy.ops.wm.save_as_mainfile(filepath=str(original_path))
+            before = {path.name for path in source.iterdir()}
+            self.assertEqual(before, {"BatchA.blend", "BatchB.blend"})
+
+            result = bpy.ops.bcry.batch_export(
+                "EXEC_DEFAULT",
+                source_dir=str(source),
+                output_dir=str(output),
+                check_only=True,
+                restore_original=True,
+                run_rc=False,
+            )
+            self.assertIn("FINISHED", result)
+            after = {path.name for path in source.iterdir()}
+            self.assertEqual(after, before)
+            self.assertFalse(output.exists())
+            self.assertEqual(bpy.data.filepath, str(original_path))
+
     def test_e09_batch_config_uses_saved_settings(self):
         from io_bcry_exporter.core.config import Configuration
         from io_bcry_exporter.operators.batch_ops import _export_config
