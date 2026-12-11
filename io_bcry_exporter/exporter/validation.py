@@ -16,6 +16,7 @@ from .. import utils
 from ..core.logger import bcPrint
 from ..utils.scene_state import _restore_step
 from .dae_animation import _action_fcurves
+from .materials import get_diffuse_texture, get_material_physic
 
 
 @dataclass(frozen=True)
@@ -196,6 +197,140 @@ def _check_object_transform(obj, issues):
         )
 
 
+# Physics tags the material exporter accepts; anything else is silently
+# coerced to physNone by get_material_parts, so the check must catch it.
+_VALID_MATERIAL_PHYSICS = (
+    "physDefault",
+    "physProxyNoDraw",
+    "physNoCollide",
+    "physObstruct",
+    "physNone",
+)
+
+
+def _check_material_name(obj, material, material_name, index, issues):
+    """Check a BCry `__` material name and give texture feedback.
+
+    Plain names are fine. `__` names are expected to follow the BCry
+    layout (group / index / subname / physics, or their short forms);
+    empty parts, a non-numeric index in full form, and unknown physics
+    tags are blocking because the exporter would silently mangle or
+    drop them. A material without a diffuse texture is a warning
+    (NoDraw proxy materials are exempt).
+    """
+    if "__" in material_name:
+        parts = material_name.split("__")
+        if len(parts) >= 4:
+            group, number, subname, physics = parts[0], parts[1], parts[2], parts[3]
+            problems = []
+            if not group.strip():
+                problems.append("empty export-node part")
+            if not number.isdigit():
+                problems.append(f"non-numeric material index {number!r}")
+            if not subname.strip():
+                problems.append("empty sub-material name")
+            if physics not in _VALID_MATERIAL_PHYSICS:
+                problems.append(f"unknown physics tag {physics!r}")
+            for problem in problems:
+                issues.append(
+                    ValidationIssue(
+                        "Material",
+                        obj.name,
+                        f"material slot {index} ({material_name!r}) has {problem}; "
+                        "expected '<node>__<index>__<name>__<phys*>'",
+                        blocking=True,
+                    )
+                )
+        elif len(parts) == 3:
+            # Short '<node>__<name>__<phys>' or '<node>__<index>__<name>'.
+            if parts[2] in _VALID_MATERIAL_PHYSICS:
+                if not parts[0].strip() or not parts[1].strip():
+                    issues.append(
+                        ValidationIssue(
+                            "Material",
+                            obj.name,
+                            f"material slot {index} ({material_name!r}) has an empty "
+                            "name part; expected '<node>__<name>__<phys*>'",
+                            blocking=True,
+                        )
+                    )
+            elif parts[1].isdigit():
+                if not parts[2].strip():
+                    issues.append(
+                        ValidationIssue(
+                            "Material",
+                            obj.name,
+                            f"material slot {index} ({material_name!r}) has an empty "
+                            "sub-material name part",
+                            blocking=True,
+                        )
+                    )
+            else:
+                issues.append(
+                    ValidationIssue(
+                        "Material",
+                        obj.name,
+                        f"material slot {index} ({material_name!r}) matches no BCry "
+                        "material name layout",
+                        blocking=True,
+                    )
+                )
+        elif len(parts) == 2:
+            # Numbered '<index>__<name>' or '<name>__<phys>' short forms.
+            first, second = parts
+            if second in _VALID_MATERIAL_PHYSICS:
+                if not first.strip():
+                    issues.append(
+                        ValidationIssue(
+                            "Material",
+                            obj.name,
+                            f"material slot {index} ({material_name!r}) has an empty "
+                            "material name part",
+                            blocking=True,
+                        )
+                    )
+            elif not first.isdigit():
+                issues.append(
+                    ValidationIssue(
+                        "Material",
+                        obj.name,
+                        f"material slot {index} ({material_name!r}) matches no BCry "
+                        "material name layout",
+                        blocking=True,
+                    )
+                )
+            elif not second.strip():
+                issues.append(
+                    ValidationIssue(
+                        "Material",
+                        obj.name,
+                        f"material slot {index} ({material_name!r}) has an empty "
+                        "sub-material name part",
+                        blocking=True,
+                    )
+                )
+
+    # Texture feedback: NoDraw proxies legitimately have no diffuse map.
+    # Objects without a node_tree attribute (test doubles) are skipped.
+    if (
+        hasattr(material, "node_tree")
+        and get_material_physic(material_name) != "physProxyNoDraw"
+    ):
+        try:
+            diffuse = get_diffuse_texture(material)
+        except Exception:  # noqa: BLE001 - validation must never raise
+            diffuse = None
+        if diffuse is None:
+            issues.append(
+                ValidationIssue(
+                    "Material",
+                    obj.name,
+                    f"material slot {index} ({material_name!r}) has no diffuse texture; "
+                    "the exporter will substitute the white engine texture",
+                )
+            )
+
+
 def _check_materials(obj, issues):
     material_slots = list(obj.material_slots or [])
     if not material_slots:
@@ -230,6 +365,9 @@ def _check_materials(obj, issues):
                     blocking=True,
                 )
             )
+            continue
+
+        _check_material_name(obj, slot.material, material_name, index, issues)
 
     mesh_data = getattr(obj, "data", None)
     polygons = getattr(mesh_data, "polygons", None) or []

@@ -3319,6 +3319,98 @@ class AuditFixTests(unittest.TestCase):
         with self.assertRaisesRegex(BCryException, "no exportable material"):
             exporter.get_material_slots_for_object(object_)
 
+    def test_b25_check_materials_validates_bcry_names_and_textures(self):
+        from io_bcry_exporter.exporter.validation import _check_materials
+
+        def check(material_name, material=None):
+            if material is None:
+                material = SimpleNamespace(name=material_name)
+            mesh = SimpleNamespace(
+                name="X",
+                material_slots=[SimpleNamespace(material=material)],
+                data=SimpleNamespace(polygons=[SimpleNamespace(material_index=0)]),
+            )
+            issues = []
+            _check_materials(mesh, issues)
+            return issues
+
+        blocking = [
+            "Hero__01__Body__physBogus",
+            "Hero__01____physDefault",
+            "__01__Body__physDefault",
+            "Hero__xx__Body__physDefault",
+            "Hero____physDefault",
+            "Hero__Body__physBogus",
+            "__physDefault",
+            "x__y",
+        ]
+        for name in blocking:
+            with self.subTest(name=name):
+                issues = check(name)
+                self.assertTrue(
+                    any(issue.blocking for issue in issues),
+                    f"{name!r}: {issues}",
+                )
+
+        clean = [
+            "Hero__01__Body__physDefault",
+            "Hero__01__Body",
+            "Hero__Body__physDefault",
+            "Body__physDefault",
+            "01__Body",
+            "PlainMaterial",
+        ]
+        for name in clean:
+            with self.subTest(name=name):
+                issues = check(name)
+                self.assertFalse(
+                    any(issue.blocking for issue in issues),
+                    f"{name!r}: {issues}",
+                )
+
+        # Real materials: missing diffuse is a warning, NoDraw is exempt,
+        # and a linked diffuse texture silences the warning.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            tmp = Path(temp_dir)
+            image = bpy.data.images.new("DiffTex", width=4, height=4, alpha=True)
+            image.filepath_raw = str(tmp / "diff.png")
+            image.file_format = "PNG"
+            image.save()
+
+            textured = bpy.data.materials.new("Hero__01__Body__physDefault")
+            textured.use_nodes = True
+            tree = textured.node_tree
+            bsdf = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+            node = tree.nodes.new("ShaderNodeTexImage")
+            node.image = image
+            tree.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
+            textured_issues = check(textured.name, textured)
+            self.assertFalse(any(issue.blocking for issue in textured_issues))
+            self.assertFalse(
+                any("no diffuse texture" in i.message for i in textured_issues),
+                f"{textured_issues}",
+            )
+
+            bare = bpy.data.materials.new("Hero__02__Body__physDefault")
+            bare.use_nodes = True
+            bare_issues = check(bare.name, bare)
+            self.assertTrue(
+                any(
+                    not issue.blocking and "no diffuse texture" in issue.message
+                    for issue in bare_issues
+                )
+            )
+
+            nodraw = bpy.data.materials.new("Hero__03__Body__physProxyNoDraw")
+            nodraw.use_nodes = True
+            nodraw_issues = check(nodraw.name, nodraw)
+            self.assertFalse(
+                any("no diffuse texture" in i.message for i in nodraw_issues),
+                f"{nodraw_issues}",
+            )
+
     def test_b16_check_materials_checks_material_index_and_name(self):
         from io_bcry_exporter.exporter.validation import _check_materials
 
@@ -7795,9 +7887,7 @@ class AuditFixTests(unittest.TestCase):
             props = extra.getElementsByTagName("properties")
             if not props:
                 return ""
-            return "".join(
-                n.data for n in props[0].childNodes if n.nodeType == 3
-            )
+            return "".join(n.data for n in props[0].childNodes if n.nodeType == 3)
 
         def props_dict(text):
             result = {}
@@ -7821,9 +7911,7 @@ class AuditFixTests(unittest.TestCase):
         obj["consrtaint_maxang"] = 1.2
         obj["not_a_udp"] = "ignore me"
 
-        extra = dae_geometry.CrytekDaeExporter._create_user_defined_property(
-            fake, obj
-        )
+        extra = dae_geometry.CrytekDaeExporter._create_user_defined_property(fake, obj)
         self.assertIsNotNone(extra)
         tech = extra.getElementsByTagName("technique")[0]
         self.assertEqual(tech.getAttribute("profile"), "CryEngine")
@@ -7841,9 +7929,7 @@ class AuditFixTests(unittest.TestCase):
         # No UDP keys -> no extra element at all.
         plain = self._mesh("PlainObj")
         self.assertIsNone(
-            dae_geometry.CrytekDaeExporter._create_user_defined_property(
-                fake, plain
-            )
+            dae_geometry.CrytekDaeExporter._create_user_defined_property(fake, plain)
         )
 
         # Line breaks in values are rejected instead of emitting broken key=value lines.
