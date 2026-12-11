@@ -5859,6 +5859,41 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_f03_quaternion_rotation_is_converted_to_euler(self):
+        import math
+        from xml.dom.minidom import Document
+
+        from mathutils import Quaternion
+
+        from io_bcry_exporter.exporter.dae_animation import (
+            CrytekDaeAnimationExporter,
+        )
+
+        obj = bpy.data.objects.new("QuatAnimSource", None)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+        obj.keyframe_insert(data_path="rotation_quaternion", frame=1)
+        obj.rotation_quaternion = Quaternion(
+            (math.cos(math.pi / 4), 0.0, 0.0, math.sin(math.pi / 4))
+        )
+        obj.keyframe_insert(data_path="rotation_quaternion", frame=10)
+
+        exporter = object.__new__(CrytekDaeAnimationExporter)
+        exporter._doc = Document()
+        try:
+            element = exporter._get_animation_rotation(obj, "Root", "Z", 1)
+            self.assertIsNotNone(element)
+            xml = element.toxml()
+            self.assertIn("rotation_quaternion_Z", xml)
+            self.assertIn("90.0", xml)
+        finally:
+            if obj.animation_data and obj.animation_data.action:
+                action = obj.animation_data.action
+                obj.animation_data.action = None
+                bpy.data.actions.remove(action)
+            bpy.data.objects.remove(obj, do_unlink=True)
+
     def test_i04_clean_file_keeps_fully_invalid_names(self):
         from io_bcry_exporter.utils import export_node
 

@@ -3,9 +3,11 @@
 # Purpose:     COLLADA skeletal animation tracks and timeline range compiler
 # ------------------------------------------------------------------------------
 
+import math
 import os
 
 import bpy
+from mathutils import Quaternion
 
 from .. import utils
 from ..core import exceptions
@@ -239,7 +241,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         return animation_element
 
     def _get_animation_rotation(self, object_, bone_name, axis, anim_id):
-        """Extracts rotation euler keys, converting radians to degrees."""
+        """Extracts rotation keys, converting quaternions to Euler degrees."""
         attribute_type = "rotation_euler"
         multiplier = utils.to_degrees
         target = "{!s}{!s}{!s}{!s}".format(bone_name, "/rotation_", axis, ".ANGLE")
@@ -247,6 +249,10 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         animation_element = self._get_animation_attribute(
             object_, axis, attribute_type, multiplier, target, anim_id
         )
+        if animation_element is None:
+            animation_element = self._get_quaternion_animation_rotation(
+                object_, bone_name, axis, anim_id
+            )
         return animation_element
 
     def _get_animation_attribute(
@@ -279,22 +285,77 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     sources["intangent"].extend([utils.frame_to_time(khlx), khly])
                     sources["outangent"].extend([utils.frame_to_time(khrx), khry])
 
-                animation_element = self._doc.createElement("animation")
-                animation_element.setAttribute("id", id_prefix)
+                return self._build_animation_element(
+                    id_prefix, source_prefix, target, sources
+                )
 
-                for type_, data in sources.items():
-                    anim_node = self._create_animation_node(type_, data, id_prefix)
-                    animation_element.appendChild(anim_node)
+    def _build_animation_element(self, id_prefix, source_prefix, target, sources):
+        """Create one COLLADA animation with its sources, sampler and channel."""
+        animation_element = self._doc.createElement("animation")
+        animation_element.setAttribute("id", id_prefix)
 
-                sampler = self._create_sampler(id_prefix, source_prefix)
-                channel = self._doc.createElement("channel")
-                channel.setAttribute("source", f"{source_prefix!s}-sampler")
-                channel.setAttribute("target", target)
+        for type_, data in sources.items():
+            anim_node = self._create_animation_node(type_, data, id_prefix)
+            animation_element.appendChild(anim_node)
 
-                animation_element.appendChild(sampler)
-                animation_element.appendChild(channel)
+        sampler = self._create_sampler(id_prefix, source_prefix)
+        channel = self._doc.createElement("channel")
+        channel.setAttribute("source", f"{source_prefix!s}-sampler")
+        channel.setAttribute("target", target)
 
-                return animation_element
+        animation_element.appendChild(sampler)
+        animation_element.appendChild(channel)
+        return animation_element
+
+    def _get_quaternion_animation_rotation(self, object_, bone_name, axis, anim_id):
+        """Sample quaternion curves and write the requested Euler axis."""
+        curves = {
+            curve.array_index: curve
+            for curve in _action_fcurves(object_.animation_data.action, object_)
+            if curve.data_path == "rotation_quaternion"
+        }
+        if not curves:
+            return None
+        frames = sorted(
+            {
+                point.co[0]
+                for curve in curves.values()
+                for point in curve.keyframe_points
+            }
+        )
+        if not frames:
+            return None
+
+        axis_index = AXES[axis]
+        sources = {
+            "input": [],
+            "output": [],
+            "interpolation": [],
+            "intangent": [],
+            "outangent": [],
+        }
+        for frame in frames:
+            quaternion = Quaternion(
+                (
+                    curves[0].evaluate(frame) if 0 in curves else 1.0,
+                    curves[1].evaluate(frame) if 1 in curves else 0.0,
+                    curves[2].evaluate(frame) if 2 in curves else 0.0,
+                    curves[3].evaluate(frame) if 3 in curves else 0.0,
+                )
+            )
+            value = math.degrees(quaternion.to_euler("XYZ")[axis_index])
+            time = utils.frame_to_time(frame)
+            sources["input"].append(time)
+            sources["output"].append(value)
+            sources["interpolation"].append("LINEAR")
+            sources["intangent"].extend([time, value])
+            sources["outangent"].extend([time, value])
+
+        id_prefix = f"{anim_id!s}-{object_.name!s}_rotation_quaternion_{axis!s}"
+        target = f"{bone_name!s}/rotation_{axis!s}.ANGLE"
+        return self._build_animation_element(
+            id_prefix, f"#{id_prefix}", target, sources
+        )
 
     def _create_animation_node(self, type_, data, id_prefix):
         """Assembles standard COLLADA sources representing animation curves."""

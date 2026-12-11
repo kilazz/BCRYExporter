@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **56** `[x]`, **45** `[~]`, **52** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **56** `[x]`, **46** `[~]`, **51** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 196 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 197 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -147,7 +147,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 
 - [x] **F01** **BLOCKER** *(animation `Config` now includes `export_check`; every consumed attribute is present and defaults safely; regression test asserts the config contract)* `BCRY_OT_export_animations.Config` missing `export_selected_nodes`, plus inherited required attrs (`apply_modifiers`, `custom_normals`, `include_material_textures`, `fix_weights`, `save_tiffs`, `legacy_rc`, `make_chrparams`, `make_cdf`, `make_layer`, `save_dae`, `convert_textures`, `generate_materials`, `is_animation_process`, `vcloth`, `use_f32`, `eight_weights`, `merge`, `export_check`, `game_dir`, `rc_path`, `texture_rc_path`, `run_in_profiler`, `save_dae`); check actual error sequence.
 - [x] **F02** **BLOCKER** Blender 5.2 `Action.fcurves` removed; slotted `Action.slots`, `layers`, channel bags; `_get_animation_attribute`, `_create_animation_node`, `_create_sampler`, `_export...` must read correct slot/channel. Both `.i_caf`, `.anm`, pose + object + armature + root + child.
-- [ ] **F03** `_get_animation_rotation` raw `rotation_euler`; `rotation_mode`, quaternion + axis-angle + euler order; visual keying; sampled evaluation; `Fix Bone Orientations`; parent-space + armature-space + world-space + pivot + scale + rest conversion.
+- [~] *(quaternion curves are sampled and written as Euler degrees when no Euler curve exists, so default quaternion bone animation is no longer empty; axis-angle keys, non-XYZ Euler order and visual keying still pending)* `_get_animation_rotation` raw `rotation_euler`; `rotation_mode`, quaternion + axis-angle + euler order; visual keying; sampled evaluation; `Fix Bone Orientations`; parent-space + armature-space + world-space + pivot + scale + rest conversion.
 - [ ] **F04** `_get_animation_location`, `_get_animation_scale`, transforms; output axis remapping + units; fakebones + process_animation + CryEngine expectations.
 - [ ] **F05** Sampling only existing keyframes per axis; output every frame where required; `step`; tangent conversion; interpolation `CONSTANT`, `LINEAR`, `BEZIER`; in/out slopes + infinities; `extrapolation`; keyframe `handle`, `handle_type`; time vs value; FPS.
 - [ ] **F06** `_export_library_animation_clips_and_animations`, clips + `Node_Start`, `Node_End`, `Node_Motion`, markers; custom range + scene range; `.anm`, `.i_caf`, `.caf`, `.cryasset`; `Motion` + `CAF` + `ANM`.
