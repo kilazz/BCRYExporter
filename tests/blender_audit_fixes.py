@@ -359,6 +359,37 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(shorter_coords[0].y, deltas[0][1])
         self.assertEqual(shorter_coords[1].y, deltas[1][1])
 
+    def test_b19_armature_discovery_nested_collections_and_modifier_only(self):
+        from io_bcry_exporter.exporter.validation import _armatures_for_export
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        nested = bpy.data.collections.new("NestedMeshes")
+        node.children.link(nested)
+        placeholder = bpy.data.objects.new("Placeholder", None)
+        node.objects.link(placeholder)
+
+        armature = self._armature("ModifierRig")
+        obj = self._mesh("NestedMesh")
+        for collection in list(obj.users_collection):
+            collection.objects.unlink(obj)
+        nested.objects.link(obj)
+        obj.parent = None
+        modifier = obj.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+
+        found = _armatures_for_export()
+        self.assertIn(armature, found)
+
+        obj.modifiers.remove(modifier)
+        self.assertNotIn(armature, _armatures_for_export())
+
+        armature_parent = self._armature("ParentRig")
+        obj.parent = armature_parent
+        self.assertIn(armature_parent, _armatures_for_export())
+
     def test_b15_object_transform_rejects_nan_and_infinite_components(self):
         from types import SimpleNamespace
 

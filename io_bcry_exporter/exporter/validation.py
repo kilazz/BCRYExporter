@@ -65,12 +65,26 @@ def _canonical_twist_bone_name(name):
 
 def _armatures_for_export(selected_only=False):
     armatures = set()
-    for group in utils.get_mesh_export_nodes(selected_only):
-        for obj in group.objects:
+
+    def visit_collection(collection):
+        for obj in collection.objects:
             if obj.type == "ARMATURE":
                 armatures.add(obj)
-            elif obj.type == "MESH" and obj.parent and obj.parent.type == "ARMATURE":
-                armatures.add(obj.parent)
+            elif obj.type == "MESH":
+                if obj.parent and obj.parent.type == "ARMATURE":
+                    armatures.add(obj.parent)
+                for modifier in obj.modifiers or []:
+                    if (
+                        modifier.type == "ARMATURE"
+                        and modifier.object
+                        and modifier.object.type == "ARMATURE"
+                    ):
+                        armatures.add(modifier.object)
+        for child in collection.children or []:
+            visit_collection(child)
+
+    for group in utils.get_mesh_export_nodes(selected_only):
+        visit_collection(group)
     return sorted(armatures, key=lambda item: item.name)
 
 
