@@ -432,6 +432,17 @@ class AuditFixTests(unittest.TestCase):
             )
         obj.data.vertices[0].co = original
 
+    def test_b20_check_close_vertices_rejects_invalid_threshold_types(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("Threshold")
+        for invalid in (None, "0.1", True, False, [], {}):
+            with self.subTest(threshold=invalid):
+                issues = []
+                _check_close_vertices(obj, invalid, 10, issues)
+                self.assertTrue(issues)
+                self.assertTrue(all(issue.blocking for issue in issues))
+
     def test_b18_armature_rest_keyed_and_nonfinite_scale(self):
         from io_bcry_exporter.exporter.validation import (
             _check_bones,

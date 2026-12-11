@@ -536,7 +536,11 @@ def _evaluated_mesh_findings(obj, threshold, max_pairs):
 
 
 def _check_close_vertices(obj, threshold, max_pairs, issues):
-    if not math.isfinite(threshold):
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not math.isfinite(threshold)
+    ):
         issues.append(
             ValidationIssue(
                 "Geometry",
