@@ -35,35 +35,31 @@ def _extension_config_path():
 
     Blender docs: add-ons must not write into their own directory;
     use bpy.utils.extension_path_user(__package__). That helper only
-    accepts an installed extension package (bl_ext.<repo>.<id>), so a
-    plain repo checkout falls back to the legacy CONFIG/scripts dir.
+    accepts an installed extension package (bl_ext.<repo>.<id>).
+    For a plain repo checkout (tests, development) build the same
+    user_default path by hand. There is one config path only.
     """
+    # __package__ here is "<extension>.core"; the extension package
+    # name is its parent (bl_ext.<repo>.<id> when installed).
+    extension_package = __package__.rpartition(".")[0] or __package__
     try:
-        # __package__ here is "<extension>.core"; the extension package
-        # name is its parent (bl_ext.<repo>.<id> when installed).
-        extension_package = __package__.rpartition(".")[0] or __package__
         return bpy.utils.extension_path_user(extension_package, path="", create=True)
     except (AttributeError, ValueError):
-        return bpy.utils.user_resource("CONFIG", path="scripts", create=True)
-
-
-_CONFIG_FILENAME = "bcry.json"
-
-
-def _legacy_config_filepath():
-    """Pre-2.0.0 config location (CONFIG/scripts). Read once for migration."""
-    try:
-        legacy_dir = bpy.utils.user_resource("CONFIG", path="scripts", create=True)
-    except (AttributeError, ValueError):
-        return ""
-    return os.path.join(legacy_dir, _CONFIG_FILENAME)
+        extension_id = extension_package.rpartition(".")[2] or extension_package
+        path = os.path.join(
+            bpy.utils.user_resource("EXTENSIONS"),
+            ".user",
+            "user_default",
+            extension_id,
+        )
+        os.makedirs(path, exist_ok=True)
+        return path
 
 
 class __Configuration:
     _CONFIG_FILENAME = "bcry.json"
     _CONFIG_PATH = _extension_config_path()
     _CONFIG_FILEPATH = os.path.join(_CONFIG_PATH, _CONFIG_FILENAME)
-    _LEGACY_CONFIG_FILEPATH = _legacy_config_filepath()
 
     # Dictionary containing all default configurable key-value pairs
     _DEFAULT_CONFIGURATION: ClassVar[dict[str, object]] = {
@@ -177,20 +173,14 @@ class __Configuration:
         return False
 
     def __load(self, current_configuration):
-        """Load validated persistent JSON; never deserialize legacy pickle data.
-
-        First load under the extension path migrates bcry.json from the
-        legacy CONFIG/scripts location (copy, never move/delete, so a
-        downgrade to 1.x still finds its settings).
-        """
+        """Load validated persistent JSON; never deserialize legacy pickle data."""
         new_configuration = {}
         new_configuration.update(self._DEFAULT_CONFIGURATION)
         new_configuration.update(current_configuration)
 
-        source_path = self._config_source_path()
-        if os.path.isfile(source_path):
+        if os.path.isfile(self._CONFIG_FILEPATH):
             try:
-                with open(source_path, encoding="utf-8") as f:
+                with open(self._CONFIG_FILEPATH, encoding="utf-8") as f:
                     loaded = json.load(f)
                 if not isinstance(loaded, dict):
                     raise TypeError("configuration root must be a JSON object")
@@ -202,48 +192,16 @@ class __Configuration:
                     if not _matches_default_type(value, default):
                         bcPrint(
                             f"[IO] Ignoring {key!r} with invalid type in "
-                            f"{source_path!r}.",
+                            f"{self._CONFIG_FILEPATH!r}.",
                             "warning",
                         )
                         continue
                     new_configuration[key] = value
                 bcPrint("Configuration file loaded.")
             except (OSError, ValueError, TypeError) as e:
-                bcPrint(f"[IO] Can not read {source_path!r}: {e}", "error")
+                bcPrint(f"[IO] Can not read {self._CONFIG_FILEPATH!r}: {e}", "error")
 
         return new_configuration
-
-    def _config_source_path(self):
-        """Path __load reads: primary path, else legacy path (migrated copy)."""
-        if os.path.isfile(self._CONFIG_FILEPATH):
-            return self._CONFIG_FILEPATH
-        legacy = self._LEGACY_CONFIG_FILEPATH
-        if legacy and legacy != self._CONFIG_FILEPATH and os.path.isfile(legacy):
-            if self._migrate_legacy_config(legacy):
-                return self._CONFIG_FILEPATH
-            return legacy
-        return self._CONFIG_FILEPATH
-
-    def _migrate_legacy_config(self, legacy_path):
-        """Copy legacy bcry.json to the extension config path (best effort).
-
-        Returns True on success. On failure the caller reads the legacy
-        file in place for this run (save() still writes to the new path).
-        """
-        try:
-            os.makedirs(self._CONFIG_PATH, exist_ok=True)
-            tmp_path = self._CONFIG_FILEPATH + ".tmp"
-            with (
-                open(legacy_path, encoding="utf-8") as src,
-                open(tmp_path, "w", encoding="utf-8") as dst,
-            ):
-                dst.write(src.read())
-            os.replace(tmp_path, self._CONFIG_FILEPATH)
-            bcPrint(f"Migrated configuration from {legacy_path!r}.")
-            return True
-        except OSError as e:
-            bcPrint(f"[IO] Can not migrate {legacy_path!r}: {e}", "warning")
-            return False
 
 
 # Singleton instance shared throughout the modules

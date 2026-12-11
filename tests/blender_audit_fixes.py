@@ -11078,61 +11078,49 @@ class AuditFixTests(unittest.TestCase):
                 ):
                     self.assertFalse(Configuration.save())
 
-    def test_i06_legacy_config_migrates_to_extension_path(self):
-        import json
+    def test_i06_extension_config_path_is_the_only_config_path(self):
         import tempfile
 
+        from io_bcry_exporter.core import config as config_module
         from io_bcry_exporter.core.config import Configuration
 
+        # No legacy path (CONFIG/scripts) and no migration helpers remain.
+        self.assertFalse(hasattr(Configuration, "_LEGACY_CONFIG_FILEPATH"))
+        self.assertFalse(hasattr(Configuration, "_migrate_legacy_config"))
+        self.assertFalse(hasattr(Configuration, "_config_source_path"))
+        self.assertFalse(hasattr(config_module, "_legacy_config_filepath"))
+
+        # Repo checkout (not an installed extension): the manual fallback
+        # must build the same user_default extension dir under the
+        # EXTENSIONS user resource, and create it.
         with tempfile.TemporaryDirectory() as temp_dir:
-            new_dir = Path(temp_dir) / "ext_user"
-            new_dir.mkdir()
-            new_path = new_dir / "bcry.json"
-            legacy_dir = Path(temp_dir) / "legacy"
-            legacy_dir.mkdir()
-            legacy_path = legacy_dir / "bcry.json"
-            legacy_text = json.dumps({"SAVE_DAE": True, "GAME_DIR": "C:/old"})
-            legacy_path.write_text(legacy_text, encoding="utf-8")
             with (
-                mock.patch.object(Configuration, "_CONFIG_PATH", str(new_dir)),
-                mock.patch.object(Configuration, "_CONFIG_FILEPATH", str(new_path)),
+                mock.patch.object(bpy.utils, "user_resource", return_value=temp_dir),
                 mock.patch.object(
-                    Configuration, "_LEGACY_CONFIG_FILEPATH", str(legacy_path)
+                    bpy.utils,
+                    "extension_path_user",
+                    side_effect=ValueError("not an extension"),
                 ),
             ):
-                loaded = Configuration._Configuration__load({})
-                self.assertIs(loaded["SAVE_DAE"], True)
-                self.assertEqual(loaded["GAME_DIR"], "C:/old")
-                # Migration copies the file; the legacy file stays in place.
-                self.assertEqual(new_path.read_text(encoding="utf-8"), legacy_text)
-                self.assertEqual(legacy_path.read_text(encoding="utf-8"), legacy_text)
+                path = config_module._extension_config_path()
+            expected = Path(temp_dir) / ".user" / "user_default" / "io_bcry_exporter"
+            self.assertEqual(Path(path), expected)
+            self.assertTrue(expected.is_dir())
+            self.assertEqual(
+                Path(Configuration._CONFIG_FILEPATH).parent.name,
+                "io_bcry_exporter",
+            )
 
-                # Existing new-path file wins over the legacy file.
-                new_path.write_text(
-                    json.dumps({"SAVE_DAE": False, "GAME_DIR": "C:/new"}),
-                    encoding="utf-8",
-                )
+        # No config file: defaults load and nothing is created.
+        with tempfile.TemporaryDirectory() as empty_dir:
+            empty_path = Path(empty_dir) / "bcry.json"
+            with (
+                mock.patch.object(Configuration, "_CONFIG_PATH", empty_dir),
+                mock.patch.object(Configuration, "_CONFIG_FILEPATH", str(empty_path)),
+            ):
                 loaded = Configuration._Configuration__load({})
-                self.assertIs(loaded["SAVE_DAE"], False)
-                self.assertEqual(loaded["GAME_DIR"], "C:/new")
-
-            # No legacy file and no new file: defaults, nothing created.
-            with tempfile.TemporaryDirectory() as empty_dir:
-                empty_path = Path(empty_dir) / "bcry.json"
-                with (
-                    mock.patch.object(Configuration, "_CONFIG_PATH", empty_dir),
-                    mock.patch.object(
-                        Configuration, "_CONFIG_FILEPATH", str(empty_path)
-                    ),
-                    mock.patch.object(
-                        Configuration,
-                        "_LEGACY_CONFIG_FILEPATH",
-                        str(Path(empty_dir) / "missing.json"),
-                    ),
-                ):
-                    loaded = Configuration._Configuration__load({})
-                    self.assertEqual(loaded["GAME_DIR"], "")
-                    self.assertFalse(empty_path.exists())
+                self.assertEqual(loaded["GAME_DIR"], "")
+                self.assertFalse(empty_path.exists())
 
 
 def main():
