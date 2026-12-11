@@ -5782,6 +5782,50 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i11_operator_contract_and_poll(self):
+        import inspect
+
+        from io_bcry_exporter import operators
+
+        operator_classes = {}
+        modules = [operators]
+        for name in dir(operators):
+            module = getattr(operators, name)
+            if inspect.ismodule(module):
+                modules.append(module)
+                for child_name in dir(module):
+                    child = getattr(module, child_name)
+                    if inspect.ismodule(child):
+                        modules.append(child)
+
+        for module in modules:
+            for value in vars(module).values():
+                if (
+                    isinstance(value, type)
+                    and issubclass(value, bpy.types.Operator)
+                    and value.__module__.startswith("io_bcry_exporter")
+                ):
+                    operator_classes.setdefault(value.bl_idname, value)
+
+        self.assertTrue(operator_classes)
+        seen = {}
+        for operator_class in operator_classes.values():
+            identifier = operator_class.bl_idname
+            self.assertTrue(identifier.startswith("bcry."), identifier)
+            self.assertTrue(operator_class.bl_label, identifier)
+            self.assertNotIn(identifier, seen, f"duplicate operator id: {identifier}")
+            seen[identifier] = operator_class
+            operator_suffix = identifier.split(".", 1)[1]
+            self.assertTrue(hasattr(bpy.ops.bcry, operator_suffix), identifier)
+            poll = getattr(operator_class, "poll", None)
+            if poll is None:
+                continue  # Blender supplies the default always-true poll
+            try:
+                allowed = poll(bpy.context)
+            except Exception as exc:  # noqa: BLE001 - report the operator
+                self.fail(f"{identifier}.poll raised {exc!r}")
+            self.assertIsInstance(allowed, bool, identifier)
+
     def test_i04_material_image_cache_tracks_file_changes(self):
         import os
         import tempfile
