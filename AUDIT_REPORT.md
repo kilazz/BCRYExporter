@@ -242,7 +242,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ### SuperArray
 
-- [ ] **J15** `_random_axis_value`, `min`, `max`, `positive`, `negative`, `distribution`, `nan`, inf, `min > max`, `0`, `count`, `seed`, per-stream seeds; generated random scale + rotation + offset + flip.
+- [~] *(non-finite or non-positive distribution values return 0 instead of producing NaN vertices, and inverted min/max ranges are swapped; regression covers inf, NaN, zero distribution and inverted bounds; full seed/parity matrix pending)* `_random_axis_value`, `min`, `max`, `positive`, `negative`, `distribution`, `nan`, inf, `min > max`, `0`, `count`, `seed`, per-stream seeds; generated random scale + rotation + offset + flip.
 - [ ] **J16** Pool mesh transforms `matrix_world`, pivot, origin + scale + rotation + translation + local rest; output `matrix_world=source0`; pool output space; source color + UV + material + per-corner + point + `BYTE_COLOR`; output name collisions + output collection + exception.
 - [ ] **J17** `copy_type`, `copy_distance`, `copy_distance_exact`, `copy_distance`, `spacing_bounds`, `spacing_pivot`, `spacing`, `count`, output span; original SuperArray semantic verification.
 - [ ] **J18** `_apply_rotation`, `base_rotation`, `incremental_rotation`, random rotation XYZ + order + `flip_x`, `flip_y`, `flip_z`, negative determinant + face reversal + `flip`, random `scale_min`, `scale_max`, `scale`, output mesh `update`, custom data; max cap.

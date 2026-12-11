@@ -5782,6 +5782,36 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j15_super_array_skips_non_finite_random_ranges(self):
+        import random
+
+        from io_bcry_exporter.operators.max_plugin_tools.super_array import (
+            _random_axis_value,
+        )
+
+        rng = random.Random(1)
+        enabled = (True, True, True)
+        disabled = (False, False, False)
+        self.assertEqual(
+            _random_axis_value(
+                rng, (0, 0, 0), (1, 1, 1), enabled, disabled, float("inf"), 0
+            ),
+            0.0,
+        )
+        self.assertEqual(
+            _random_axis_value(
+                rng, (0, 0, 0), (float("nan"), 1, 1), enabled, disabled, 1.0, 0
+            ),
+            0.0,
+        )
+        self.assertEqual(
+            _random_axis_value(rng, (0, 0, 0), (1, 1, 1), enabled, disabled, 0.0, 1),
+            0.0,
+        )
+        value = _random_axis_value(rng, (5, 0, 0), (0, 1, 1), enabled, disabled, 1.0, 0)
+        self.assertGreaterEqual(value, -5.0)
+        self.assertLessEqual(value, 5.0)
+
     def test_j02_j03_geom_decal_projects_mesh_and_uvs(self):
         target = self._mesh("DecalTargetJ", size=2.0)
         projector = self._mesh("DecalProjectorJ", size=1.0)

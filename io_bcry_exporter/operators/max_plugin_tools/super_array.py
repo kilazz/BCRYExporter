@@ -28,7 +28,15 @@ def _random_axis_value(rng, minimum, maximum, positive, negative, distribution, 
     invert = rng.getrandbits(1) == 0
     if not positive[axis] and not negative[axis]:
         return 0.0
-    value = (rand_float**distribution) * (maximum[axis] - minimum[axis]) + minimum[axis]
+    low = minimum[axis]
+    high = maximum[axis]
+    if not all(math.isfinite(value) for value in (low, high, distribution)):
+        return 0.0
+    if distribution <= 0.0:
+        return 0.0
+    if low > high:
+        low, high = high, low
+    value = (rand_float**distribution) * (high - low) + low
     if (negative[axis] and not positive[axis]) or (
         positive[axis] and negative[axis] and invert
     ):
