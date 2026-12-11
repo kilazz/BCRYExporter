@@ -8594,6 +8594,65 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNotNone(mirrored_constraint)
         self.assertAlmostEqual(mirrored_constraint.influence, 0.7)
 
+    def test_e11_batch_output_names_follow_subfolders_and_collisions(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        def fake_save(config):
+            target = Path(config.filepath)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("dae", encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            original_path = root / "session.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(original_path))
+            export_root = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_root)
+            for subfolder in ("sub1", "sub2"):
+                (source / subfolder).mkdir(parents=True)
+                mesh = self._mesh(f"Batch_{subfolder}")
+                mesh.data.materials.append(bpy.data.materials.new(f"Mat_{subfolder}"))
+                bpy.ops.object.select_all(action="DESELECT")
+                mesh.select_set(True)
+                bpy.context.view_layer.objects.active = mesh
+                bpy.ops.bcry.add_cry_export_node(
+                    "EXEC_DEFAULT", node_name=f"Same_{subfolder}", node_type="cgf"
+                )
+                bpy.ops.wm.save_as_mainfile(
+                    filepath=str(source / subfolder / "Same.blend")
+                )
+            bpy.ops.wm.save_as_mainfile(filepath=str(original_path))
+
+            with mock.patch.object(batch_ops.export, "save", fake_save):
+                first = bpy.ops.bcry.batch_export(
+                    "EXEC_DEFAULT",
+                    source_dir=str(source),
+                    output_dir=str(output),
+                    keep_subfolders=True,
+                    restore_original=True,
+                    run_rc=False,
+                )
+                self.assertIn("FINISHED", first)
+                self.assertTrue((output / "sub1" / "Same.dae").is_file())
+                self.assertTrue((output / "sub2" / "Same.dae").is_file())
+
+                second = bpy.ops.bcry.batch_export(
+                    "EXEC_DEFAULT",
+                    source_dir=str(source),
+                    output_dir=str(output),
+                    keep_subfolders=False,
+                    restore_original=True,
+                    run_rc=False,
+                )
+                self.assertIn("FINISHED", second)
+                report = (output / "batch_report.txt").read_text(encoding="utf-8")
+                self.assertIn("output collision", report)
+                self.assertEqual(bpy.data.filepath, str(original_path))
+
     def test_e12_batch_check_only_leaves_source_untouched(self):
         import tempfile
 

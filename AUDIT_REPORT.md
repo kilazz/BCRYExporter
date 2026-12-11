@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **57** `[x]`, **58** `[~]`, **38** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **57** `[x]`, **59** `[~]`, **37** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 209 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 210 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -137,7 +137,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] **E08** *(`//`, `~`, `.`, `..` resolve through `_resolve_path`; output equal to source is rejected outside check-only mode; remaining containment/case cases pending)* Blender `//`, `~`, `.`, `..`, empty `source` + `output`; `output=Path.cwd`; `bpy.path.abspath`; source==output; output nested source; `relative_to` case; source root.
 - [x] *(batch config now copies saved modifier, normals, F32, weights, VCloth, weight-fix, LumberYard, legacy RC, layer, CHRPARAMS, CDF, texture, material, TIFF and profiler settings; missing `INCLUDE_MATERIAL_TEXTURES` config key added; regression verifies propagation)* Batch `_export_config` incomplete/mismatched fields; `game_dir`; `rc_path`, `texture_rc_path`, `save_dae`, `disable_rc`, `make_layer`, `make_chrparams`, `make_cdf`, `convert_textures`, `generate_materials`, `include_material_textures`, `save_tiffs`, `run_in_profiler`, `is_animation_process`, `vcloth`, `fix_weights`, `custom_normals`, `use_f32`, `8weights`, `merge`, `selected`, `apply`; output `.dae`, RC target `.cgf/.chr/.skin`, `.cga`, `.anm`, `.i_caf`; material generation.
 - [ ] **E10** Batch `check_only` doesn't run `validate_scene` after original scene restore? per-file validation enough; `check_only` no output; `check_only` no pre-export script.
-- [ ] **E11** Batch output naming `.dae` vs requested CryEngine type; `_LODx`; `.chr`, `.skin`, `.cga`, `.anm`, `.i_caf`, `.morph`, `.morphs`; group node scanning.
+- [~] *(batch writes `<stem>.dae`, keeps subfolders when asked, and reports a collision for the same stem when subfolders are flattened; regression runs a real batch with a stubbed export step; the RC-produced `.chr`, `.skin`, `.cga`, `.anm`, `.i_caf` and `.morph` names still need a live Resource Compiler)* Batch output naming `.dae` vs requested CryEngine type; `_LODx`; `.chr`, `.skin`, `.cga`, `.anm`, `.i_caf`, `.morph`, `.morphs`; group node scanning.
 - [~] *(a check-only batch over real `.blend` files leaves the source folder and the output folder untouched, `.blend1` files are skipped and the original scene is reopened; export mode with RC sidecars still needs a live run)* `restore_original` output generated in source `.import.log`, `.blend1`, `.dae`, `.rcdone`; only original scene restored not scene source directory artifacts; output cleanup.
 - [x] **E13** *(batch operator no longer registers `UNDO`, since file loads and disk writes cannot be undone; comment documents why)* Batch `bl_options UNDO` can't undo `bpy.ops.wm.open_mainfile` + disk side effects; safety.
 
