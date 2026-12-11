@@ -898,7 +898,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             techcry.setAttribute("profile", "CryEngine")
             prop2 = self._doc.createElement("properties")
 
-            cryprops = self._doc.createTextNode(bone_phys)
+            cryprops = self._doc.createTextNode(f"phys_proxy={bone_phys}")
             prop2.appendChild(cryprops)
             techcry.appendChild(prop2)
             extra.appendChild(techcry)

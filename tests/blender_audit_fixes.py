@@ -7786,6 +7786,103 @@ class AuditFixTests(unittest.TestCase):
         self.assertIs(child_proxy.parent, src)
         assert_proxy_matches(child_proxy)
 
+    def test_d19_udp_roundtrip_object_and_bone_proxy(self):
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter import dae_geometry
+
+        def extra_text(extra):
+            props = extra.getElementsByTagName("properties")
+            if not props:
+                return ""
+            return "".join(
+                n.data for n in props[0].childNodes if n.nodeType == 3
+            )
+
+        def props_dict(text):
+            result = {}
+            for line in text.strip().splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    result[key.strip()] = value.strip()
+            return result
+
+        class Fake:
+            pass
+
+        fake = Fake()
+        fake._doc = Document()
+        obj = self._mesh("UDPHero")
+        obj["phys_proxy"] = "box"
+        obj["mass"] = 12.5
+        obj["colltype_player"] = True
+        obj["dynamic"] = "yes"
+        obj["entity"] = False
+        obj["consrtaint_maxang"] = 1.2
+        obj["not_a_udp"] = "ignore me"
+
+        extra = dae_geometry.CrytekDaeExporter._create_user_defined_property(
+            fake, obj
+        )
+        self.assertIsNotNone(extra)
+        tech = extra.getElementsByTagName("technique")[0]
+        self.assertEqual(tech.getAttribute("profile"), "CryEngine")
+        props = props_dict(extra_text(extra))
+        self.assertEqual(props["phys_proxy"], "box")
+        self.assertEqual(props["mass"], "12.5")
+        self.assertEqual(props["colltype_player"], "1")
+        self.assertEqual(props["dynamic"], "1")
+        self.assertEqual(props["entity"], "0")
+        # Legacy typo is normalized on output, unknown keys are dropped.
+        self.assertEqual(props["constraint_maxang"], "1.2")
+        self.assertNotIn("consrtaint_maxang", props)
+        self.assertNotIn("not_a_udp", props)
+
+        # No UDP keys -> no extra element at all.
+        plain = self._mesh("PlainObj")
+        self.assertIsNone(
+            dae_geometry.CrytekDaeExporter._create_user_defined_property(
+                fake, plain
+            )
+        )
+
+        # Line breaks in values are rejected instead of emitting broken key=value lines.
+        bad = self._mesh("BadObj")
+        bad["mass"] = "1" + chr(10) + "2"
+        with self.assertRaises(ValueError):
+            dae_geometry.CrytekDaeExporter._create_user_defined_property(fake, bad)
+
+        # Bone-level phys_proxy round-trips as phys_proxy=<type>.
+        arm_data = bpy.data.armatures.new("RigUDP")
+        arm = bpy.data.objects.new("RigUDPObj", arm_data)
+        bpy.context.collection.objects.link(arm)
+        bpy.ops.object.select_all(action="DESELECT")
+        arm.select_set(True)
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode="EDIT")
+        eb = arm_data.edit_bones.new("Spine")
+        eb.head = (0, 0, 0)
+        eb.tail = (0, 0, 1)
+        bpy.ops.object.mode_set(mode="POSE")
+        arm.pose.bones["Spine"]["phys_proxy"] = "capsule"
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        fake2 = Fake()
+        fake2._doc = Document()
+        bone_extra = dae_geometry.CrytekDaeExporter._create_physic_proxy_for_bone(
+            fake2, arm, arm_data.bones["Spine"]
+        )
+        self.assertIsNotNone(bone_extra)
+        self.assertEqual(props_dict(extra_text(bone_extra))["phys_proxy"], "capsule")
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        del arm.pose.bones["Spine"]["phys_proxy"]
+        self.assertIsNone(
+            dae_geometry.CrytekDaeExporter._create_physic_proxy_for_bone(
+                fake2, arm, arm_data.bones["Spine"]
+            )
+        )
+
     def test_b38_material_attributes_use_linked_principled_values(self):
         from xml.dom.minidom import Document
 
