@@ -1312,7 +1312,7 @@ class BCRY_OT_error_handler(bpy.types.Operator):
             row = col.split()
             row.label(text=line)
         col.split()
-        col.split(0.2)
+        col.split(factor=0.2)
 
 
 # Expose classes to operators/__init__.py dynamically

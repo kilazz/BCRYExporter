@@ -6481,6 +6481,53 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_error_handler_draw_uses_keyword_split_factor(self):
+        # Blender 5.2 requires UILayout.split(factor=...) as a keyword;
+        # a positional factor raises TypeError when the dialog draws.
+        from io_bcry_exporter.operators.export_ops import BCRY_OT_error_handler
+
+        class FakeLayout:
+            def __init__(self):
+                self.calls = []
+
+            def column(self):
+                return self
+
+            def label(self, text="", icon=None):
+                self.calls.append(("label", text))
+
+            def split(self, factor=0.5):
+                # Mirror Blender 5.2: positional factor is an error.
+                self.calls.append(("split", factor))
+                return self
+
+        # Patch split to reject positional use, like the real RNA binding.
+        real_split = FakeLayout.split
+
+        def strict_split(self, *args, factor=0.5):
+            if args:
+                raise TypeError(
+                    'UILayout.split(): required parameter "factor" '
+                    "to be a keyword argument!"
+                )
+            return real_split(self, factor=factor)
+
+        FakeLayout.split = strict_split
+
+        fake = SimpleNamespace(
+            layout=FakeLayout(),
+            bl_label="Error:",
+            message="No CryExportNode groups found in scene."
+            + chr(10)
+            + "Second line.",
+        )
+        BCRY_OT_error_handler.draw(fake, bpy.context)
+        splits = [call for call in fake.layout.calls if call[0] == "split"]
+        self.assertTrue(splits)
+        self.assertIn(("split", 0.2), fake.layout.calls)
+        labels = [call[1] for call in fake.layout.calls if call[0] == "label"]
+        self.assertIn("Second line.", labels)
+
     def test_f10_animation_export_clip_duration_and_channels(self):
         import tempfile
         import xml.etree.ElementTree as ET
