@@ -790,6 +790,52 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNone(unrelated.vertex_groups.get("_Bip01Nub"))
         self.assertIs(obj.parent, original_parent)
 
+    def test_d04_remove_unwanted_bones_rejects_influenced_without_changes(self):
+        armature = self._armature()
+        obj = self._mesh("RigMesh")
+        obj.modifiers.new("Armature", "ARMATURE").object = armature
+        unwanted = obj.vertex_groups.new(name="_Nub")
+        unwanted.add([0], 0.4, "REPLACE")
+        obj.vertex_groups.new(name="Keep").add([1], 0.6, "REPLACE")
+
+        bpy.ops.object.mode_set(mode="OBJECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = armature.data.edit_bones.new("_Nub")
+        bone.head = (0, 0, 0)
+        bone.tail = (0, 1, 0)
+        original_children = [child.name for child in bone.children]
+        original_parent = bone.parent.name if bone.parent else None
+        original_head = bone.head.copy()
+        original_tail = bone.tail.copy()
+        original_roll = bone.roll
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        with self.assertRaisesRegex(
+            RuntimeError, "Refusing to silently drop influence"
+        ):
+            bpy.ops.bcry.remove_unwanted_bones("EXEC_DEFAULT", remove_groups=True)
+
+        self.assertIn("_Nub", armature.data.bones)
+        self.assertIsNotNone(obj.vertex_groups.get("_Nub"))
+        self.assertIsNotNone(obj.vertex_groups.get("Keep"))
+        vertex_groups = obj.data.vertices[0].groups
+        self.assertTrue(any(group.group == unwanted.index for group in vertex_groups))
+        bpy.ops.object.mode_set(mode="EDIT")
+        check_bone = armature.data.edit_bones["_Nub"]
+        self.assertEqual(
+            [child.name for child in check_bone.children], original_children
+        )
+        self.assertEqual(
+            check_bone.parent.name if check_bone.parent else None, original_parent
+        )
+        self.assertEqual(check_bone.head, original_head)
+        self.assertEqual(check_bone.tail, original_tail)
+        self.assertEqual(check_bone.roll, original_roll)
+
     def test_d06_remove_unwanted_bones_cleans_armature_modifier_groups(self):
         armature = self._armature()
         obj = self._mesh("RigMesh")

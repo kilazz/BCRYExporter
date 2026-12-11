@@ -67,6 +67,25 @@ def _object_uses_armature(object_, armature):
     return False
 
 
+def _influenced_unwanted_groups(armature, unwanted):
+    influenced = []
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not _object_uses_armature(obj, armature):
+            continue
+        for name in unwanted:
+            group = obj.vertex_groups.get(name)
+            if group is None:
+                continue
+            group_index = group.index
+            if any(
+                vertex_group.group == group_index
+                for vertex in obj.data.vertices
+                for vertex_group in vertex.groups
+            ):
+                influenced.append(f"{obj.name}:{name}")
+    return influenced
+
+
 class BCRY_OT_helper_bones(bpy.types.Operator):
     """Select, deselect, hide or unhide CryEngine helper bones."""
 
@@ -175,6 +194,16 @@ class BCRY_OT_remove_unwanted_bones(bpy.types.Operator):
         if not unwanted:
             self.report({"INFO"}, "No unwanted bones found.")
             return {"FINISHED"}
+
+        influenced = _influenced_unwanted_groups(armature, unwanted)
+        if influenced:
+            message = (
+                "Refusing to silently drop influence; reassign, transfer, normalize, "
+                "or clear influence first. Influenced unwanted bones: "
+                + ", ".join(sorted(influenced)[:20])
+            )
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
 
         _enter_edit(armature)
         edit_bones = armature.data.edit_bones
