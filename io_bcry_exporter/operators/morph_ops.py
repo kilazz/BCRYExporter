@@ -238,19 +238,33 @@ class BCRY_OT_extract_morph(bpy.types.Operator):
         if base is None or base.type != "MESH" or not sources:
             self.report({"ERROR"}, "Select base mesh first, then morph meshes.")
             return {"CANCELLED"}
-        _ensure_shape_keys(base)
-        inverse = base.matrix_world.inverted()
+        keys = _ensure_shape_keys(base)
+        existing_names = {key.name for key in keys.key_blocks}
+        inverse = base.matrix_world.inverted_safe()
+        depsgraph = context.evaluated_depsgraph_get()
         added = 0
         for source in sources:
-            if len(source.data.vertices) != len(base.data.vertices):
+            source_data = source.data
+            if source.modifiers or source_data.shape_keys is not None:
+                evaluated = source.evaluated_get(depsgraph)
+                if evaluated is not None and evaluated.type == "MESH":
+                    source_data = evaluated.data
+            if len(source_data.vertices) != len(base.data.vertices):
                 self.report(
                     {"WARNING"},
                     f"Skipping '{source.name}': vertex count mismatch.",
                 )
                 continue
+            if source.name in existing_names:
+                self.report(
+                    {"WARNING"},
+                    f"Skipping '{source.name}': shape key already exists.",
+                )
+                continue
             key = base.shape_key_add(name=source.name, from_mix=False)
-            for index, vertex in enumerate(source.data.vertices):
+            for index, vertex in enumerate(source_data.vertices):
                 key.data[index].co = inverse @ (source.matrix_world @ vertex.co)
+            existing_names.add(key.name)
             added += 1
             if self.remove_source:
                 bpy.data.objects.remove(source, do_unlink=True)

@@ -5859,6 +5859,39 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_c10_extract_morph_skips_duplicate_names(self):
+        base = self._mesh("MorphBaseExtract")
+        source = self._mesh("MorphSourceExtract")
+        source.location = (1.0, 0.0, 0.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        base.select_set(True)
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = base
+
+        result = bpy.ops.bcry.extract_morph("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        keys = base.data.shape_keys.key_blocks
+        self.assertIn("MorphSourceExtract", keys)
+        extracted = keys["MorphSourceExtract"]
+        expected_offset = (
+            source.matrix_world.translation - base.matrix_world.translation
+        ).x
+        self.assertAlmostEqual(
+            extracted.data[0].co.x - base.data.vertices[0].co.x,
+            expected_offset,
+            places=4,
+        )
+
+        key_count = len(keys)
+        bpy.ops.object.select_all(action="DESELECT")
+        base.select_set(True)
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        second = bpy.ops.bcry.extract_morph("EXEC_DEFAULT")
+        self.assertIn("FINISHED", second)
+        self.assertEqual(len(base.data.shape_keys.key_blocks), key_count)
+        self.assertNotIn("MorphSourceExtract.001", base.data.shape_keys.key_blocks)
+
     def test_c11_pose_shape_ignores_existing_keys_and_rejects_name_clash(self):
         mesh_obj = self._mesh("PoseShapeMesh")
         armature = bpy.data.armatures.new("PoseRig")
