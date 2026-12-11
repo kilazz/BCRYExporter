@@ -157,8 +157,10 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         if self.prev_mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         mesh = self.obj.data
+        self.tangents_ready = False
         try:
             mesh.calc_tangents()
+            self.tangents_ready = True
         except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
             self.report({"WARNING"}, f"Need UV map for correct flow painting: {exc}")
         color_layer = _get_flow_layer(mesh)
@@ -187,7 +189,8 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
     def _finish(self, context):
         if self.prev_mode != "OBJECT":
             bpy.ops.object.mode_set(mode=self.prev_mode)
-        if self.obj and self.obj.data:
+        if getattr(self, "tangents_ready", False) and self.obj and self.obj.data:
+            self.tangents_ready = False
             with suppress(RuntimeError, ValueError, TypeError, AttributeError):
                 self.obj.data.free_tangents()
         _FLOW_PAINT_VIEWPORT.hide()
@@ -208,6 +211,8 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         self.last_hit = None
 
     def _paint_direction(self, context, hit_pos_world, brush_dir):
+        if not getattr(self, "tangents_ready", False):
+            return  # loop tangents are unavailable without a UV map
         mesh = self.obj.data
         color_layer = mesh.color_attributes.get(self.color_layer_name)
         if color_layer is None:
