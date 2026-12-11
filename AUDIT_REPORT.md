@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **58** `[x]`, **92** `[~]`, **3** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **58** `[x]`, **93** `[~]`, **2** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 232 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 233 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -177,7 +177,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [!] **G11** *(blocked: needs external CryEngine/RC or sample assets)* RC invocation `/source`, `/sourceroot`, `/targetroot`, `/platform`, `/refresh`, `/verbose`, `/threads`, `/vertexindexformat`, `/forceVCloth`, `/wait`, `rc_dir`, `cwd`, `env`, output root; run actual BCRY output inside CryEngine project; generated `.mtl`, `.cryasset`, `.chr`, `.skin`, `.cga`, `.cgf`, `.anm`, `.caf`. **[!] CryEngine validation.**
 - [~] *(normal-map detection now covers `_ddna`, `_ddn`, `normalmap`, `normal_map` and `bumpmap`; `.tif` passthrough, temp TIFF copies and DDS conversion still need live RC runs)* RC `.tif`, `.dds`, `_ddn`, `_ddna`, `_spec`, `_diff`, `_blender_normal`, green inversion; `is_normal_map` only `_ddn`, `_ddna`; source `.tif`, `.png`, `.jpg`, `.tga`, `.tiff`; packed + generated + relative + Unicode + collision; `convert_image_to_dds`.
 - [~] *(green inversion flips only the G channel and leaves R, B and A alone; normal maps are now detected from the image name or path with `_ddn`, `_ddna`, `normalmap`, `normal_map` and `bumpmap`, instead of `_ddn` only; the source image is copied first; regression covers detection and pixel inversion; byte and preview-image edge cases still need a live RC run)* `RCInstance._invert_green_channel_safe`, `pixels`, `numpy`, byte/float; `_ddn`, `_ddna`, `_blender_normal`; exporter re-export; source pixels; image `.copy`; preview pixels; source original not modify.
-- [ ] **G14** `generate_mtl_files`, `.mtl`, `PublicParams`, `Specular`, `Emissive`, `Shininess`, `Opacity`, `Diffuse`, `Shader`, `SurfaceType`, `GenMask`, `StringGenMask`, `MtlFlags`, `MatTemplate`, `MaterialLOD`, `Normal`, `Bumpmap`, `Specular`, `Detail`, `TexMod`, `Filter`, `Name`, `physProxyNoDraw`, `Nodraw`; CryEngine shader output; full matching.
+- [~] **G14** `generate_mtl_files` output verified field by field for a Principled material and a `physProxyNoDraw` proxy: parent/submaterial `MtlFlags`, `Shader` (`Illum` vs `Nodraw`), `Name`, `GenMask`/`StringGenMask`, empty `SurfaceType`/`MatTemplate`, `Diffuse`/`Specular`/`Emissive`/`Opacity`/`Shininess` from linked Principled values, Diffuse/Normal/Specular texture maps resolved by link, `PublicParams`, and an importer roundtrip through `_read_mtl`/`_create_blender_material`. The proxy gets the `Nodraw` shader and no texture maps. Actual CryEngine shader compilation still needs the engine/RC. *(regression-tested: full generated `.mtl` structure, texture resolution, Nodraw proxy, importer roundtrip)*
 - [~] *(a missing compiler binary raises the dedicated no-RC error, a non-zero exit reports the exact code, a timeout kills the process and reports the limit, and a missing process handle is reported; the regression spawns real short-lived Python processes; log verbosity and `.rcdone` contents still need a live run)* `RCInstance` errors + `bcPrint` + `logger`; secrets not printed; output verbosity; temporary logs; `.rcdone`; `.cryasset`.
 
 ---

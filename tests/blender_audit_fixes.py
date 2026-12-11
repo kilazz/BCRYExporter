@@ -6480,6 +6480,131 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_g14_mtl_generation_attributes_textures_and_roundtrip(self):
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        from io_bcry_exporter.exporter import materials as material_utils
+        from io_bcry_exporter.importer.cryengine_import import (
+            _create_blender_material,
+            _read_mtl,
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            tmp = Path(temp_dir)
+
+            def make_image(name):
+                img = bpy.data.images.new(name, width=4, height=4, alpha=False)
+                img.pixels = [1.0] * 4 * 4 * 4
+                img_path = tmp / (name + ".png")
+                img.filepath_raw = str(img_path)
+                img.filepath = str(img_path)
+                img.save()
+                return img
+
+            mat = bpy.data.materials.new("Hero__01__Body__physDefault")
+            mat.use_nodes = True
+            node_tree = mat.node_tree
+            bsdf = node_tree.nodes.get("Principled BSDF")
+            bsdf.inputs["Base Color"].default_value = (0.2, 0.4, 0.6, 1.0)
+            bsdf.inputs["Roughness"].default_value = 0.25
+            bsdf.inputs["Alpha"].default_value = 0.8
+            bsdf.inputs["Metallic"].default_value = 0.5
+            bsdf.inputs["Specular IOR Level"].default_value = 0.4
+            bsdf.inputs["Emission Color"].default_value = (1.0, 0.0, 0.0, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = 0.5
+
+            def tex_node(name, image, y):
+                node = node_tree.nodes.new("ShaderNodeTexImage")
+                node.name = name
+                node.image = image
+                node.location = (-600, y)
+                return node
+
+            diffuse_node = tex_node("HeroDiffuseNode", make_image("Hero_diffuse"), 200)
+            normal_node = tex_node("HeroNormalNode", make_image("Hero_ddn"), 0)
+            specular_node = tex_node("HeroSpecNode", make_image("Hero_specular"), -200)
+            node_tree.links.new(
+                diffuse_node.outputs["Color"], bsdf.inputs["Base Color"]
+            )
+            node_tree.links.new(normal_node.outputs["Color"], bsdf.inputs["Normal"])
+            node_tree.links.new(
+                specular_node.outputs["Color"], bsdf.inputs["Specular IOR Level"]
+            )
+
+            nodraw = bpy.data.materials.new("Proxy__01__Block__physProxyNoDraw")
+            nodraw.use_nodes = True
+
+            config = SimpleNamespace(
+                filepath=str(tmp / "Hero.dae"),
+                convert_textures=False,
+                include_material_textures=True,
+                export_selected_nodes=False,
+                game_dir=str(tmp) + os.sep,
+            )
+            materials_map = {
+                "Hero__01__Body__physDefault": mat,
+                "Proxy__01__Block__physProxyNoDraw": nodraw,
+            }
+            generated = material_utils.generate_mtl_files(
+                config, materials=materials_map
+            )
+            self.assertEqual(
+                sorted(Path(f).name for f in generated), ["Hero.mtl", "Proxy.mtl"]
+            )
+
+            hero_root = ET.parse(tmp / "Hero.mtl").getroot()
+            self.assertEqual(hero_root.tag, "Material")
+            self.assertEqual(hero_root.get("MtlFlags"), "524544")
+            subs = hero_root.find("SubMaterials")
+            self.assertIsNotNone(subs)
+            hero_mat = subs.find("Material")
+            self.assertEqual(hero_mat.get("Name"), "Body")
+            self.assertEqual(hero_mat.get("MtlFlags"), "524416")
+            self.assertEqual(hero_mat.get("Shader"), "Illum")
+            self.assertEqual(hero_mat.get("GenMask"), "60400000")
+            self.assertIn("%NORMAL_MAP%", hero_mat.get("StringGenMask"))
+            self.assertIn("%SPECULAR_MAP%", hero_mat.get("StringGenMask"))
+            self.assertIn("SUBSURFACE_SCATTERING", hero_mat.get("StringGenMask"))
+            self.assertEqual(hero_mat.get("SurfaceType"), "")
+            self.assertEqual(hero_mat.get("MatTemplate"), "")
+            for attr in ("Diffuse", "Specular", "Emissive", "Opacity", "Shininess"):
+                self.assertIn(attr, hero_mat.attrib, attr)
+            diffuse = [float(v) for v in hero_mat.get("Diffuse").split(",")]
+            self.assertAlmostEqual(diffuse[0], 0.2, places=3)
+            self.assertAlmostEqual(diffuse[1], 0.4, places=3)
+            self.assertAlmostEqual(diffuse[2], 0.6, places=3)
+            emissive = [float(v) for v in hero_mat.get("Emissive").split(",")]
+            self.assertAlmostEqual(emissive[0], 0.5, places=3)
+            self.assertGreater(float(hero_mat.get("Shininess")), 0.0)
+
+            textures = {
+                tex.get("Map"): tex.get("File")
+                for tex in hero_mat.find("Textures").findall("Texture")
+            }
+            self.assertEqual(textures.get("Diffuse"), "Hero_diffuse.dds")
+            self.assertEqual(textures.get("Normal"), "Hero_ddn.dds")
+            self.assertEqual(textures.get("Specular"), "Hero_specular.dds")
+
+            public_params = hero_mat.find("PublicParams")
+            self.assertIsNotNone(public_params)
+            self.assertEqual(public_params.get("EmittanceMapGamma"), "1")
+
+            proxy_root = ET.parse(tmp / "Proxy.mtl").getroot()
+            proxy_mat = proxy_root.find("SubMaterials").find("Material")
+            self.assertEqual(proxy_mat.get("Shader"), "Nodraw")
+            proxy_textures = proxy_mat.find("Textures")
+            self.assertEqual(len(proxy_textures.findall("Texture")), 0)
+
+            # Roundtrip: the importer reads back the generated file.
+            imported = _read_mtl(tmp / "Hero.mtl")
+            names = {definition["name"] for definition in imported}
+            self.assertIn("Body", names)
+            body_def = next(d for d in imported if d["name"] == "Body")
+            created = _create_blender_material(body_def, tmp / "Hero.mtl", (tmp,))
+            self.assertIsNotNone(created)
+            self.assertEqual(created.name, "Body")
+
     def test_f11_fakebones_keyframes_idempotent_and_cleanup(self):
         from io_bcry_exporter.exporter.dae_animation import _action_fcurves
         from io_bcry_exporter.utils.armature import (
