@@ -231,6 +231,11 @@ def _create_blender_materials(mtl_path, search_roots=()):
     ]
 
 
+def _normalized_texture_map(map_name):
+    """Normalize `Normal Map`, `normal_map` and `Bumpmap` to one key."""
+    return re.sub(r"[\s_-]+", "", (map_name or "").casefold())
+
+
 def _create_blender_material(definition, mtl_path, search_roots):
     material = bpy.data.materials.new(definition["name"])
     material.diffuse_color = (*definition["diffuse"], definition["opacity"])
@@ -273,13 +278,18 @@ def _create_blender_material(definition, mtl_path, search_roots):
         texture_path = _resolve_material_texture(reference, mtl_path, search_roots)
         if texture_path is None:
             continue
-        normalized_map = map_name.casefold().replace("_", "")
+        normalized_map = _normalized_texture_map(map_name)
         color_space = (
             "sRGB"
             if normalized_map in ("diffuse", "emissive", "emittance")
             else "Non-Color"
         )
-        is_normal_map = normalized_map in ("bumpmap", "normalmap", "normal")
+        reference_key = reference.casefold()
+        is_normal_map = (
+            normalized_map in ("bumpmap", "normalmap", "normal")
+            or "_ddn" in reference_key
+            or "_ddna" in reference_key
+        )
         try:
             if is_normal_map:
                 # CryEngine `_ddn`/`_ddna` normal maps use DirectX (Y-down)
@@ -786,9 +796,15 @@ def _read_mtl(mtl_path):
         definitions.append(
             {
                 "name": name,
-                "diffuse": _parse_mtl_color(element.get("Diffuse"), (0.8, 0.8, 0.8)),
-                "specular": _parse_mtl_color(element.get("Specular"), (0.5, 0.5, 0.5)),
-                "emissive": _parse_mtl_color(element.get("Emissive"), (0.0, 0.0, 0.0)),
+                "diffuse": _parse_mtl_color(
+                    element.get("Diffuse"), (0.8, 0.8, 0.8), f"{name}.Diffuse"
+                ),
+                "specular": _parse_mtl_color(
+                    element.get("Specular"), (0.5, 0.5, 0.5), f"{name}.Specular"
+                ),
+                "emissive": _parse_mtl_color(
+                    element.get("Emissive"), (0.0, 0.0, 0.0), f"{name}.Emissive"
+                ),
                 "opacity": _parse_mtl_float(
                     element.get("Opacity", "1"),
                     1.0,
@@ -835,16 +851,17 @@ def _read_mtl(mtl_path):
     return definitions
 
 
-def _parse_mtl_color(value, default):
+def _parse_mtl_color(value, default, context=""):
+    label = f" for {context}" if context else ""
     if not value:
         return default
     try:
         components = tuple(float(component) for component in value.split(","))
     except ValueError:
-        LOGGER.warning("Invalid material color value: %s", value)
+        LOGGER.warning("Invalid material color value%s: %s", label, value)
         return default
     if len(components) != 3 or not all(math.isfinite(c) for c in components):
-        LOGGER.warning("Invalid material color value: %s", value)
+        LOGGER.warning("Invalid material color value%s: %s", label, value)
         return default
     return tuple(max(0.0, min(component, 1.0)) for component in components)
 

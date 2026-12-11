@@ -5744,6 +5744,24 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_h06_h08_mtl_numbers_and_normal_map_aliases(self):
+        from io_bcry_exporter.importer.cryengine_import import (
+            _normalized_texture_map,
+            _parse_mtl_color,
+        )
+
+        self.assertEqual(_normalized_texture_map("Normal Map"), "normalmap")
+        self.assertEqual(_normalized_texture_map("normal_map"), "normalmap")
+        self.assertEqual(_normalized_texture_map("Bumpmap"), "bumpmap")
+        self.assertEqual(_normalized_texture_map("Base Color"), "basecolor")
+
+        self.assertEqual(
+            _parse_mtl_color("nan,0,0", (1.0, 1.0, 1.0), "X.Diffuse"),
+            (1.0, 1.0, 1.0),
+        )
+        self.assertEqual(_parse_mtl_color("2,0.5,-1", (0.0, 0.0, 0.0)), (1.0, 0.5, 0.0))
+        self.assertEqual(_parse_mtl_color("bad", (0.2, 0.2, 0.2)), (0.2, 0.2, 0.2))
+
     def test_h07_mtl_raw_attributes_survive_import(self):
         import tempfile
 
