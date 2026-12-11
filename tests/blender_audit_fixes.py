@@ -300,6 +300,104 @@ class AuditFixTests(unittest.TestCase):
         _check_bones(armature, issues)
         self.assertFalse(any("weapon bone" in issue.message for issue in issues))
 
+    def test_weapon_bone_name_aliases(self):
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        aliases = (
+            "weapon_bone",
+            "Weapon Bone",
+            "weapon bone",
+            "Weapon_Bone",
+            "WEAPON_BONE",
+        )
+        for index, alias in enumerate(aliases):
+            with self.subTest(alias=alias):
+                armature = self._armature(f"Rig_{index}")
+                bpy.ops.object.mode_set(mode="EDIT")
+                weapon = armature.data.edit_bones.new(alias)
+                weapon.tail = (0, 1, 0)
+                child = armature.data.edit_bones.new("Child")
+                child.head = (0.5, 0, 0)
+                child.tail = (0.5, 1, 0)
+                child.parent = weapon
+                bpy.ops.object.mode_set(mode="OBJECT")
+
+                issues = []
+                _check_bones(armature, issues)
+                self.assertTrue(
+                    any(
+                        f"weapon bone '{alias}' has children" in issue.message
+                        for issue in issues
+                    )
+                )
+
+    def test_weapon_bone_child_bone_unlink_and_recheck(self):
+        armature = self._armature("Rig")
+        bpy.ops.object.mode_set(mode="EDIT")
+        weapon = armature.data.edit_bones.new("weapon_bone")
+        weapon.head = (0, 0, 0)
+        weapon.tail = (0, 1, 0)
+        child = armature.data.edit_bones.new("Child")
+        child.head = (0.5, 0, 0)
+        child.tail = (0.5, 1, 0)
+        child.parent = weapon
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(any("weapon bone" in issue.message for issue in issues))
+        issues = []
+        _check_bones(armature, issues, unlink_weapon_bone_children=True)
+        self.assertIsNone(armature.data.bones["Child"].parent)
+        issues = []
+        _check_bones(armature, issues)
+        self.assertFalse(any("weapon bone" in issue.message for issue in issues))
+
+    def test_weapon_bone_child_bone_unlink_preserves_rest_and_pose(self):
+        armature = self._armature("Rig")
+        bpy.ops.object.mode_set(mode="EDIT")
+        weapon = armature.data.edit_bones.new("weapon_bone")
+        weapon.head = (0, 0, 0)
+        weapon.tail = (0, 1, 0)
+        child = armature.data.edit_bones.new("Child")
+        child.head = (0.3, 0.1, 0.4)
+        child.tail = (0.6, 1.2, 0.5)
+        child.roll = 0.3
+        child.parent = weapon
+        child.use_connect = False
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        pose_weapon = armature.pose.bones["weapon_bone"]
+        pose_weapon.location = (0.1, 0.2, 0.3)
+        pose_weapon.rotation_euler = (0.2, 0.1, 0.4)
+        pose_child = armature.pose.bones["Child"]
+        pose_child.rotation_mode = "XYZ"
+        pose_child.location = (0.4, 0.1, 0.2)
+        pose_child.rotation_euler = (0.3, 0.2, 0.1)
+        pose_child.scale = (1.05, 0.9, 1.1)
+        bpy.context.view_layer.update()
+        rest_before = armature.data.bones["Child"].matrix_local.copy()
+        pose_before = pose_child.matrix.copy()
+
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        _check_bones(armature, [], unlink_weapon_bone_children=True)
+        bpy.context.view_layer.update()
+        self.assertIsNone(armature.data.bones["Child"].parent)
+
+        rest_after = armature.data.bones["Child"].matrix_local
+        pose_after = pose_child.matrix
+        for row in range(4):
+            for col in range(4):
+                self.assertAlmostEqual(
+                    rest_after[row][col], rest_before[row][col], places=4
+                )
+                self.assertAlmostEqual(
+                    pose_after[row][col], pose_before[row][col], places=4
+                )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

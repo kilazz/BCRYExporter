@@ -40,6 +40,9 @@ class BCRY_OT_export_check(bpy.types.Operator):
     check_bones: BoolProperty(name="Check Bones", default=True)
     fix_twist_parents: BoolProperty(name="Reparent Twist Bones", default=False)
     unlink_weapon_children: BoolProperty(
+        name="Unlink Weapon Bone Attachments", default=False
+    )
+    unlink_weapon_bone_children: BoolProperty(
         name="Unlink Weapon Bone Children", default=False
     )
     selected_only: BoolProperty(name="Selected Export Nodes Only", default=False)
@@ -58,6 +61,7 @@ class BCRY_OT_export_check(bpy.types.Operator):
             check_bones=self.check_bones,
             fix_twist_parents=self.fix_twist_parents,
             unlink_weapon_children=self.unlink_weapon_children,
+            unlink_weapon_bone_children=self.unlink_weapon_bone_children,
             selected_only=self.selected_only,
         )
         for issue in issues:
