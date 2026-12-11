@@ -45,14 +45,13 @@ Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` laye
 
 The package is a Blender **Extension** (`blender_manifest.toml`, id `io_bcry_exporter`). All metadata lives in the manifest; there is no `bl_info` dict. A legacy add-on install is not supported.
 
-Build the extension ZIP:
+Build the extension ZIP (plain Python, no Blender needed):
 
 ```sh
-cd io_bcry_exporter
-blender --command extension build
+python scripts/build_extension.py --clean --validate
 ```
 
-This writes `io_bcry_exporter-2.0.0.zip`. Validate the source folder with `cd io_bcry_exporter && blender --command extension validate`, or a built package with `blender --command extension validate io_bcry_exporter-2.0.0.zip`.
+This writes `dist/io_bcry_exporter-<version>.zip` with the manifest at the zip root. `--validate` also runs `blender --command extension validate` on the built zip when Blender is on PATH (use `--blender <path>` otherwise). Validate the source folder with `cd io_bcry_exporter && blender --command extension validate`, or a built package with `blender --command extension validate dist/io_bcry_exporter-<version>.zip`.
 
 1. Download the repository ZIP or the built extension ZIP.
 2. Blender: **Edit → Preferences → Extensions → Install from Disk…**, select the extension ZIP, enable **BCRY Exporter**.
@@ -91,9 +90,10 @@ blender -b --factory-startup --python tests/blender_export_check.py
 blender -b --factory-startup --python tests/blender_max_plugin_tools.py
 blender -b --factory-startup --python tests/blender_cryengine_import.py
 blender -b --factory-startup --python tests/blender_cryengine_rc.py
+python -m pytest tests/test_build_extension.py -q
 python -m ruff check .
 python -m ruff format --check .
-python -m compileall io_bcry_exporter tests
+python -m compileall io_bcry_exporter tests scripts
 cd io_bcry_exporter && blender --command extension validate
 ```
 

@@ -4,6 +4,7 @@ __pycache__/
 */.idea/*
 */.vscode/
 *.7z
+dist/
 *.code-workspace
 *.blend1
 *.ruff_cache/
