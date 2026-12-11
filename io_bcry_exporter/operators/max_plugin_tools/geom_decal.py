@@ -24,7 +24,9 @@ def _apply_modifier(obj, name):
         selected_objects=[obj],
         selected_editable_objects=[obj],
     ):
-        bpy.ops.object.modifier_apply(modifier=name)
+        result = bpy.ops.object.modifier_apply(modifier=name)
+    if "FINISHED" not in result:
+        raise RuntimeError(f"Could not apply modifier '{name}' to '{obj.name}'.")
 
 
 def _create_temp_projector(projector, projection_size):
@@ -76,14 +78,15 @@ def _filter_by_angle(obj, projector, angle_cutoff):
     else:
         proj_z_world = Vector((0.0, 0.0, 1.0))
     cos_cutoff = math.cos(math.radians(max(0.0, min(90.0, angle_cutoff))))
-    obj_world_3x3 = obj.matrix_world.to_3x3()
+    # Normals transform with the inverse transpose, not with the matrix itself.
+    obj_normal_3x3 = obj.matrix_world.inverted_safe().transposed().to_3x3()
 
     bm = bmesh.new()
     try:
         bm.from_mesh(obj.data)
         faces_to_delete = []
         for face in bm.faces:
-            face_normal_world = (obj_world_3x3 @ face.normal).normalized()
+            face_normal_world = (obj_normal_3x3 @ face.normal).normalized()
             if face_normal_world.dot(proj_z_world) < cos_cutoff:
                 faces_to_delete.append(face)
         if faces_to_delete:
@@ -229,6 +232,10 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
                 bool_mod.object = projection_obj
                 bool_mod.solver = "EXACT"
                 _apply_modifier(output_obj, bool_mod.name)
+                if not output_mesh.polygons:
+                    raise RuntimeError(
+                        f"Boolean projection produced no geometry for '{target.name}'."
+                    )
 
                 _filter_by_angle(
                     output_obj, projection_obj, self.projection_anglecutoff

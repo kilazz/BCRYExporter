@@ -220,8 +220,8 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 ### GeomDecal
 
 - [x] *(projector visibility restored on success and failure; created outputs and their meshes removed on failure; original selection and active object restored on failure; regression covers success + injected failure)* Original projector `hide_viewport`, `hide_render`, selection + active not restored; original projector remains hidden; partial outputs on exception.
-- [ ] **J02** `_reproject_uvs` local bbox vs `matrix_world`, scale, `projection_size`, `use_projection_size`, `_create_temp_projector`, `proj_min`, `proj_max`, `size_x`, `size_y`, tiling + offset + rotation + asymmetric + translated + nonuniform.
-- [ ] **J03** `_filter_by_angle` normal inverse-transpose + reflection + projector scaling + `proj_z_world` + side + order; `_apply_modifier` return `CANCELLED` + empty output; `mesh_push`, `mesh_matid` `1` vs `0`, material assignment; output normals + UV.
+- [~] *(UV projection runs in projector space with local bounds and is covered by an end-to-end decal test; tiling/offset/rotation/asymmetric cases still pending)* `_reproject_uvs` local bbox vs `matrix_world`, scale, `projection_size`, `use_projection_size`, `_create_temp_projector`, `proj_min`, `proj_max`, `size_x`, `size_y`, tiling + offset + rotation + asymmetric + translated + nonuniform.
+- [~] *(face filtering now uses the inverse-transpose normal matrix; a failed modifier apply and an empty Boolean result raise instead of producing an empty decal; end-to-end decal test covers the normal path)* `_filter_by_angle` normal inverse-transpose + reflection + projector scaling + `proj_z_world` + side + order; `_apply_modifier` return `CANCELLED` + empty output; `mesh_push`, `mesh_matid` `1` vs `0`, material assignment; output normals + UV.
 - [ ] **J04** `_get...`, temporary projector + mesh + modifier cleanup + output on failure; original Boolean + attributes + custom normals.
 
 ### FlowPaint

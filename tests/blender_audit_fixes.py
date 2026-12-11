@@ -5782,6 +5782,36 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j02_j03_geom_decal_projects_mesh_and_uvs(self):
+        target = self._mesh("DecalTargetJ", size=2.0)
+        projector = self._mesh("DecalProjectorJ", size=1.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        target.select_set(True)
+        projector.select_set(True)
+        bpy.context.view_layer.objects.active = projector
+
+        output = None
+        try:
+            result = bpy.ops.bcry.geom_decal(
+                "EXEC_DEFAULT",
+                mesh_push=0.0,
+                uv_reproject=True,
+                projection_anglecutoff=90.0,
+            )
+            self.assertIn("FINISHED", result)
+            output = bpy.data.objects.get("GeomDecal")
+            self.assertIsNotNone(output)
+            self.assertGreater(len(output.data.polygons), 0)
+            self.assertIsNotNone(output.data.uv_layers.active)
+            self.assertFalse(projector.hide_viewport)
+            self.assertFalse(projector.hide_render)
+        finally:
+            if output is not None:
+                output_mesh = output.data
+                bpy.data.objects.remove(output, do_unlink=True)
+                if output_mesh.users == 0:
+                    bpy.data.meshes.remove(output_mesh)
+
     def test_i13_super_array_rejects_zero_distance(self):
         obj = self._mesh("SuperArraySource")
         bpy.ops.object.select_all(action="DESELECT")
