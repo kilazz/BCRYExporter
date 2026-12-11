@@ -1069,28 +1069,53 @@ class BCRY_OT_create_decal(bpy.types.Operator):
 
     def execute(self, context):
         """Compatibility wrapper around GeomDecal without UV reprojection."""
-        projector = context.active_object
-        selected_objs = [obj for obj in context.selected_objects if obj != projector]
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
 
-        if not projector or projector.type != "MESH":
-            self.report({"ERROR"}, "Active object must be a Mesh projector box (cube).")
-            return {"CANCELLED"}
-        if not selected_objs or selected_objs[0].type != "MESH":
-            self.report(
-                {"ERROR"},
+        projector = context.active_object
+        if projector is None or projector.type != "MESH" or projector.data is None:
+            return _report_operator_cancelled(
+                self, "Active object must be a Mesh projector box (cube)."
+            )
+
+        selected_objs = [
+            obj
+            for obj in context.selected_objects
+            if obj is not None and obj != projector
+        ]
+        if not selected_objs or any(obj.type != "MESH" for obj in selected_objs):
+            return _report_operator_cancelled(
+                self,
                 "Select the target surface mesh object first, then select your projector box.",
             )
-            return {"CANCELLED"}
 
-        return bpy.ops.bcry.geom_decal(
-            projection_anglecutoff=self.projection_anglecutoff,
-            mesh_push=self.push_offset,
-            mesh_matid=self.material_index,
-            uv_reproject=False,
-            output_name=f"Decal_{selected_objs[0].name}",
-            node_pool_from_selection=False,
-            use_projection_size=False,
-        )
+        target = selected_objs[0]
+        if target.data is None:
+            return _report_operator_cancelled(self, "Target mesh has no data.")
+
+        try:
+            result = bpy.ops.bcry.geom_decal(
+                projection_anglecutoff=self.projection_anglecutoff,
+                mesh_push=self.push_offset,
+                mesh_matid=self.material_index,
+                uv_reproject=False,
+                output_name=f"Decal_{target.name}",
+                node_pool_from_selection=False,
+                use_projection_size=False,
+            )
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
+        return _check_wrapper_result(self, result, "Create Decal")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)

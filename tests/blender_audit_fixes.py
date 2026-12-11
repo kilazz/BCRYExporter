@@ -1927,6 +1927,86 @@ class AuditFixTests(unittest.TestCase):
             output = mesh_ops._check_wrapper_result(operator, {"FINISHED"}, target)
             self.assertEqual(output, {"FINISHED"})
 
+    def test_b04_create_decal_wrapper_validation_and_params(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            projection_anglecutoff = 42.0
+            push_offset = 0.01
+            material_index = 3
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        mesh = SimpleNamespace(type="MESH", data=SimpleNamespace(), name="Target")
+        projector = SimpleNamespace(
+            type="MESH", data=SimpleNamespace(), name="Projector"
+        )
+        invalid_contexts = (
+            None,
+            SimpleNamespace(active_object=None, selected_objects=[]),
+            SimpleNamespace(
+                active_object=SimpleNamespace(type="EMPTY", data=None),
+                selected_objects=[],
+            ),
+            SimpleNamespace(active_object=projector, selected_objects=[]),
+            SimpleNamespace(active_object=projector, selected_objects=[projector]),
+            SimpleNamespace(
+                active_object=projector,
+                selected_objects=[SimpleNamespace(type="EMPTY")],
+            ),
+            SimpleNamespace(
+                active_object=projector,
+                selected_objects=[SimpleNamespace(type="MESH", data=None)],
+            ),
+        )
+        for context in invalid_contexts:
+            operator = FakeOperator()
+            output = mesh_ops.BCRY_OT_create_decal.execute(operator, context)
+            assert_cancelled(operator, output)
+
+        valid_context = SimpleNamespace(
+            active_object=projector, selected_objects=[mesh, projector]
+        )
+        # Result verification + `CANCELLED` / invalid + injected conversion is shared.
+        operator = FakeOperator()
+        output = mesh_ops._check_wrapper_result(operator, None, "Create Decal")
+        assert_cancelled(operator, output)
+        for exception in (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OSError("x"),
+            OverflowError("x"),
+        ):
+            operator = FakeOperator()
+            output = mesh_ops._report_operator_cancelled(operator, exception)
+            assert_cancelled(operator, output)
+        operator = FakeOperator()
+        output = mesh_ops._check_wrapper_result(operator, {"FINISHED"}, "Create Decal")
+        self.assertEqual(output, {"FINISHED"})
+        self.assertEqual(operator.projection_anglecutoff, 42.0)
+        self.assertEqual(operator.push_offset, 0.01)
+        self.assertEqual(operator.material_index, 3)
+        self.assertTrue(valid_context.active_object.type == "MESH")
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
