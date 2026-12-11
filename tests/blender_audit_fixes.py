@@ -359,6 +359,29 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(shorter_coords[0].y, deltas[0][1])
         self.assertEqual(shorter_coords[1].y, deltas[1][1])
 
+    def test_b15_object_transform_rejects_nan_and_infinite_components(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.exporter.validation import _check_object_transform
+
+        for value in (float("nan"), float("inf"), float("-inf")):
+            for component in ((0, 0), (1, 1), (3, 0), (3, 3)):
+                with self.subTest(value=value, component=component):
+                    matrix = [
+                        [1.0 if row == column else 0.0 for column in range(4)]
+                        for row in range(4)
+                    ]
+                    matrix[component[0]][component[1]] = value
+                    obj = SimpleNamespace(name="Injected", matrix_basis=matrix)
+                    issues = []
+                    _check_object_transform(obj, issues)
+                    self.assertTrue(issues)
+                    self.assertTrue(all(issue.blocking for issue in issues))
+                    self.assertTrue(
+                        any("NaN or infinite" in issue.message for issue in issues),
+                        [issue.message for issue in issues],
+                    )
+
     def test_c02_basis_uses_relative_key_not_name_and_keyed_basis_name(self):
         from io_bcry_exporter.operators.morph_ops import _basis_key, _key_blocks
 

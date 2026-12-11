@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -75,6 +76,17 @@ def _armatures_for_export(selected_only=False):
 
 def _check_object_transform(obj, issues):
     matrix = obj.matrix_basis
+    if not all(math.isfinite(component) for row in matrix for component in row):
+        issues.append(
+            ValidationIssue(
+                "Transform",
+                obj.name,
+                "object transform contains NaN or infinite values; reset Xform before export",
+                blocking=True,
+            )
+        )
+        return
+
     quaternion = matrix.to_quaternion()
     angle = quaternion.angle
     if angle > 1e-4:
