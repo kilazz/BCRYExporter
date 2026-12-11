@@ -5782,6 +5782,49 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j18_super_array_keeps_outward_winding_on_flips(self):
+        def signed_volume(mesh):
+            mesh.calc_loop_triangles()
+            total = 0.0
+            for triangle in mesh.loop_triangles:
+                a, b, c = (mesh.vertices[index].co for index in triangle.vertices)
+                total += a.dot(b.cross(c)) / 6.0
+            return total
+
+        source = self._mesh("SuperFlipSource")
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        for seed in range(24):
+            created = None
+            try:
+                result = bpy.ops.bcry.super_array(
+                    "EXEC_DEFAULT",
+                    copy_type="COUNT",
+                    copy_count=1,
+                    master_seed=seed,
+                    random_scale_min=(1.0, 1.0, 1.0),
+                    random_scale_max=(1.0, 1.0, 1.0),
+                    random_flip_x=True,
+                    random_flip_y=True,
+                    random_flip_z=True,
+                    random_offset_positive=(False, False, False),
+                    random_offset_negative=(False, False, False),
+                    output_name=f"SuperFlipped{seed}",
+                )
+                self.assertIn("FINISHED", result)
+                created = bpy.context.active_object
+                self.assertAlmostEqual(signed_volume(created.data), 1.0, places=4)
+            finally:
+                bpy.ops.object.select_all(action="DESELECT")
+                source.select_set(True)
+                bpy.context.view_layer.objects.active = source
+                if created is not None:
+                    mesh = created.data
+                    bpy.data.objects.remove(created, do_unlink=True)
+                    if mesh.users == 0:
+                        bpy.data.meshes.remove(mesh)
+
     def test_j18_super_array_rotates_and_guards_scale(self):
         import random
 
