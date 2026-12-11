@@ -680,6 +680,52 @@ class AuditFixTests(unittest.TestCase):
                 self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
                 self.assertNotIn("+00:00", value)
 
+    def test_b04_mesh_scan_restoration_errors_are_attached_independently(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        self._mesh("X")
+        original_active = bpy.context.view_layer.objects.active
+        original_selected = list(bpy.context.selected_objects)
+        injected = RuntimeError("original scan failure")
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        real_restore_step = mesh_ops._restore_step
+
+        def restore_step(label, restoration, errors):
+            if label == "restore original mesh_select_mode":
+                errors.append((label, ValueError("injected restoration failure")))
+                return False
+            return real_restore_step(label, restoration, errors)
+
+        operator = FakeOperator()
+        with (
+            mock.patch.object(mesh_ops, "bcPrint", side_effect=injected),
+            mock.patch.object(mesh_ops, "_restore_step", side_effect=restore_step),
+        ):
+            output = mesh_ops.BCRY_OT_find_degenerate_faces.execute(
+                operator, bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects},
+            {obj.name for obj in original_selected},
+        )
+        notes = list(getattr(injected, "__notes__", []))
+        self.assertTrue(
+            any("restore original mesh_select_mode" in note for note in notes), notes
+        )
+        self.assertTrue(any("injected restoration failure" in note for note in notes))
+
     def test_b04_find_weightless_scene_failure_restores_vertex_selection(self):
         from unittest import mock
 

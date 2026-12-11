@@ -14,7 +14,7 @@ from .. import utils
 
 # Modular package imports
 from ..core.logger import bcPrint
-from ..utils.scene_state import _restore_step
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 from .export_ops import _report_operator_cancelled
 
 
@@ -402,24 +402,62 @@ def _mesh_scan_state(context, obj):
 
 
 def _restore_mesh_scan(context, obj, state):
-    mesh = obj.data
-    for vertex, selected in zip(mesh.vertices, state["original_vertex_selection"]):
-        vertex.select = selected
-    for edge, selected in zip(mesh.edges, state["original_edge_selection"]):
-        edge.select = selected
-    for face, selected in zip(mesh.polygons, state["original_face_selection"]):
-        face.select = selected
-    mesh.update()
-    if context.tool_settings:
-        context.tool_settings.mesh_select_mode = state["original_mesh_select_mode"]
-    if context.view_layer:
-        for original_obj in context.selected_objects:
-            original_obj.select_set(False)
-        for original_obj in state["original_selected"]:
-            if original_obj is not None:
-                original_obj.select_set(True)
-        context.view_layer.objects.active = state["original_active"]
-    return mesh
+    restoration_errors = []
+    mesh = None
+
+    def load_mesh():
+        nonlocal mesh
+        mesh = obj.data
+
+    _restore_step("restore mesh data access", load_mesh, restoration_errors)
+
+    def restore_vertex_selection():
+        for vertex, selected in zip(mesh.vertices, state["original_vertex_selection"]):
+            vertex.select = selected
+
+    def restore_edge_selection():
+        for edge, selected in zip(mesh.edges, state["original_edge_selection"]):
+            edge.select = selected
+
+    def restore_face_selection():
+        for face, selected in zip(mesh.polygons, state["original_face_selection"]):
+            face.select = selected
+
+    def restore_scene_selection():
+        if context.view_layer:
+            for original_obj in context.selected_objects:
+                original_obj.select_set(False)
+            for original_obj in state["original_selected"]:
+                if original_obj is not None:
+                    original_obj.select_set(True)
+            context.view_layer.objects.active = state["original_active"]
+
+    _restore_step(
+        "restore original vertex selection",
+        restore_vertex_selection,
+        restoration_errors,
+    )
+    _restore_step(
+        "restore original edge selection", restore_edge_selection, restoration_errors
+    )
+    _restore_step(
+        "restore original face selection", restore_face_selection, restoration_errors
+    )
+    _restore_step("restore mesh update", lambda: mesh.update(), restoration_errors)
+
+    def restore_mesh_select_mode():
+        if context.tool_settings:
+            context.tool_settings.mesh_select_mode = state["original_mesh_select_mode"]
+
+    _restore_step(
+        "restore original mesh_select_mode",
+        restore_mesh_select_mode,
+        restoration_errors,
+    )
+    _restore_step(
+        "restore scene selection + active", restore_scene_selection, restoration_errors
+    )
+    return restoration_errors
 
 
 def _clear_mesh_vertex_selection(mesh):
@@ -456,19 +494,8 @@ def _validate_mesh_scan_context(operator, context):
 
 
 def _mesh_scan_exception(operator, context, obj, state, exception):
-    try:
-        _restore_mesh_scan(context, obj, state)
-    except (
-        RuntimeError,
-        ValueError,
-        TypeError,
-        AttributeError,
-        KeyError,
-        IndexError,
-        OSError,
-    ):
-        # Preserve original exception while reporting scan failure.
-        pass
+    restoration_errors = _restore_mesh_scan(context, obj, state)
+    _attach_restoration_errors(exception, restoration_errors)
     return _report_operator_cancelled(operator, exception)
 
 
