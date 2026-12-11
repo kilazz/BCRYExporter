@@ -4984,6 +4984,63 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b36_add_mesh_proxy_rejects_edit_mesh_and_restores_on_duplicate_failure(
+        self,
+    ):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        obj = self._mesh("X")
+        for scene_object in bpy.data.objects:
+            scene_object.select_set(False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        original_objects = {o.name for o in bpy.data.objects}
+        original_selected = {o.name for o in bpy.context.selected_objects}
+        original_active = bpy.context.view_layer.objects.active
+
+        class FakeOperator:
+            child_ = False
+            separate_ = False
+
+            def report(self, *_args):
+                pass
+
+        edit_context = SimpleNamespace(
+            active_object=obj,
+            mode="EDIT_MESH",
+            selected_objects=[obj],
+        )
+        output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(FakeOperator(), edit_context)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual({o.name for o in bpy.data.objects}, original_objects)
+
+        injected = RuntimeError("injected duplicate failure")
+        real_object_ops = bpy.ops.object
+
+        class ObjectOpsProxy:
+            def __getattr__(self, name):
+                return getattr(real_object_ops, name)
+
+            def duplicate(self, **kwargs):
+                real_object_ops.duplicate(**kwargs)
+                raise injected
+
+        with mock.patch.object(bpy.ops, "object", ObjectOpsProxy()):
+            output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertEqual({o.name for o in bpy.data.objects}, original_objects)
+        self.assertEqual(
+            {o.name for o in bpy.context.selected_objects}, original_selected
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(bpy.context.mode, "OBJECT")
+
     def test_b36_add_proxy_exception_restores_original_object_and_scene(self):
         from unittest import mock
 

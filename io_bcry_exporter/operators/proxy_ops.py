@@ -341,6 +341,11 @@ class BCRY_OT_add_mesh_proxy(bpy.types.Operator):
             return _report_operator_cancelled(
                 self, "Select a mesh in OBJECT or EDIT mode."
             )
+        if context.mode == "EDIT_MESH":
+            return _report_operator_cancelled(
+                self,
+                "Separate-mesh proxy creation is disabled: mesh separation cannot be rolled back safely.",
+            )
 
         selected_objects = list(context.selected_objects)
         if not selected_objects:
@@ -348,25 +353,85 @@ class BCRY_OT_add_mesh_proxy(bpy.types.Operator):
 
         save_objs = []
         active_object = bpy.context.active_object
-        save_mode = "OBJECT"
-        if context.mode == "EDIT_MESH":
+        original_mode = getattr(context, "mode", "OBJECT")
+        save_mode = "EDIT" if original_mode == "EDIT" else "OBJECT"
+        original_objects = list(bpy.data.objects)
+        original_materials = list(bpy.data.materials)
+        original_selected = list(context.selected_objects)
+
+        def restore_created_state():
+            restoration_errors = []
+
+            def remove_created_objects():
+                for obj in list(bpy.data.objects):
+                    if obj in original_objects:
+                        continue
+                    bpy.data.objects.remove(obj, do_unlink=True)
+
+            _restore_step(
+                "remove created mesh proxy objects",
+                remove_created_objects,
+                restoration_errors,
+            )
+
+            def remove_created_materials():
+                for material in list(bpy.data.materials):
+                    if material in original_materials:
+                        continue
+                    bpy.data.materials.remove(material)
+
+            _restore_step(
+                "remove created mesh proxy materials",
+                remove_created_materials,
+                restoration_errors,
+            )
+
+            def restore_selection_mode():
+                for obj in bpy.data.objects:
+                    obj.select_set(False)
+                for obj in original_selected:
+                    if obj is not None and obj.name in bpy.data.objects:
+                        obj.select_set(True)
+                utils.set_active(active_object)
+                if getattr(context, "mode", None) != original_mode:
+                    bpy.ops.object.mode_set(mode=original_mode)
+
+            _restore_step(
+                "restore original selection + active + mode",
+                restore_selection_mode,
+                restoration_errors,
+            )
+            return restoration_errors
+
+        def cancelled(message, exception=None):
+            restoration_errors = restore_created_state()
+            cancellation = (
+                exception if exception is not None else RuntimeError(str(message))
+            )
+            _attach_restoration_errors(cancellation, restoration_errors)
+            rendered_message = "\n".join(
+                [str(message), *getattr(cancellation, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
+
+        try:
             for obj in selected_objects:
-                self.__add_separate_proxy(obj)
-                save_objs.append(obj)
-            save_mode = "EDIT"
-        else:
-            for obj in selected_objects:
+                if obj is None or obj.type != "MESH":
+                    return cancelled("Only mesh objects can receive mesh proxies.")
                 self.__add_object_proxy(obj)
                 save_objs.append(obj)
 
-        for obj in save_objs:
-            obj.select_set(True)
-        if active_object is not None:
-            utils.set_active(active_object)
-        bpy.ops.object.mode_set(mode=save_mode)
+            for obj in save_objs:
+                obj.select_set(True)
+            if active_object is not None:
+                utils.set_active(active_object)
+            bpy.ops.object.mode_set(mode=save_mode)
 
-        message = "Adding mesh proxy to active object"
-        self.report({"INFO"}, message)
+            message = "Adding mesh proxy to active object"
+            self.report({"INFO"}, message)
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            return cancelled(str(exception), exception)
+
         return {"FINISHED"}
 
     def __add_object_proxy(self, object_):
