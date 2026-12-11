@@ -51,6 +51,19 @@ ILLUMINATION_LAYER = "VertexIllumination"
 ALPHA_LAYER = "Alpha"
 
 COLOR_VALUE_TOLERANCE = 0.05
+_SAVED_CHANNELS = {"VERTEX_COLOR", "VERTEX_ILLUMINATION", "VERTEX_ALPHA", "UV"}
+
+
+def _safe_channel(value, fallback):
+    """Reject corrupt saved channel names instead of trusting user data."""
+    return value if isinstance(value, str) and value in _SAVED_CHANNELS else fallback
+
+
+def _safe_uv_channel(value, fallback):
+    try:
+        return max(1, min(int(value), 99))
+    except (TypeError, ValueError, OverflowError):
+        return fallback
 
 
 _ABNORMALS_OVERLAY = {
@@ -500,8 +513,11 @@ class BCRY_OT_abnormals(bpy.types.Operator):
 
         mesh = obj.data
         mesh.update()
-        recorded_channel = mesh.get("bcry_abnormals_channel", None)
-        recorded_uv = mesh.get("bcry_abnormals_uv_channel", self.save_uv_channel)
+        recorded_channel = _safe_channel(mesh.get("bcry_abnormals_channel", None), None)
+        recorded_uv = _safe_uv_channel(
+            mesh.get("bcry_abnormals_uv_channel", self.save_uv_channel),
+            self.save_uv_channel,
+        )
         save_to = (
             recorded_channel if self.save_auto and recorded_channel else self.save_to
         )

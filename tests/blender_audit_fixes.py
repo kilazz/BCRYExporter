@@ -5859,6 +5859,30 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_j12_abnormals_ignores_corrupt_saved_channels(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalCorrupt")
+        mesh = obj.data
+        mesh["bcry_abnormals_channel"] = 12345
+        mesh["bcry_abnormals_uv_channel"] = "not-a-number"
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        for poly in mesh.polygons:
+            poly.select = True
+
+        result = bpy.ops.bcry.abnormals(
+            "EXEC_DEFAULT", group_type="1", save_auto=True, load_auto=True
+        )
+
+        self.assertIn("FINISHED", result)
+        self.assertEqual(mesh["bcry_abnormals_channel"], "VERTEX_COLOR")
+        self.assertIsInstance(mesh["bcry_abnormals_uv_channel"], int)
+        self.assertEqual(abnormals._safe_channel(123, "VERTEX_COLOR"), "VERTEX_COLOR")
+        self.assertEqual(abnormals._safe_uv_channel("bad", 3), 3)
+        self.assertEqual(abnormals._safe_uv_channel(500, 3), 99)
+
     def test_j11_abnormals_chamfer_clears_new_faces(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 
