@@ -7786,6 +7786,72 @@ class AuditFixTests(unittest.TestCase):
         self.assertIs(child_proxy.parent, src)
         assert_proxy_matches(child_proxy)
 
+    def test_b39_texture_lookup_uses_principled_links(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import materials as mat_mod
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            tmp = Path(temp_dir)
+
+            def make_png(name):
+                img = bpy.data.images.new(name, width=4, height=4, alpha=True)
+                img.filepath_raw = str(tmp / f"{name}.png")
+                img.file_format = "PNG"
+                img.save()
+                return img
+
+            diffuse_img = make_png("TexA")
+            normal_img = make_png("Hero_ddna")
+            spec_img = make_png("TexC")
+            packed_img = bpy.data.images.new("PackedTex", width=4, height=4, alpha=True)
+            packed_img.pack()
+            self.assertTrue(mat_mod.is_valid_image(packed_img))
+            self.assertFalse(mat_mod.is_valid_image(None))
+
+            mat = bpy.data.materials.new("HeroMat")
+            mat.use_nodes = True
+            tree = mat.node_tree
+            bsdf = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+
+            def tex_node(name, image, socket_name):
+                node = tree.nodes.new("ShaderNodeTexImage")
+                node.name = name
+                node.image = image
+                tree.links.new(node.outputs["Color"], bsdf.inputs[socket_name])
+                return node
+
+            tex_node("Image Texture", diffuse_img, "Base Color")
+            tex_node("Image Texture.001", normal_img, "Normal")
+            tex_node("Image Texture.002", spec_img, "Specular IOR Level")
+
+            # Neutral image names: only the links identify the channels.
+            self.assertIs(mat_mod.get_diffuse_texture(mat), diffuse_img)
+            self.assertIs(mat_mod.get_normal_texture(mat), normal_img)
+            self.assertIs(mat_mod.get_specular_texture(mat), spec_img)
+
+            # A normal-named image wired to Base Color is diffuse, not normal.
+            wrong = bpy.data.materials.new("WrongMat")
+            wrong.use_nodes = True
+            wrong_tree = wrong.node_tree
+            wrong_bsdf = next(
+                n for n in wrong_tree.nodes if n.type == "BSDF_PRINCIPLED"
+            )
+            wrong_node = wrong_tree.nodes.new("ShaderNodeTexImage")
+            wrong_node.image = normal_img
+            wrong_tree.links.new(
+                wrong_node.outputs["Color"], wrong_bsdf.inputs["Base Color"]
+            )
+            self.assertIsNone(mat_mod.get_normal_texture(wrong))
+            self.assertIs(mat_mod.get_diffuse_texture(wrong), normal_img)
+
+            # Name convention still works when nothing is linked.
+            named = bpy.data.materials.new("NameMat")
+            named.use_nodes = True
+            name_node = named.node_tree.nodes.new("ShaderNodeTexImage")
+            name_node.image = normal_img
+            self.assertIs(mat_mod.get_normal_texture(named), normal_img)
+
     def test_g09_path_helpers_round_trip(self):
         import tempfile
 

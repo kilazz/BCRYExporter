@@ -546,15 +546,61 @@ def _image_texture_nodes(material):
     return [node for node in material.node_tree.nodes if node.type == "TEX_IMAGE"]
 
 
+# Principled BSDF socket -> texture channel. Link-based lookup wins over
+# the historical name scan so correctly wired materials work regardless
+# of auto-generated node/image names ("Image Texture.001" etc.).
+_PRINCIPLED_TEXTURE_SOCKETS = {
+    "diffuse": ("Base Color",),
+    "specular": ("Specular IOR Level", "Specular Tint"),
+    "normal": ("Normal", "Coat Normal"),
+}
+
+
+def _find_linked_texture(material, channel):
+    """Find the image wired into the Principled socket for `channel`."""
+    sockets = _PRINCIPLED_TEXTURE_SOCKETS.get(channel, ())
+    if material.node_tree is None or not sockets:
+        return None
+    for node in material.node_tree.nodes:
+        if node.type != "BSDF_PRINCIPLED":
+            continue
+        for input_socket in node.inputs:
+            if input_socket.name not in sockets or not input_socket.links:
+                continue
+            source = input_socket.links[0].from_node
+            if source.type == "TEX_IMAGE" and is_valid_image(source.image):
+                return source.image
+            if source.type == "NORMAL_MAP" and source.inputs.get("Color"):
+                color_link = source.inputs["Color"].links
+                if color_link and color_link[0].from_node.type == "TEX_IMAGE":
+                    image = color_link[0].from_node.image
+                    if is_valid_image(image):
+                        return image
+    return None
+
+
 def _find_image_texture(material, name_part, default_name=None):
-    """Find an image node by CryEngine naming convention, independent of render engine."""
-    name_part = name_part.casefold()
+    """Find an image by Principled link first, then by name convention."""
+    channel = name_part.casefold()
+    linked = _find_linked_texture(material, channel)
+    if linked is not None:
+        return linked
+    # CryEngine normal-map naming tokens in addition to the channel word.
+    name_tokens = (channel,)
+    if channel == "normal":
+        name_tokens = ("normal", "bump", "_ddn", "_ddna", "ddn")
     for node in _image_texture_nodes(material):
         node_name = node.name.casefold()
         image_name = node.image.name.casefold() if node.image is not None else ""
-        if (
-            node_name.find(name_part) != -1 or image_name.find(name_part) != -1
+        image_path = node.image.filepath.casefold() if node.image else ""
+        if any(
+            token in node_name or token in image_name or token in image_path
+            for token in name_tokens
         ) and is_valid_image(node.image):
+            # A normal-map-named image wired to Base Color must not be
+            # reported as the normal map (and vice versa).
+            if _is_wired_to_other_channel(material, node, channel):
+                continue
             return node.image
         if (
             default_name is not None
@@ -563,6 +609,31 @@ def _find_image_texture(material, name_part, default_name=None):
         ):
             return node.image
     return None
+
+
+def _wired_channel(material, tex_node):
+    """Channel `tex_node` is wired into on a Principled BSDF, or None."""
+    channel_sockets = {
+        socket: channel
+        for channel, sockets in _PRINCIPLED_TEXTURE_SOCKETS.items()
+        for socket in sockets
+    }
+    for node in material.node_tree.nodes:
+        if node.type != "BSDF_PRINCIPLED":
+            continue
+        for input_socket in node.inputs:
+            if input_socket.name not in channel_sockets or not input_socket.links:
+                continue
+            source = input_socket.links[0].from_node
+            if source.type == tex_node.type and source.name == tex_node.name:
+                return channel_sockets[input_socket.name]
+    return None
+
+
+def _is_wired_to_other_channel(material, tex_node, channel="normal"):
+    """True when `tex_node` feeds a Principled socket of another channel."""
+    wired = _wired_channel(material, tex_node)
+    return wired is not None and wired != channel
 
 
 def get_diffuse_texture(material):
@@ -835,9 +906,13 @@ def replace_phys_material(material_name, phys):
 
 
 def is_valid_image(image):
-    """Checks if a Blender Image object contains loaded pixels and file system paths."""
+    """Checks if a Blender Image object contains usable pixel data.
+
+    File-backed, packed and generated images with data are all usable;
+    requiring a `filepath` would silently drop packed/generated textures.
+    """
     try:
-        return bool(image and image.has_data and image.filepath)
+        return bool(image and image.has_data)
     except (AttributeError, RuntimeError, ValueError, TypeError, OSError):
         return False
 
