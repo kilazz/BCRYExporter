@@ -66,19 +66,27 @@ def clean_file(just_selected=False):
     for node in get_export_nodes(just_selected):
         node_name = get_node_name(node)
         nodetype = get_node_type(node)
-        node_name = replace_invalid_rc_characters(node_name)
-        node.name = f"{node_name}.{nodetype}"
+        sanitized_name = replace_invalid_rc_characters(node_name)
+        # A fully invalid name must not become '.cgf' or an empty object name.
+        if sanitized_name:
+            node.name = f"{sanitized_name}.{nodetype}"
 
         for object_ in node.objects:
-            object_.name = replace_invalid_rc_characters(object_.name)
+            sanitized_object = replace_invalid_rc_characters(object_.name)
+            if sanitized_object:
+                object_.name = sanitized_object
             try:
-                object_.data.name = replace_invalid_rc_characters(object_.data.name)
+                sanitized_data = replace_invalid_rc_characters(object_.data.name)
             except AttributeError:
-                pass
+                sanitized_data = ""
+            if sanitized_data:
+                object_.data.name = sanitized_data
 
             if object_.type == "ARMATURE":
                 for bone in object_.data.bones:
-                    bone.name = replace_invalid_rc_characters(bone.name)
+                    sanitized_bone = replace_invalid_rc_characters(bone.name)
+                    if sanitized_bone:
+                        bone.name = sanitized_bone
 
 
 def replace_invalid_rc_characters(string):

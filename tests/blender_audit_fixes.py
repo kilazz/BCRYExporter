@@ -5859,6 +5859,20 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_i04_clean_file_keeps_fully_invalid_names(self):
+        from io_bcry_exporter.utils import export_node
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("!!!.cgf")
+        export_root.children.link(node)
+        obj = self._mesh("!!!", collection=node)
+
+        export_node.clean_file()
+
+        self.assertEqual(node.name, "!!!.cgf")
+        self.assertEqual(obj.name, "!!!")
+
     def test_j12_abnormals_ignores_corrupt_saved_channels(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 
