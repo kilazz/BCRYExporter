@@ -646,6 +646,49 @@ class AuditFixTests(unittest.TestCase):
                         [issue.message for issue in issues],
                     )
 
+    def test_b28_check_color_layers_rejects_extra_and_alpha_layers(self):
+        from io_bcry_exporter.exporter.validation import _check_color_layers
+
+        active = SimpleNamespace(name="Color")
+        other = SimpleNamespace(name="Color.001")
+
+        class FakeColorAttributes(list):
+            def __init__(self, values, current):
+                super().__init__(values)
+                self.active_color = current
+
+        mesh = SimpleNamespace(
+            color_attributes=FakeColorAttributes([active, other], active),
+            uv_layers=[
+                SimpleNamespace(name="UVMap"),
+                SimpleNamespace(name="UVMap.001"),
+            ],
+        )
+        obj = SimpleNamespace(name="X", data=mesh)
+        issues = []
+        _check_color_layers(obj, issues)
+        messages = [issue.message for issue in issues]
+        self.assertTrue(any("color attributes" in message for message in messages))
+        self.assertTrue(any("UV layers" in message for message in messages))
+        self.assertTrue(
+            all(
+                issue.blocking
+                for issue in issues
+                if "color attributes" in issue.message
+            )
+        )
+        self.assertTrue(
+            all(not issue.blocking for issue in issues if "UV layers" in issue.message)
+        )
+
+        alpha = SimpleNamespace(name="Alpha")
+        mesh.color_attributes = FakeColorAttributes([alpha], alpha)
+        mesh.uv_layers = [SimpleNamespace(name="UVMap")]
+        issues = []
+        _check_color_layers(obj, issues)
+        self.assertTrue(any("Alpha" in issue.message for issue in issues))
+        self.assertTrue(all(issue.blocking for issue in issues))
+
     def test_b23_check_shape_keys_reports_nonzero_basis_data(self):
         obj = self._mesh()
         basis = obj.shape_key_add(name="Basis")

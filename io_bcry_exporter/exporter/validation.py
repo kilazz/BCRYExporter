@@ -351,6 +351,46 @@ def _check_shape_keys(obj, issues):
         )
 
 
+def _check_color_layers(obj, issues):
+    mesh = getattr(obj, "data", None)
+    color_attributes = list(getattr(mesh, "color_attributes", None) or [])
+    if len(color_attributes) > 1:
+        issues.append(
+            ValidationIssue(
+                "VertexColor",
+                obj.name,
+                f"mesh has {len(color_attributes)} color attributes; only the active layer is exported",
+                blocking=True,
+            )
+        )
+
+    active_color = getattr(mesh, "color_attributes", None)
+    active_color = getattr(active_color, "active_color", None)
+    if (
+        active_color is not None
+        and str(getattr(active_color, "name", "")).lower() == "alpha"
+    ):
+        issues.append(
+            ValidationIssue(
+                "VertexColor",
+                obj.name,
+                "alpha color attribute needs explicit CryEngine Alpha mapping",
+                blocking=True,
+            )
+        )
+
+    uv_layers = list(getattr(mesh, "uv_layers", None) or [])
+    if len(uv_layers) > 1:
+        issues.append(
+            ValidationIssue(
+                "UV",
+                obj.name,
+                f"mesh has {len(uv_layers)} UV layers; only the active layer is exported",
+                blocking=False,
+            )
+        )
+
+
 def _check_close_vertices(obj, threshold, max_pairs, issues):
     vertices = obj.data.vertices
     if not math.isfinite(threshold):
@@ -960,6 +1000,7 @@ def validate_scene(
     check_materials=True,
     check_vertices=True,
     check_shape_keys=True,
+    check_color_layers=True,
     check_bones=True,
     fix_twist_parents=False,
     unlink_weapon_children=False,
@@ -979,6 +1020,8 @@ def validate_scene(
                 _check_materials(obj, issues)
             if check_shape_keys:
                 _check_shape_keys(obj, issues)
+            if check_color_layers:
+                _check_color_layers(obj, issues)
             if check_vertices:
                 _check_close_vertices(
                     obj, min_vertex_distance, max_close_vertex_pairs, issues
