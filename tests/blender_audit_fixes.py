@@ -6480,6 +6480,109 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_b26_geometry_normals_uv_triangulation_and_shape_keys(self):
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("HeroB26.cgf")
+        export_root.children.link(node)
+        obj = self._mesh("HeroB26", collection=node, size=2.0)
+        obj.data.materials.append(bpy.data.materials.new("HeroB26Mat"))
+
+        # Shape key does not break triangulation.
+        obj.shape_key_add(name="Basis")
+        key = obj.shape_key_add(name="Smile")
+        moved = key.data[0].co.copy()
+        moved.z += 0.5
+        key.data[0].co = moved
+
+        # Sharp edge survives in per-corner normals.
+        obj.data.edges[0].use_edge_sharp = True
+        obj.data.update()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "HeroB26.dae"
+            result = bpy.ops.bcry.export_to_game(
+                "EXEC_DEFAULT",
+                filepath=str(output),
+                disable_rc=True,
+                save_dae=True,
+                export_check=False,
+            )
+            self.assertIn("FINISHED", result)
+            self.assertTrue(output.is_file())
+            root = ET.parse(output).getroot()
+
+        def local(tag):
+            return tag.split("}")[-1]
+
+        sources = {}
+        for element in root.iter():
+            if local(element.tag) == "source":
+                sources[element.get("id")] = element
+
+        positions = [el for el in sources if el.endswith("-pos")]
+        normals = [el for el in sources if el.endswith("-normal")]
+        uvs = [el for el in sources if el.endswith("-uvs")]
+        self.assertEqual(len(positions), 1, list(sources))
+        self.assertEqual(len(normals), 1, list(sources))
+        self.assertEqual(len(uvs), 1, list(sources))
+
+        def float_values(source_id):
+            array = next(
+                child
+                for child in sources[source_id]
+                if local(child.tag) == "float_array"
+            )
+            return [float(v) for v in array.text.split()]
+
+        pos_values = float_values(positions[0])
+        normal_values = float_values(normals[0])
+        uv_values = float_values(uvs[0])
+        # Cube: 8 positions, 24 corner normals, 24 corner UVs.
+        self.assertEqual(len(pos_values), 24)
+        self.assertEqual(len(normal_values), 72)
+        self.assertEqual(len(uv_values), 48)
+        for start in range(0, len(normal_values), 3):
+            length = math.sqrt(
+                normal_values[start] ** 2
+                + normal_values[start + 1] ** 2
+                + normal_values[start + 2] ** 2
+            )
+            self.assertAlmostEqual(length, 1.0, places=3)
+
+        triangles = [el for el in root.iter() if local(el.tag) == "triangles"]
+        self.assertEqual(len(triangles), 1)
+        self.assertEqual(triangles[0].get("count"), "12")
+        # Shape keys are not written as COLLADA morphs by this exporter.
+        self.assertEqual([el for el in root.iter() if local(el.tag) == "morph"], [])
+
+        # Custom-normals path: corner normals from the mesh itself.
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+        from io_bcry_exporter.utils.mesh import get_bmesh
+
+        config = SimpleNamespace(
+            export_selected_nodes=False,
+            apply_modifiers=False,
+            include_material_textures=False,
+            custom_normals=True,
+        )
+        exporter = CrytekDaeExporter(config)
+        document = exporter._doc.createElement("mesh")
+        bmesh_ = get_bmesh(obj, False)
+        try:
+            exporter._write_normals(obj, bmesh_, document, "HeroB26")
+        finally:
+            from io_bcry_exporter.utils.mesh import clear_bmesh
+
+            clear_bmesh(obj, bmesh_)
+        custom = document.getElementsByTagName("source")
+        self.assertEqual(len(custom), 1)
+        array = custom[0].getElementsByTagName("float_array")[0]
+        self.assertEqual(array.getAttribute("count"), "72")
+
     def test_g14_mtl_generation_attributes_textures_and_roundtrip(self):
         import tempfile
         import xml.etree.ElementTree as ET
