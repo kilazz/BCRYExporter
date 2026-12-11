@@ -4984,6 +4984,67 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b35_edit_joint_node_exception_restores_udp_properties(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        obj = self._mesh("Joint")
+        obj["limit"] = 1.25
+        obj["player_can_break"] = True
+
+        class FakeOperator:
+            is_limit = is_bend = is_twist = is_pull = True
+            is_push = is_shift = True
+            player_can_break = False
+            gameplay_critical = True
+            limit = 99.0
+            bend = 88.0
+            twist = 77.0
+            pull = 66.0
+            push = 55.0
+            shift = 44.0
+
+            def __init__(self, object_=None):
+                self.object_ = object_
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        self.assertEqual(
+            proxy_ops.BCRY_OT_edit_joint_node.execute(operator, None),
+            {"CANCELLED"},
+        )
+        self.assertEqual(
+            proxy_ops.BCRY_OT_edit_joint_node.invoke(operator, None, None),
+            {"CANCELLED"},
+        )
+
+        injected = RuntimeError("injected joint UDP failure")
+        calls = []
+
+        def fail_after_partial(obj_, key, *_args):
+            calls.append(key)
+            if len(calls) == 2:
+                raise injected
+
+        operator = FakeOperator(obj)
+        with mock.patch.object(
+            proxy_ops.udp, "edit_udp", side_effect=fail_after_partial
+        ):
+            output = proxy_ops.BCRY_OT_edit_joint_node.execute(
+                operator, SimpleNamespace()
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(obj["limit"], 1.25)
+        self.assertTrue(obj["player_can_break"])
+        self.assertNotIn("bend", obj)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_b35_joint_and_branch_invalid_invocations_are_cancelled(self):
         from types import SimpleNamespace
 

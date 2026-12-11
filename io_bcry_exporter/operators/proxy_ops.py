@@ -1017,29 +1017,64 @@ class BCRY_OT_edit_joint_node(bpy.types.Operator):
     object_ = None
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         if self.object_ is None:
-            self.report({"ERROR"}, "No active object selected.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, "No active object selected.")
 
-        udp.edit_udp(self.object_, "limit", self.limit, self.is_limit)
-        udp.edit_udp(self.object_, "bend", self.bend, self.is_bend)
-        udp.edit_udp(self.object_, "twist", self.twist, self.is_twist)
-        udp.edit_udp(self.object_, "pull", self.pull, self.is_pull)
-        udp.edit_udp(self.object_, "push", self.push, self.is_push)
-        udp.edit_udp(self.object_, "shift", self.shift, self.is_shift)
-        udp.edit_udp(
-            self.object_, "player_can_break", "player_can_break", self.player_can_break
-        )
-        udp.edit_udp(
-            self.object_,
+        keys = (
+            "limit",
+            "bend",
+            "twist",
+            "pull",
+            "push",
+            "shift",
+            "player_can_break",
             "gameplay_critical",
-            "gameplay_critical",
-            self.gameplay_critical,
         )
+        original_values = {}
+        for key in keys:
+            existed = key in self.object_
+            original_values[key] = (existed, self.object_[key] if existed else None)
+
+        try:
+            udp.edit_udp(self.object_, "limit", self.limit, self.is_limit)
+            udp.edit_udp(self.object_, "bend", self.bend, self.is_bend)
+            udp.edit_udp(self.object_, "twist", self.twist, self.is_twist)
+            udp.edit_udp(self.object_, "pull", self.pull, self.is_pull)
+            udp.edit_udp(self.object_, "push", self.push, self.is_push)
+            udp.edit_udp(self.object_, "shift", self.shift, self.is_shift)
+            udp.edit_udp(
+                self.object_,
+                "player_can_break",
+                "player_can_break",
+                self.player_can_break,
+            )
+            udp.edit_udp(
+                self.object_,
+                "gameplay_critical",
+                "gameplay_critical",
+                self.gameplay_critical,
+            )
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            for key in reversed(keys):
+                existed, value = original_values[key]
+                _restore_step(
+                    f"restore joint property {key!r}",
+                    lambda key=key, existed=existed, value=value: _restore_udp_key(
+                        self.object_, key, existed, value
+                    ),
+                    restoration_errors,
+                )
+            _attach_restoration_errors(exception, restoration_errors)
+            return _report_operator_cancelled(self, exception)
 
         return {"FINISHED"}
 
     def invoke(self, context, event):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         self.object_ = context.active_object
         if self.object_ is None or self.object_.type not in ("MESH", "EMPTY"):
             self.report({"ERROR"}, "Please select a valid mesh or Empty helper object.")
