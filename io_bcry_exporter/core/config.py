@@ -50,6 +50,7 @@ class __Configuration:
         "EIGHT_WEIGHTS_PER_VERTEX": False,
         "VCLOTH_PRE_PROCESS": False,
         "GENERATE_MATERIALS": False,
+        "INCLUDE_MATERIAL_TEXTURES": False,
         "CONVERT_TEXTURES": False,
         "MAKE_CHRPARAMS": False,
         "MAKE_CDF": False,

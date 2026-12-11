@@ -5744,6 +5744,35 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_h07_mtl_raw_attributes_survive_import(self):
+        import tempfile
+
+        from io_bcry_exporter.importer.cryengine_import import (
+            _create_blender_material,
+            _read_mtl,
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            mtl_path = Path(temp_dir) / "X.mtl"
+            mtl_path.write_text(
+                '<Material MtlFlags="524544" Shader="Illum" SurfaceType="mat_metal" '
+                'GenMask="32" StringGenMask="$Alertness" Diffuse="0.5,0.5,0.5">'
+                "<SubMaterials>"
+                '<Material Name="X_Mat" MtlFlags="524544" Shader="Illum" '
+                'SurfaceType="mat_metal" GenMask="32" StringGenMask="$Alertness"/>'
+                "</SubMaterials></Material>",
+                encoding="utf-8",
+            )
+            definitions = _read_mtl(mtl_path)
+            self.assertEqual(len(definitions), 1)
+            definition = definitions[0]
+            self.assertEqual(definition["attributes"]["MtlFlags"], "524544")
+            self.assertEqual(definition["attributes"]["SurfaceType"], "mat_metal")
+            material = _create_blender_material(definition, mtl_path, [])
+            self.assertEqual(material["cryengine_MtlFlags"], "524544")
+            self.assertEqual(material["cryengine_GenMask"], "32")
+            self.assertEqual(material["cryengine_StringGenMask"], "$Alertness")
+
     def test_h05_texture_resolution_substitutes_extensions(self):
         import tempfile
 
@@ -7313,6 +7342,32 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertIsNotNone(mirrored_constraint)
         self.assertAlmostEqual(mirrored_constraint.influence, 0.7)
+
+    def test_e09_batch_config_uses_saved_settings(self):
+        from io_bcry_exporter.core.config import Configuration
+        from io_bcry_exporter.operators.batch_ops import _export_config
+
+        original = {
+            "custom_normals": Configuration.custom_normals,
+            "make_layer": Configuration.make_layer,
+            "save_tiffs": Configuration.save_tiffs,
+            "include_material_textures": Configuration.include_material_textures,
+        }
+        try:
+            Configuration.custom_normals = False
+            Configuration.make_layer = True
+            Configuration.save_tiffs = True
+            Configuration.include_material_textures = True
+            config = _export_config("X.dae", "/out", False)
+            self.assertFalse(config.custom_normals)
+            self.assertTrue(config.make_layer)
+            self.assertTrue(config.save_tiffs)
+            self.assertTrue(config.include_material_textures)
+            self.assertTrue(config.disable_rc)
+            self.assertFalse(config.export_selected_nodes)
+        finally:
+            for name, value in original.items():
+                setattr(Configuration, name, value)
 
     def test_e04_file_list_reports_missing_and_writes_report(self):
         import tempfile

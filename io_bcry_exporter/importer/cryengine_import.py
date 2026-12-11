@@ -235,6 +235,8 @@ def _create_blender_material(definition, mtl_path, search_roots):
     material = bpy.data.materials.new(definition["name"])
     material.diffuse_color = (*definition["diffuse"], definition["opacity"])
     material["cryengine_shader"] = definition["shader"] or "Illum"
+    for key, value in definition.get("attributes", {}).items():
+        material[f"cryengine_{key}"] = value
     material.use_nodes = True
     node_tree = material.node_tree
     node_tree.nodes.clear()
@@ -801,6 +803,22 @@ def _read_mtl(mtl_path):
                     minimum=0.0,
                 ),
                 "shader": element.get("Shader", ""),
+                # Keep every raw MTL attribute so engine metadata survives
+                # the import as material custom properties.
+                "attributes": {
+                    key: value
+                    for key, value in element.attrib.items()
+                    if key
+                    not in (
+                        "Name",
+                        "Diffuse",
+                        "Specular",
+                        "Emissive",
+                        "Opacity",
+                        "Shininess",
+                        "Shader",
+                    )
+                },
                 "textures": textures,
             }
         )
