@@ -5744,6 +5744,32 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_i02_logger_handles_levels_and_unprintable_values(self):
+        import contextlib
+        import io
+
+        from io_bcry_exporter.core.logger import OutPipe
+
+        class Broken:
+            def __str__(self):
+                raise RuntimeError("injected str failure")
+
+            def __repr__(self):
+                return "<Broken>"
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            pipe = OutPipe()
+            pipe.pump("hello", "WARNING")
+            pipe.pump(Broken(), "debug")
+            pipe.pump("unknown level", "chatty")
+            pipe.pump(42, "error")
+        text = output.getvalue()
+        self.assertIn("[Warning] BCry: hello", text)
+        self.assertIn("[Debug] BCry: <Broken>", text)
+        self.assertIn("No such message type 'chatty'", text)
+        self.assertIn("[Error] BCry: 42", text)
+
     def test_h06_h08_mtl_numbers_and_normal_map_aliases(self):
         from io_bcry_exporter.importer.cryengine_import import (
             _normalized_texture_map,

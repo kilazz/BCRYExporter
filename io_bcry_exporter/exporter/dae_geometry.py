@@ -68,7 +68,6 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
     def __init__(self, config):
         super().__init__(config)
-        print("CrytekDaeExporter initialized.")
 
     def export(self):
         """Executes the complete geometry compilation pass writing DAE structures to disk."""
@@ -191,7 +190,6 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                     geometry_node.setAttribute("id", geometry_name)
                     mesh_node = self._doc.createElement("mesh")
 
-                    print()
                     bcPrint(f'"{object_.name}" object is being processed...')
 
                     start_time = process_time()

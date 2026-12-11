@@ -13,6 +13,7 @@ import bpy
 from mathutils import kdtree
 
 from .. import utils
+from ..core.logger import bcPrint
 from ..utils.scene_state import _restore_step
 from .dae_animation import _action_fcurves
 
@@ -729,7 +730,7 @@ def _reparent_twist_bones(armature, repairs):
             )
 
     if restoration_errors:
-        print("Twist-parent restoration errors:", restoration_errors)
+        bcPrint(f"Twist-parent restoration errors: {restoration_errors}", "warning")
 
 
 def _restore_edit_rest(bone, rest_state):

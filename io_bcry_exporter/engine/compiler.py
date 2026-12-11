@@ -214,7 +214,7 @@ def _rename_pair_with_rollback(
             )
             add_note = getattr(original_exception, "add_note", None)
             if add_note is None:
-                print(message)
+                bcPrint(message, "warning")
             else:
                 try:
                     add_note(message)
@@ -704,5 +704,4 @@ def run_rc(rc_path, files_to_process, params=None):
         bcPrint(f"Failed to execute Resource Compiler: {e}", "error")
         raise exceptions.NoRcSelectedException() from e
 
-    print()
     return run_object

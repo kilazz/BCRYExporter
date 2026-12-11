@@ -306,14 +306,12 @@ def _generate_mtl_files(config, materials):
         parent_material.appendChild(sub_material)
         set_public_params(doc, None, parent_material)
 
-        print()
         bcPrint(f"'{node}' material is being processed...")
 
         for material_name, material in materials.items():
             if material_name.split("__")[0] != node:
                 continue
 
-            print()
             write_material_information(material_name)
 
             material_node = doc.createElement("Material")
@@ -334,7 +332,6 @@ def _generate_mtl_files(config, materials):
         utils.clear_xml_header(filepath)
         generated_files.append(filepath)
 
-        print()
         bcPrint(f"'{filename}' material file has been generated.")
 
     if not generated_files:

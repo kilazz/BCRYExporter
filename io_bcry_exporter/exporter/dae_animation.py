@@ -112,7 +112,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                 bpy.context.scene.frame_start = frame_start
                 bpy.context.scene.frame_end = frame_end
 
-                print()
                 bcPrint(f"Processing animation node: {group.name}")
                 bcPrint(f"Export frame range: [{frame_start} - {frame_end}]")
 
@@ -138,7 +137,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         bpy.context.scene.frame_set(initial_frame_active)
         bpy.context.scene.frame_start = initial_frame_start
         bpy.context.scene.frame_end = initial_frame_end
-        print()
 
         self._export_scene(root_element)
 

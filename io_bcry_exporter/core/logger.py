@@ -4,6 +4,25 @@
 # ------------------------------------------------------------------------------
 
 
+MESSAGE_LEVELS = {
+    "info": "Info",
+    "debug": "Debug",
+    "warning": "Warning",
+    "error": "Error",
+}
+
+
+def _safe_text(message):
+    """Convert any value to text without letting `__str__` break logging."""
+    try:
+        return str(message)
+    except BaseException:  # noqa: BLE001 - logging must not mask the original error
+        try:
+            return repr(message)
+        except BaseException:  # noqa: BLE001 - logging must not mask the original error
+            return "<unprintable value>"
+
+
 class OutPipe:
     """Formats and prints messages to the console based on level classification."""
 
@@ -11,21 +30,14 @@ class OutPipe:
         if newline:
             print()
 
-        if message_type == "info":
-            print(f"[Info] BCry: {message}")
-
-        elif message_type == "debug":
-            print(f"[Debug] BCry: {message}")
-
-        elif message_type == "warning":
-            print(f"[Warning] BCry: {message}")
-
-        elif message_type == "error":
-            print(f"[Error] BCry: {message}")
-
-        else:
+        text = _safe_text(message)
+        level = message_type.strip().casefold() if isinstance(message_type, str) else ""
+        label = MESSAGE_LEVELS.get(level)
+        if label is None:
             # Logging must not replace an in-flight operation error.
-            print(f"[Warning] BCry: No such message type {message_type!r}; {message}")
+            print(f"[Warning] BCry: No such message type {message_type!r}; {text}")
+            return
+        print(f"[{label}] BCry: {text}")
 
 
 # Instantiate the logger locally for direct internal module use

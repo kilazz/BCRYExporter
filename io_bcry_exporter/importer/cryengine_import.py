@@ -212,9 +212,6 @@ def import_cgf(cgf_file, asset_root=None):
         bpy.data.collections.remove(collection)
         LOGGER.info("%s contains no renderable mesh chunks: %s", asset_type, cgf_path)
         return []
-    print(
-        f"Imported {asset_type} '{cgf_path}' with {len(mesh_objects)} mesh object(s)."
-    )
     LOGGER.info(
         "%s import completed successfully: %d mesh object(s)",
         asset_type,
@@ -2100,9 +2097,6 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
 
     bpy.context.view_layer.objects.active = armature
     armature.select_set(True)
-    print(
-        f"Imported CDF '{cdf_path}' with armature '{armature.name}' and {len(imported_objects)} attachment object(s)."
-    )
     LOGGER.info(
         "Import completed successfully: %d bones, %d attachments",
         len(bones),
