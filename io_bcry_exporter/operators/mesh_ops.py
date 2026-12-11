@@ -471,27 +471,43 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
     def execute(self, context):
         self.vert_count = 0
 
-        object_ = context.active_object
-        if object_ is None or object_.type != "MESH":
-            self.report({"ERROR"}, "Please select a mesh.")
-            return {"CANCELLED"}
+        object_ = context.active_object if context is not None else None
+        if object_ is None or object_.type != "MESH" or object_.data is None:
+            return _report_operator_cancelled(self, "Please select a mesh.")
 
-        armature = utils.get_armature_for_object(object_)
+        try:
+            armature = utils.get_armature_for_object(object_)
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
         if armature is None:
-            self.report({"ERROR"}, "Mesh has no parent or modifier Armature.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(
+                self, "Mesh has no parent or modifier Armature."
+            )
+        if armature.data is None:
+            return _report_operator_cancelled(self, "Armature has no data.")
 
         original_mode = object_.mode
         original_active = context.view_layer.objects.active
         original_selected = list(context.selected_objects)
         original_vertex_selection = [vert.select for vert in object_.data.vertices]
         bone_names = {bone.name for bone in armature.data.bones}
+        vertex_groups = list(object_.vertex_groups)
 
         try:
             if original_mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
             for obj in original_selected:
-                obj.select_set(False)
+                if obj is not None:
+                    obj.select_set(False)
             object_.select_set(True)
             context.view_layer.objects.active = object_
 
@@ -503,12 +519,14 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
                     continue
                 influence = 0.0
                 for group in vertex.groups:
-                    group_name = object_.vertex_groups[group.group].name
-                    if (
-                        group_name in bone_names
-                        and math.isfinite(group.weight)
-                        and abs(group.weight) > 1e-12
-                    ):
+                    group_index = group.group
+                    if not isinstance(group_index, int):
+                        continue
+                    if group_index < 0 or group_index >= len(vertex_groups):
+                        continue
+                    if not math.isfinite(group.weight) or abs(group.weight) <= 1e-12:
+                        continue
+                    if vertex_groups[group_index].name in bone_names:
                         influence += abs(group.weight)
                 if influence < self.weight_epsilon:
                     vertex.select = True
@@ -522,16 +540,46 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
             KeyError,
             IndexError,
             OSError,
-        ):
+            OverflowError,
+        ) as exception:
+            restoration_errors = []
             if object_.mode != original_mode:
-                bpy.ops.object.mode_set(mode=original_mode)
-            bpy.ops.object.select_all(action="DESELECT")
-            for obj in original_selected:
-                obj.select_set(True)
-            for index, selected in enumerate(original_vertex_selection):
-                object_.data.vertices[index].select = selected
-            context.view_layer.objects.active = original_active
-            raise
+                _restore_step(
+                    "restore object mode",
+                    lambda: bpy.ops.object.mode_set(mode="OBJECT"),
+                    restoration_errors,
+                )
+                _restore_step(
+                    "restore original mode",
+                    lambda: bpy.ops.object.mode_set(mode=original_mode),
+                    restoration_errors,
+                )
+            _restore_step(
+                "restore object selection + active",
+                lambda: _restore_object_selection(
+                    context, original_selected, original_active
+                ),
+                restoration_errors,
+            )
+            _restore_step(
+                "restore original vertex selection",
+                lambda: _restore_original_vertex_selection(
+                    object_, original_vertex_selection
+                ),
+                restoration_errors,
+            )
+            _restore_step(
+                "restore mesh update", object_.data.update, restoration_errors
+            )
+            for label, restoration_error in restoration_errors:
+                try:
+                    exception.add_note(
+                        f"Restoration failed for {label}: "
+                        f"{type(restoration_error).__name__}: {restoration_error}"
+                    )
+                except Exception:  # noqa: BLE001,S110 - preserve original
+                    pass
+            return _report_operator_cancelled(self, exception)
 
         if self.vert_count == 0:
             self.message = "Selected mesh has no weightless vertices."
@@ -644,6 +692,12 @@ class BCRY_OT_remove_all_weight(bpy.types.Operator):
 
     def invoke(self, context, event):
         return self.execute(context)
+
+
+def _restore_original_vertex_selection(obj, original_vertex_selection):
+    for index, selected in enumerate(original_vertex_selection):
+        if index < len(obj.data.vertices):
+            obj.data.vertices[index].select = selected
 
 
 def _restore_object_selection(context, original_selected, original_active):
