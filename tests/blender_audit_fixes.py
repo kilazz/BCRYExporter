@@ -5859,6 +5859,52 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_h11_cdf_attachment_metadata_round_trip(self):
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "Meta.cdf"
+            path.write_text(
+                "<CryXmlB><Model File='chars/Hero.chr'/>"
+                "<AttachmentList><Attachment AName='Head' Type='CA_SKIN'"
+                " Binding='objects/head.cgf' BoneName='Bip01 Head'"
+                " Position='0,0.5,0' Rotation='1,0,0,0'"
+                " RelPosition='0,0.25,0' RelRotation='0.7071,0,0,0.7071'"
+                " Flags='1' Material='chars/head.mtl' MaterialLOD0='chars/head_lod1.mtl'"
+                " simBinding='bip_head' ProxyParams='a,b' ProxyPurpose='p'/></AttachmentList>"
+                "</CryXmlB>",
+                encoding="utf-8",
+            )
+            _model, records = cryengine_import._read_cdf_attachment_records(path)
+            record = records[0]
+            self.assertEqual(record["type"], "CA_SKIN")
+            self.assertEqual(record["binding"], "objects/head.cgf")
+            self.assertTrue(record["has_rel_position"])
+            self.assertTrue(record["has_rel_rotation"])
+            self.assertEqual(
+                record["material_lods"]["MaterialLOD0"], "chars/head_lod1.mtl"
+            )
+            self.assertEqual(record["sim_binding"], "bip_head")
+            self.assertEqual(record["flags"], 1)
+
+            empty = bpy.data.objects.new("MetaAttachment", None)
+            bpy.context.scene.collection.objects.link(empty)
+            try:
+                cryengine_import._apply_cdf_attachment_metadata(empty, record)
+                self.assertEqual(empty["cryengine_attachment_name"], "Head")
+                self.assertEqual(empty["cryengine_bone_name"], "Bip01 Head")
+                self.assertEqual(empty["cryengine_cdf_Material"], "chars/head.mtl")
+                self.assertEqual(empty["cryengine_cdf_simBinding"], "bip_head")
+                self.assertEqual(
+                    tuple(empty["cryengine_rel_position"]), (0.0, 0.25, 0.0)
+                )
+                self.assertTrue(empty.hide_viewport)
+                self.assertTrue(empty.hide_render)
+            finally:
+                bpy.data.objects.remove(empty, do_unlink=True)
+
     def test_h12_cdf_attachment_parents_to_bone_or_falls_back(self):
         from io_bcry_exporter.importer import cryengine_import
 
