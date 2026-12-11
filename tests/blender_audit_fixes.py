@@ -646,6 +646,40 @@ class AuditFixTests(unittest.TestCase):
                         [issue.message for issue in issues],
                     )
 
+    def test_b27_collada_asset_timestamps_are_utc_xsd_datetime(self):
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        mesh = self._mesh("X", collection=node)
+        mesh.data.materials.append(bpy.data.materials.new("XMat"))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "X.dae"
+            result = bpy.ops.bcry.export_to_game(
+                "EXEC_DEFAULT",
+                filepath=str(output),
+                disable_rc=True,
+                save_dae=True,
+                export_check=False,
+            )
+            self.assertIn("FINISHED", result)
+            self.assertTrue(output.is_file())
+            root = ET.parse(output).getroot()
+            values = [
+                element.text
+                for element in root.iter()
+                if element.tag.split("}")[-1] in {"created", "modified"}
+            ]
+            self.assertEqual(len(values), 2, values)
+            self.assertEqual(values[0], values[1])
+            for value in values:
+                self.assertRegex(value, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+                self.assertNotIn("+00:00", value)
+
     def test_b28_check_color_layers_rejects_extra_and_alpha_layers(self):
         from io_bcry_exporter.exporter.validation import _check_color_layers
 

@@ -3,7 +3,7 @@
 # Purpose:     Base COLLADA exporter containing shared structures and writers
 # ------------------------------------------------------------------------------
 
-from datetime import datetime
+from datetime import UTC, datetime
 from xml.dom.minidom import Document
 
 import bpy
@@ -41,14 +41,15 @@ class CrytekDaeExporterBase:
         author_tool.appendChild(author_name_text)
         contributor.appendChild(author_tool)
 
-        created = self._doc.createElement("created")
-        created_value = self._doc.createTextNode(datetime.now().isoformat())
-        created.appendChild(created_value)
-        asset.appendChild(created)
-
-        modified = self._doc.createElement("modified")
-        modified.appendChild(self._doc.createTextNode(datetime.now().isoformat()))
-        asset.appendChild(modified)
+        timestamp = (
+            datetime.now(UTC)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z")
+        )
+        for element_name in ("created", "modified"):
+            timestamp_node = self._doc.createElement(element_name)
+            timestamp_node.appendChild(self._doc.createTextNode(timestamp))
+            asset.appendChild(timestamp_node)
 
         unit = self._doc.createElement("unit")
         unit.setAttribute("name", "meter")
