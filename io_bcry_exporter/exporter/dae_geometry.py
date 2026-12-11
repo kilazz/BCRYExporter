@@ -481,7 +481,10 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         id_ = f"{armature.name}_{_object.name}-joints"
         bone_names = []
         for bone in bones:
-            bone_name = self._get_dae_bone_name(bone, group)
+            # Match _write_bone_list: physic bones carry IK limit suffixes there.
+            bone_name = self._get_dae_bone_name(
+                bone, group
+            ) + self._create_ik_properties(bone, _object)
             bone_names.append(bone_name)
         source = utils.write_source(id_, "IDREF", bone_names, [])
         skin_node.appendChild(source)

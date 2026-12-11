@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import math
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -9387,6 +9388,76 @@ class AuditFixTests(unittest.TestCase):
         ):
             exporter._process_bone_matrices(mesh, fake_armature, skin)
         self.assertIn("Missing", str(context.exception))
+
+    def test_physic_bone_joints_match_visual_scene_names(self):
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        armature = self._armature("RigPhys")
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        child = armature.data.edit_bones.new("Child")
+        child.head = (0, 1, 0)
+        child.tail = (0, 2, 0)
+        child.parent = armature.data.edit_bones["Root"]
+        phys = armature.data.edit_bones.new("Root_Phys")
+        phys.head = (5, 0, 0)
+        phys.tail = (5, 1, 0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        mesh = self._mesh("cell_sniper_Mesh")
+        mesh.data.materials.append(bpy.data.materials.new("M"))
+        for bone_name in ("Root", "Child", "Root_Phys"):
+            mesh.vertex_groups.new(name=bone_name).add(list(range(8)), 1.0, "REPLACE")
+        modifier = mesh.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("cell_sniper.chr")
+        export_root.children.link(node)
+        for obj in (armature, mesh):
+            for collection in list(obj.users_collection):
+                collection.objects.unlink(obj)
+            node.objects.link(obj)
+
+        config = SimpleNamespace(
+            export_selected_nodes=False,
+            apply_modifiers=False,
+            include_material_textures=False,
+            custom_normals=False,
+            legacy_rc=False,
+            fix_weights=False,
+            generate_materials=False,
+            export_for_lumberyard=False,
+            merge_all_nodes=False,
+        )
+        exporter = CrytekDaeExporter(config)
+
+        library = exporter._doc.createElement("library_controllers")
+        exporter._export_library_controllers(library)
+        controller_xml = library.toprettyxml()
+
+        parent = exporter._doc.createElement("node")
+        utils.add_fakebones()
+        try:
+            exporter._write_bone_list(
+                utils.get_root_bones(armature), mesh, parent, node
+            )
+        finally:
+            utils.remove_fakebones()
+        visual_xml = parent.toprettyxml()
+
+        joints_match = re.search(
+            r'id="[^"]+-joints-array" count="3">([^<]+)</IDREF_array>',
+            controller_xml,
+        )
+        self.assertIsNotNone(joints_match)
+        # Every JOINT name in the controller must exist as a visual-scene node,
+        # including the IK suffix on physic bones. RC otherwise reports the
+        # physic bones as missing and fails the whole conversion.
+        for joint_name in joints_match.group(1).split():
+            self.assertIn(f'name="{joint_name}"', visual_xml)
+        self.assertIn('-matrices-array" count="48"', controller_xml)
 
     def test_d13_add_locator_locomotion_builds_constraints(self):
         armature = self._armature("LocomotionRig")
