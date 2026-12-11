@@ -871,6 +871,109 @@ class AuditFixTests(unittest.TestCase):
                 any(level == expected_level for level, _message in op.reports)
             )
 
+    def test_b04_material_physic_setters_guard_and_report_failures(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        class FakeActive(SimpleNamespace):
+            pass
+
+        def op():
+            operator = FakeOperator()
+            operator.bl_label = "__physDefault"
+            return operator
+
+        invalid_contexts = [
+            None,
+            SimpleNamespace(active_object=None),
+            SimpleNamespace(active_object=SimpleNamespace(active_material=None)),
+            SimpleNamespace(
+                active_object=SimpleNamespace(active_material=SimpleNamespace(name=""))
+            ),
+        ]
+        for context in invalid_contexts:
+            operator = op()
+            output = material_ops._apply_material_physic(
+                operator, context, "__physDefault", "physDefault"
+            )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        active_object = FakeActive(active_material=SimpleNamespace(name="X__01__X"))
+        context = SimpleNamespace(active_object=active_object)
+        exception_cases = (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            OSError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OverflowError("x"),
+        )
+        for exception in exception_cases:
+            operator = op()
+            with mock.patch.object(
+                material_ops.material_utils,
+                "set_material_physic",
+                side_effect=exception,
+            ):
+                output = material_ops.BCRY_OT_set_material_phys_default.execute(
+                    operator, context
+                )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+            self.assertFalse(
+                any(level == {"INFO"} for level, _message in operator.reports)
+            )
+
+        for invalid_result in (None, {}, {"CANCELLED"}, {"FINISHED", "CANCELLED"}):
+            operator = op()
+            with mock.patch.object(
+                material_ops.material_utils,
+                "set_material_physic",
+                return_value=invalid_result,
+            ):
+                output = material_ops._apply_material_physic(
+                    operator, context, "__physDefault", "physDefault"
+                )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertFalse(
+                any(level == {"INFO"} for level, _message in operator.reports)
+            )
+
+    def test_b04_material_physic_setter_real_rename_and_info(self):
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X__01__X__physNone")
+        mesh.data.materials.append(material)
+        mesh.active_material_index = len(mesh.data.materials) - 1
+        bpy.context.view_layer.objects.active = mesh
+        mesh.select_set(True)
+
+        result = bpy.ops.bcry.set_phys_default("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertNotIn("__physNone", material.name)
+        self.assertIn("__physDefault", material.name)
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

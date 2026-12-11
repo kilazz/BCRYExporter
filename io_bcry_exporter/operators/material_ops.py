@@ -333,6 +333,45 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
 # ------------------------------------------------------------------------------
 
 
+def _apply_material_physic(operator, context, phys_name, display_name):
+    """Apply + verify active-material physic tag with explicit invalid/error reporting."""
+    active_object = context.active_object if context is not None else None
+    if active_object is None:
+        return _report_operator_cancelled(operator, "No active object selected.")
+    active_mat = active_object.active_material
+    if active_mat is None:
+        return _report_operator_cancelled(
+            operator, "No active material slot found on object."
+        )
+    if not active_mat.name:
+        return _report_operator_cancelled(operator, "Active material has no name.")
+
+    material_name = active_mat.name
+    message = f"{material_name} material physic has been set to {display_name}"
+    try:
+        result = material_utils.set_material_physic(operator, context, phys_name)
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        IndexError,
+        OverflowError,
+    ) as exception:
+        return _report_operator_cancelled(operator, exception)
+
+    if result != {"FINISHED"}:
+        return _report_operator_cancelled(
+            operator, "Material physic update did not report success."
+        )
+
+    operator.report({"INFO"}, message)
+    bcPrint(message)
+    return {"FINISHED"}
+
+
 class BCRY_OT_set_material_phys_default(bpy.types.Operator):
     """The render geometry is used as physics proxy. This\
     is expensive for complex objects, so use this only for simple objects\
@@ -342,11 +381,7 @@ class BCRY_OT_set_material_phys_default(bpy.types.Operator):
     bl_idname = "bcry.set_phys_default"
 
     def execute(self, context):
-        material_name = context.active_object.active_material.name
-        message = f"{material_name} material physic has been set to physDefault"
-        self.report({"INFO"}, message)
-        bcPrint(message)
-        return material_utils.set_material_physic(self, context, self.bl_label)
+        return _apply_material_physic(self, context, self.bl_label, "physDefault")
 
 
 class BCRY_OT_set_material_phys_proxy_no_draw(bpy.types.Operator):
@@ -356,11 +391,7 @@ class BCRY_OT_set_material_phys_proxy_no_draw(bpy.types.Operator):
     bl_idname = "bcry.set_phys_proxy_no_draw"
 
     def execute(self, context):
-        material_name = context.active_object.active_material.name
-        message = f"{material_name} material physic has been set to physProxyNoDraw"
-        self.report({"INFO"}, message)
-        bcPrint(message)
-        return material_utils.set_material_physic(self, context, self.bl_label)
+        return _apply_material_physic(self, context, self.bl_label, "physProxyNoDraw")
 
 
 class BCRY_OT_set_material_phys_none(bpy.types.Operator):
@@ -370,11 +401,7 @@ class BCRY_OT_set_material_phys_none(bpy.types.Operator):
     bl_idname = "bcry.set_phys_none"
 
     def execute(self, context):
-        material_name = context.active_object.active_material.name
-        message = f"{material_name} material physic has been set to physNone"
-        self.report({"INFO"}, message)
-        bcPrint(message)
-        return material_utils.set_material_physic(self, context, self.bl_label)
+        return _apply_material_physic(self, context, self.bl_label, "physNone")
 
 
 class BCRY_OT_set_material_phys_obstruct(bpy.types.Operator):
@@ -384,11 +411,7 @@ class BCRY_OT_set_material_phys_obstruct(bpy.types.Operator):
     bl_idname = "bcry.set_phys_obstruct"
 
     def execute(self, context):
-        material_name = context.active_object.active_material.name
-        message = f"{material_name} material physic has been set to physObstruct"
-        self.report({"INFO"}, message)
-        bcPrint(message)
-        return material_utils.set_material_physic(self, context, self.bl_label)
+        return _apply_material_physic(self, context, self.bl_label, "physObstruct")
 
 
 class BCRY_OT_set_material_phys_no_collide(bpy.types.Operator):
@@ -399,11 +422,7 @@ class BCRY_OT_set_material_phys_no_collide(bpy.types.Operator):
     bl_idname = "bcry.set_phys_no_collide"
 
     def execute(self, context):
-        material_name = context.active_object.active_material.name
-        message = f"{material_name} material physic has been set to physNoCollide"
-        self.report({"INFO"}, message)
-        bcPrint(message)
-        return material_utils.set_material_physic(self, context, self.bl_label)
+        return _apply_material_physic(self, context, self.bl_label, "physNoCollide")
 
 
 # Expose classes to operators/__init__.py dynamically
