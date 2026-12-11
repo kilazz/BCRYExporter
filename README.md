@@ -101,4 +101,4 @@ The audit suite covers the fixed findings. Real CryEngine resource compilation, 
 
 ## License
 
-GPLv3+. Importer provenance needs review before redistribution.
+GPLv3+. Full license text: see [LICENSE](LICENSE). Importer provenance needs review before redistribution.

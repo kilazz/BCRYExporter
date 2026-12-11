@@ -11035,6 +11035,12 @@ class AuditFixTests(unittest.TestCase):
 
         self.assertEqual(VERSION, manifest["version"])
 
+        license_path = REPO_ROOT / "LICENSE"
+        self.assertTrue(license_path.is_file())
+        license_text = license_path.read_text(encoding="utf-8")
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", license_text)
+        self.assertIn("Version 3, 29 June 2007", license_text)
+
     def test_i06_configuration_rejects_invalid_types_and_saves(self):
         import json
         import tempfile
@@ -11071,6 +11077,62 @@ class AuditFixTests(unittest.TestCase):
                     side_effect=ValueError("injected"),
                 ):
                     self.assertFalse(Configuration.save())
+
+    def test_i06_legacy_config_migrates_to_extension_path(self):
+        import json
+        import tempfile
+
+        from io_bcry_exporter.core.config import Configuration
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            new_dir = Path(temp_dir) / "ext_user"
+            new_dir.mkdir()
+            new_path = new_dir / "bcry.json"
+            legacy_dir = Path(temp_dir) / "legacy"
+            legacy_dir.mkdir()
+            legacy_path = legacy_dir / "bcry.json"
+            legacy_text = json.dumps({"SAVE_DAE": True, "GAME_DIR": "C:/old"})
+            legacy_path.write_text(legacy_text, encoding="utf-8")
+            with (
+                mock.patch.object(Configuration, "_CONFIG_PATH", str(new_dir)),
+                mock.patch.object(Configuration, "_CONFIG_FILEPATH", str(new_path)),
+                mock.patch.object(
+                    Configuration, "_LEGACY_CONFIG_FILEPATH", str(legacy_path)
+                ),
+            ):
+                loaded = Configuration._Configuration__load({})
+                self.assertIs(loaded["SAVE_DAE"], True)
+                self.assertEqual(loaded["GAME_DIR"], "C:/old")
+                # Migration copies the file; the legacy file stays in place.
+                self.assertEqual(new_path.read_text(encoding="utf-8"), legacy_text)
+                self.assertEqual(legacy_path.read_text(encoding="utf-8"), legacy_text)
+
+                # Existing new-path file wins over the legacy file.
+                new_path.write_text(
+                    json.dumps({"SAVE_DAE": False, "GAME_DIR": "C:/new"}),
+                    encoding="utf-8",
+                )
+                loaded = Configuration._Configuration__load({})
+                self.assertIs(loaded["SAVE_DAE"], False)
+                self.assertEqual(loaded["GAME_DIR"], "C:/new")
+
+            # No legacy file and no new file: defaults, nothing created.
+            with tempfile.TemporaryDirectory() as empty_dir:
+                empty_path = Path(empty_dir) / "bcry.json"
+                with (
+                    mock.patch.object(Configuration, "_CONFIG_PATH", empty_dir),
+                    mock.patch.object(
+                        Configuration, "_CONFIG_FILEPATH", str(empty_path)
+                    ),
+                    mock.patch.object(
+                        Configuration,
+                        "_LEGACY_CONFIG_FILEPATH",
+                        str(Path(empty_dir) / "missing.json"),
+                    ),
+                ):
+                    loaded = Configuration._Configuration__load({})
+                    self.assertEqual(loaded["GAME_DIR"], "")
+                    self.assertFalse(empty_path.exists())
 
 
 def main():
