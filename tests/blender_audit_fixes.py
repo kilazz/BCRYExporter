@@ -512,6 +512,85 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(ratios, [0.5, 0.25, 0.125])
         self.assertNotIn("X_LOD1.001", bpy.data.objects)
 
+    def test_add_remove_fakebones_restores_scene_and_preserves_preexisting(self):
+        from io_bcry_exporter.utils.armature import add_fakebones, remove_fakebones
+
+        armature = self._armature("Rig")
+        preexisting_mesh = bpy.data.meshes.new("PreExistingFakeMesh")
+        preexisting = bpy.data.objects.new("ExistingFake", preexisting_mesh)
+        preexisting["fakebone"] = "fakebone"
+        bpy.context.scene.collection.objects.link(preexisting)
+        other_mesh = bpy.data.meshes.new("OtherMesh")
+        other = bpy.data.objects.new("Other", other_mesh)
+        bpy.context.scene.collection.objects.link(other)
+
+        scene = bpy.context.scene
+        view_layer = bpy.context.view_layer
+        original_selected = [armature, preexisting, other]
+        for obj in original_selected:
+            obj.select_set(True)
+        view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="POSE")
+        pose_bone = armature.pose.bones["Root"]
+        pose_bone.rotation_mode = "XYZ"
+        pose_bone.location = (0.1, 0.2, 0.3)
+        pose_bone.rotation_euler = (0.3, 0.2, 0.1)
+        pose_bone.scale = (1.05, 0.9, 1.1)
+        pose_bone.select = True
+        armature.data.bones.active = armature.data.bones["Root"]
+        armature.data.pose_position = "POSE"
+        bpy.context.view_layer.update()
+
+        scene.frame_start = 1
+        scene.frame_end = 100
+        scene.frame_set(7, subframe=0.4)
+        original_frame = scene.frame_current
+        original_subframe = scene.frame_subframe
+        original_frame_range = scene.frame_start, scene.frame_end
+        original_active_collection = view_layer.active_layer_collection
+        original_matrix_basis = pose_bone.matrix_basis.copy()
+        original_matrix = pose_bone.matrix.copy()
+        original_rotation_mode = pose_bone.rotation_mode
+        original_pose_position = armature.data.pose_position
+        original_objects = {obj.name for obj in bpy.data.objects}
+        original_meshes = {mesh.name for mesh in bpy.data.meshes}
+        original_selected_names = {obj.name for obj in bpy.context.selected_objects}
+
+        add_fakebones()
+        remove_fakebones()
+
+        self.assertEqual(armature.mode, "POSE")
+        self.assertEqual(armature.data.pose_position, original_pose_position)
+        self.assertEqual(pose_bone.rotation_mode, original_rotation_mode)
+        self.assertIsNotNone(view_layer.objects.active)
+        self.assertEqual(view_layer.objects.active, armature)
+        self.assertEqual(armature.data.bones.active, armature.data.bones["Root"])
+        self.assertTrue(pose_bone.select)
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selected_names
+        )
+        self.assertEqual(view_layer.active_layer_collection, original_active_collection)
+        self.assertEqual(scene.frame_current, original_frame)
+        self.assertAlmostEqual(scene.frame_subframe, original_subframe, places=4)
+        self.assertEqual((scene.frame_start, scene.frame_end), original_frame_range)
+        self.assertEqual({obj.name for obj in bpy.data.objects}, original_objects)
+        self.assertEqual({mesh.name for mesh in bpy.data.meshes}, original_meshes)
+        self.assertIn(preexisting.name, bpy.data.objects)
+        self.assertIn(preexisting_mesh.name, bpy.data.meshes)
+        self.assertIn(other.name, bpy.data.objects)
+        self.assertIn(other_mesh.name, bpy.data.meshes)
+
+        for row in range(4):
+            for col in range(4):
+                self.assertAlmostEqual(
+                    pose_bone.matrix_basis[row][col],
+                    original_matrix_basis[row][col],
+                    places=4,
+                )
+                self.assertAlmostEqual(
+                    pose_bone.matrix[row][col], original_matrix[row][col], places=4
+                )
+
     def test_restore_scene_state_preserves_original_and_restores_independently(self):
         from types import SimpleNamespace
 

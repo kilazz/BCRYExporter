@@ -3,11 +3,18 @@
 # Purpose:     Armature transformations, fakebones, animation baking, and bone helpers
 # ------------------------------------------------------------------------------
 
+import sys
+
 import bpy
 
 from ..core.logger import bcPrint
 from .math import transform_animation_matrix, transform_bone_matrix
 from .mesh import remove_unused_actions
+from .scene_state import (
+    _attach_restoration_errors,
+    _error_message,
+    _restore_step,
+)
 
 
 def set_active(object_):
@@ -34,6 +41,12 @@ def get_joint_name(object_, index=1):
 
 def get_fakebone(bone_name):
     """Retrieves the fakebone (transform helper cube) associated with a bone name."""
+    for state in reversed(_FAKEBONES_STATE_STACK):
+        created_by_bone_name = state.get("created_by_bone_name", {})
+        created = created_by_bone_name.get(bone_name)
+        if _object_is_present(created, bpy.data.objects):
+            return created
+
     for obj in bpy.data.objects:
         if is_fakebone(obj) and obj.name == bone_name:
             return obj
@@ -45,13 +58,321 @@ def is_fakebone(object_):
     return object_.get("fakebone") is not None
 
 
+_FAKEBONES_STATE_STACK = []
+
+
+def _same_object(left, right):
+    if left is right:
+        return True
+    if left is None or right is None:
+        return False
+    try:
+        if left == right:
+            return True
+    except BaseException:  # noqa: BLE001,S110 - removed references are invalid
+        pass
+    try:
+        return left.as_pointer() == right.as_pointer()
+    except BaseException:  # noqa: BLE001 - removed references are invalid
+        return False
+
+
+def _object_is_present(object_, collection):
+    if object_ is None:
+        return False
+
+    try:
+        if object_ in collection:
+            return True
+    except BaseException:  # noqa: BLE001,S110 - collection `contains` differs
+        pass
+
+    try:
+        for item in collection:
+            if _same_object(item, object_):
+                return True
+    except BaseException:  # noqa: BLE001,S110 - removed references are invalid
+        pass
+
+    try:
+        name = object_.name
+        get = getattr(collection, "get", None)
+        if get is not None and _same_object(get(name), object_):
+            return True
+    except BaseException:  # noqa: BLE001,S110 - removed references are invalid
+        pass
+
+    return False
+
+
+def _snapshot_fakebones_state(armature):
+    scene = bpy.context.scene
+    view_layer = bpy.context.view_layer
+    original_active = view_layer.objects.active
+    original_mode = original_active.mode if original_active is not None else "OBJECT"
+    original_active_bone_name = None
+    original_edit_bone_selection = []
+    if original_mode == "EDIT" and _same_object(original_active, armature):
+        if armature.data.edit_bones.active is not None:
+            original_active_bone_name = armature.data.edit_bones.active.name
+        original_edit_bone_selection = [
+            (bone.name, bone.select, bone.select_head, bone.select_tail)
+            for bone in armature.data.edit_bones
+        ]
+    elif armature.data.bones.active is not None:
+        original_active_bone_name = armature.data.bones.active.name
+
+    pose_states = [
+        (
+            pose_bone,
+            pose_bone.matrix_basis.copy(),
+            pose_bone.rotation_mode,
+            pose_bone.select,
+        )
+        for pose_bone in armature.pose.bones
+    ]
+    return {
+        "scene": scene,
+        "view_layer": view_layer,
+        "armature": armature,
+        "original_active": original_active,
+        "original_selected": tuple(bpy.context.selected_objects),
+        "original_mode": original_mode,
+        "original_active_layer_collection": view_layer.active_layer_collection,
+        "original_active_bone_name": original_active_bone_name,
+        "original_edit_bone_selection": original_edit_bone_selection,
+        "original_frame": scene.frame_current,
+        "original_subframe": scene.frame_subframe,
+        "original_frame_start": scene.frame_start,
+        "original_frame_end": scene.frame_end,
+        "original_pose_position": armature.data.pose_position,
+        "pose_states": pose_states,
+        "bone_collections": [
+            (collection, collection.is_visible)
+            for collection in armature.data.collections_all
+        ],
+        "created": [],
+        "created_by_bone_name": {},
+    }
+
+
+def _set_edit_bone_selection(edit_bones, name, selected, select_head, select_tail):
+    bone = edit_bones.get(name)
+    if bone is None:
+        return
+    bone.select = selected
+    bone.select_head = select_head
+    bone.select_tail = select_tail
+
+
+def _restore_fakebones_state(state):
+    """Restore independently saved fakebones scene state; return restoration errors."""
+    errors = []
+    scene = state["scene"]
+    view_layer = state["view_layer"]
+    objects = view_layer.objects
+    original_active = state["original_active"]
+    original_mode = state["original_mode"]
+    armature = state["armature"]
+    original_selected = state["original_selected"]
+
+    try:
+        current_active = objects.active
+        needs_object_mode = (
+            current_active is not None and current_active.mode != "OBJECT"
+        )
+    except BaseException as error:  # noqa: BLE001 - preserve original exception
+        current_active = None
+        needs_object_mode = True
+        errors.append(("fakebones restoration object mode probe", error))
+
+    if needs_object_mode:
+        _restore_step(
+            "fakebones restoration object mode",
+            lambda: bpy.ops.object.mode_set(mode="OBJECT"),
+            errors,
+        )
+
+    # Remove only helpers created by this call; pre-existing `fakebone` data is untouched.
+    for index, (created_object, created_mesh) in enumerate(state["created"]):
+        _restore_step(
+            f"remove created fakebone object {index}",
+            lambda created_object=created_object: (
+                bpy.data.objects.remove(created_object, do_unlink=True)
+                if _object_is_present(created_object, bpy.data.objects)
+                else None
+            ),
+            errors,
+        )
+
+        def remove_created_mesh(created_mesh=created_mesh):
+            if created_mesh is None or created_mesh.users != 0:
+                return
+            if _object_is_present(created_mesh, bpy.data.meshes):
+                bpy.data.meshes.remove(created_mesh)
+
+        _restore_step(
+            f"remove created fakebone mesh {index}",
+            remove_created_mesh,
+            errors,
+        )
+
+    if _object_is_present(armature, objects):
+        _restore_step(
+            "armature pose_position",
+            lambda: setattr(
+                armature.data, "pose_position", state["original_pose_position"]
+            ),
+            errors,
+        )
+        for index, (pose_bone, matrix_basis, rotation_mode, selected) in enumerate(
+            state["pose_states"]
+        ):
+            _restore_step(
+                f"pose bone {index} rotation_mode",
+                lambda pose_bone=pose_bone, rotation_mode=rotation_mode: setattr(
+                    pose_bone, "rotation_mode", rotation_mode
+                ),
+                errors,
+            )
+            _restore_step(
+                f"pose bone {index} matrix_basis",
+                lambda pose_bone=pose_bone, matrix_basis=matrix_basis: setattr(
+                    pose_bone, "matrix_basis", matrix_basis
+                ),
+                errors,
+            )
+            _restore_step(
+                f"pose bone {index} selection",
+                lambda pose_bone=pose_bone, selected=selected: setattr(
+                    pose_bone, "select", selected
+                ),
+                errors,
+            )
+
+    for index, (collection, visible) in enumerate(state["bone_collections"]):
+        _restore_step(
+            f"bone collection {index} visibility",
+            lambda collection=collection, visible=visible: setattr(
+                collection, "is_visible", visible
+            ),
+            errors,
+        )
+
+    _restore_step(
+        "scene frame_start",
+        lambda: setattr(scene, "frame_start", state["original_frame_start"]),
+        errors,
+    )
+    _restore_step(
+        "scene frame_end",
+        lambda: setattr(scene, "frame_end", state["original_frame_end"]),
+        errors,
+    )
+    _restore_step(
+        "scene frame and subframe",
+        lambda: scene.frame_set(
+            state["original_frame"], subframe=state["original_subframe"]
+        ),
+        errors,
+    )
+    _restore_step(
+        "active layer collection",
+        lambda: setattr(
+            view_layer,
+            "active_layer_collection",
+            state["original_active_layer_collection"],
+        ),
+        errors,
+    )
+
+    for object_index, object_ in enumerate(objects):
+        _restore_step(
+            f"object {object_index} selection",
+            lambda object_=object_: object_.select_set(object_ in original_selected),
+            errors,
+        )
+
+    original_active_is_present = _object_is_present(original_active, objects)
+    if original_active_is_present:
+        _restore_step(
+            "active object",
+            lambda: setattr(objects, "active", original_active),
+            errors,
+        )
+        if original_mode != "OBJECT":
+            _restore_step(
+                "object mode",
+                lambda: bpy.ops.object.mode_set(mode=original_mode),
+                errors,
+            )
+        if original_mode == "POSE" and _object_is_present(armature, objects):
+            original_active_bone_name = state["original_active_bone_name"]
+            _restore_step(
+                "active bone",
+                lambda: setattr(
+                    armature.data.bones,
+                    "active",
+                    armature.data.bones.get(original_active_bone_name)
+                    if original_active_bone_name is not None
+                    else None,
+                ),
+                errors,
+            )
+        elif original_mode == "EDIT" and _same_object(original_active, armature):
+            original_active_bone_name = state["original_active_bone_name"]
+            edit_bones = armature.data.edit_bones
+            for index, (name, selected, select_head, select_tail) in enumerate(
+                state["original_edit_bone_selection"]
+            ):
+                _restore_step(
+                    f"edit bone {index} selection",
+                    lambda name=name, selected=selected, select_head=select_head, select_tail=select_tail: (
+                        _set_edit_bone_selection(
+                            edit_bones, name, selected, select_head, select_tail
+                        )
+                    ),
+                    errors,
+                )
+            _restore_step(
+                "active edit bone",
+                lambda: setattr(
+                    edit_bones,
+                    "active",
+                    edit_bones.get(original_active_bone_name)
+                    if original_active_bone_name is not None
+                    else None,
+                ),
+                errors,
+            )
+    else:
+        _restore_step(
+            "active object",
+            lambda: setattr(objects, "active", None),
+            errors,
+        )
+
+    return errors
+
+
+def _report_restoration_errors(original_exception, restoration_errors):
+    if not restoration_errors:
+        return
+    if original_exception is not None:
+        _attach_restoration_errors(original_exception, restoration_errors)
+        return
+
+    details = "\n".join(
+        _error_message(label, error) for label, error in restoration_errors
+    )
+    raise RuntimeError(
+        f"Fakebones restoration failed with {len(restoration_errors)} error(s):\n{details}"
+    ) from restoration_errors[0][1]
+
+
 def add_fakebones(group=None):
     """Constructs proxy cubic meshes (fakebones) to bake and track skeletal bone transforms."""
     scene = bpy.context.scene
-
-    # Ensure the active layer collection is visible to prevent instantiation failures
-    x = bpy.context.view_layer.layer_collection
-    bpy.context.view_layer.active_layer_collection = x
 
     armature = None
     if group:
@@ -64,55 +385,71 @@ def add_fakebones(group=None):
     if armature is None:
         return
 
-    skeleton = armature.data
-    skeleton.pose_position = "REST"
-    bpy.context.view_layer.update()
+    state = _snapshot_fakebones_state(armature)
+    _FAKEBONES_STATE_STACK.append(state)
 
-    scene.frame_set(scene.frame_start)
-    for pose_bone in armature.pose.bones:
-        bone_matrix = transform_bone_matrix(pose_bone)
+    try:
+        # Ensure the active layer collection is visible to prevent instantiation failures.
+        view_layer = bpy.context.view_layer
+        view_layer.active_layer_collection = view_layer.layer_collection
 
-        bpy.ops.mesh.primitive_cube_add(size=0.01)
-        fakebone = bpy.context.active_object
-        fakebone.matrix_world = bone_matrix
-        fakebone.scale = (1, 1, 1)
-        fakebone.name = pose_bone.name
-        fakebone["fakebone"] = "fakebone"
+        if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
 
-        # Parent the proxy helper to the bone
-        fakebone.parent = armature
-        fakebone.parent_type = "BONE"
-        fakebone.parent_bone = pose_bone.name
+        skeleton = armature.data
+        skeleton.pose_position = "REST"
+        bpy.context.view_layer.update()
 
-        fakebone.users_collection[0].objects.unlink(fakebone)
+        scene.frame_set(scene.frame_start)
+        for pose_bone in armature.pose.bones:
+            bone_matrix = transform_bone_matrix(pose_bone)
 
-        if group:
-            group.objects.link(fakebone)
-        else:
-            armature.users_collection[0].objects.link(fakebone)
+            bpy.ops.mesh.primitive_cube_add(size=0.01)
+            fakebone = bpy.context.active_object
+            created_mesh = fakebone.data
+            state["created"].append((fakebone, created_mesh))
+            state["created_by_bone_name"][pose_bone.name] = fakebone
+            fakebone.matrix_world = bone_matrix
+            fakebone.scale = (1, 1, 1)
+            fakebone.name = pose_bone.name
+            fakebone["fakebone"] = "fakebone"
 
-    if group and group.name.split(".")[-1] == "i_caf":
-        process_animation(armature, skeleton)
+            # Parent the proxy helper to the bone.
+            fakebone.parent = armature
+            fakebone.parent_type = "BONE"
+            fakebone.parent_bone = pose_bone.name
+
+            for collection in list(fakebone.users_collection):
+                collection.objects.unlink(fakebone)
+
+            target_collection = group
+            if target_collection is None:
+                target_collection = (
+                    armature.users_collection[0]
+                    if armature.users_collection
+                    else scene.collection
+                )
+            target_collection.objects.link(fakebone)
+
+        if group and group.name.split(".")[-1] == "i_caf":
+            process_animation(armature, skeleton)
+    except BaseException as original_exception:
+        if _FAKEBONES_STATE_STACK and _FAKEBONES_STATE_STACK[-1] is state:
+            _FAKEBONES_STATE_STACK.pop()
+        restoration_errors = _restore_fakebones_state(state)
+        _report_restoration_errors(original_exception, restoration_errors)
+        raise
 
 
 def remove_fakebones():
-    """Deletes all helper fakebone meshes from the active scene."""
-    fakebones = [obj for obj in bpy.data.objects if is_fakebone(obj)]
-    if not fakebones:
+    """Remove only temporary fakebones created by matching `add_fakebones()` calls."""
+    if not _FAKEBONES_STATE_STACK:
         return
 
-    old_mode = bpy.context.mode
-    if old_mode != "OBJECT":
-        bpy.ops.object.mode_set(mode="OBJECT")
-
-    deselect_all()
-    for fakebone in fakebones:
-        fakebone.select_set(True)
-
-    bpy.ops.object.delete(use_global=False)
-
-    if old_mode != "OBJECT":
-        bpy.ops.object.mode_set(mode=old_mode)
+    original_exception = sys.exc_info()[1]
+    state = _FAKEBONES_STATE_STACK.pop()
+    restoration_errors = _restore_fakebones_state(state)
+    _report_restoration_errors(original_exception, restoration_errors)
 
 
 def process_animation(armature, skeleton):
