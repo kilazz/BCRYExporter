@@ -3907,6 +3907,148 @@ class AuditFixTests(unittest.TestCase):
                 self.assertGreater(counts[index], 0)
                 self.assertLess(counts[index], counts[index - 1])
 
+    def test_b04_remove_unused_vertex_groups_exception_restores_groups(self):
+        from io_bcry_exporter.operators import mesh_ops
+
+        injected = RuntimeError("injected vertex-group removal failure")
+
+        class FakeGroup:
+            def __init__(self, name, index, locked):
+                self.name = name
+                self.index = index
+                self.lock_weight = locked
+                self.assignments = []
+
+            def add(self, indices, weight, operation):
+                self.assignments.append((tuple(indices), weight, operation))
+
+        class FakeVertexGroups(list):
+            def __init__(self):
+                super().__init__()
+                self.fail_removal = True
+
+            def __contains__(self, name):
+                return any(group.name == name for group in list.__iter__(self))
+
+            def __getitem__(self, key):
+                groups = list.__iter__(self)
+                if isinstance(key, str):
+                    for group in groups:
+                        if group.name == key:
+                            return group
+                    raise KeyError(key)
+                return list.__getitem__(self, key)
+
+            def new(self, name):
+                group = FakeGroup(name, len(self), False)
+                self.append(group)
+                return group
+
+            def remove(self, group):
+                if self.fail_removal and group.name == "UnusedB":
+                    self.fail_removal = False
+                    raise injected
+                list.remove(self, group)
+
+        groups = FakeVertexGroups()
+        for name, locked in (("Used", True), ("UnusedA", False), ("UnusedB", True)):
+            group = groups.new(name)
+            group.lock_weight = locked
+
+        vertices = [
+            SimpleNamespace(
+                index=0,
+                groups=[
+                    SimpleNamespace(group=0, weight=0.5),
+                    SimpleNamespace(group=1, weight=0.0),
+                ],
+            ),
+            SimpleNamespace(index=1, groups=[SimpleNamespace(group=2, weight=0.0)]),
+        ]
+        obj = SimpleNamespace(
+            name="X",
+            type="MESH",
+            mode="OBJECT",
+            data=SimpleNamespace(vertices=vertices),
+            vertex_groups=groups,
+            selected=True,
+            select_set=lambda value: setattr(obj, "selected", value),
+        )
+        context = SimpleNamespace(
+            active_object=obj,
+            selected_objects=[obj],
+            view_layer=SimpleNamespace(objects=SimpleNamespace(active=obj)),
+        )
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        output = mesh_ops.BCRY_OT_remove_unused_vertex_groups.execute(operator, context)
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(
+            [(group.name, group.lock_weight) for group in groups],
+            [("Used", True), ("UnusedA", False), ("UnusedB", True)],
+        )
+        self.assertEqual(
+            [group.assignments for group in groups],
+            [
+                [((0,), 0.5, "REPLACE")],
+                [((0,), 0.0, "REPLACE")],
+                [((1,), 0.0, "REPLACE")],
+            ],
+        )
+
+    def test_b04_remove_unused_vertex_groups_mode_failure_keeps_groups(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeGroup:
+            def __init__(self, name, locked):
+                self.name = name
+                self.lock_weight = locked
+
+        class FakeVertexGroups(list):
+            def __contains__(self, name):
+                return any(group.name == name for group in list.__iter__(self))
+
+        groups = FakeVertexGroups([FakeGroup("Used", True), FakeGroup("Unused", False)])
+        obj = SimpleNamespace(
+            name="X",
+            type="MESH",
+            mode="EDIT",
+            data=SimpleNamespace(vertices=[]),
+            vertex_groups=groups,
+            selected=True,
+            select_set=lambda value: setattr(obj, "selected", value),
+        )
+        context = SimpleNamespace(
+            active_object=obj,
+            selected_objects=[obj],
+            view_layer=SimpleNamespace(objects=SimpleNamespace(active=obj)),
+        )
+        operator = SimpleNamespace(report=lambda *_args: None)
+
+        with mock.patch.object(
+            mesh_ops.bpy.ops.object, "mode_set", side_effect=RuntimeError("injected")
+        ):
+            output = mesh_ops.BCRY_OT_remove_unused_vertex_groups.execute(
+                operator, context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(
+            [(group.name, group.lock_weight) for group in groups],
+            [("Used", True), ("Unused", False)],
+        )
+
     def test_generate_lods_success_restores_original_selection_and_active(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

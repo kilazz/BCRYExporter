@@ -1076,9 +1076,22 @@ class BCRY_OT_remove_unused_vertex_groups(bpy.types.Operator):
         )
         original_selected = list(context.selected_objects)
         old_mode = object_.mode
+        original_groups = []
+        original_weights = []
+        groups_snapshotted = False
         try:
             if old_mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
+
+            original_groups = [
+                (group.name, getattr(group, "lock_weight", False))
+                for group in object_.vertex_groups
+            ]
+            original_weights = [
+                [(group.group, group.weight) for group in vertex.groups]
+                for vertex in object_.data.vertices
+            ]
+            groups_snapshotted = True
 
             used_names = set()
             vertex_groups = list(object_.vertex_groups)
@@ -1104,21 +1117,50 @@ class BCRY_OT_remove_unused_vertex_groups(bpy.types.Operator):
                     removed_count += 1
 
             self.report({"INFO"}, f"Removed {removed_count} unused vertex group(s).")
-        except (
-            RuntimeError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            KeyError,
-            IndexError,
-            OSError,
-        ) as exception:
-            try:
-                _restore_object_selection(context, original_selected, original_active)
-                if old_mode != "OBJECT":
-                    bpy.ops.object.mode_set(mode=old_mode)
-            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
-                pass
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+
+            def restore_vertex_groups():
+                for group in list(object_.vertex_groups):
+                    object_.vertex_groups.remove(group)
+                for name, locked in original_groups:
+                    group = object_.vertex_groups.new(name=name)
+                    group.lock_weight = locked
+                for vertex, weights in zip(object_.data.vertices, original_weights):
+                    for group_index, weight in weights:
+                        if 0 <= group_index < len(original_groups):
+                            group_name = original_groups[group_index][0]
+                            object_.vertex_groups[group_name].add(
+                                [vertex.index], weight, "REPLACE"
+                            )
+
+            if groups_snapshotted:
+                _restore_step(
+                    "vertex groups and weights",
+                    restore_vertex_groups,
+                    restoration_errors,
+                )
+            _restore_step(
+                "scene selection + active",
+                lambda: _restore_object_selection(
+                    context, original_selected, original_active
+                ),
+                restoration_errors,
+            )
+            if old_mode != "OBJECT":
+                _restore_step(
+                    "original mode",
+                    lambda: bpy.ops.object.mode_set(mode=old_mode),
+                    restoration_errors,
+                )
+            for label, restoration_error in restoration_errors:
+                try:
+                    exception.add_note(
+                        f"Restoration failed for {label}: "
+                        f"{type(restoration_error).__name__}: {restoration_error}"
+                    )
+                except Exception:  # noqa: BLE001,S110 - preserve original
+                    pass
             return _report_operator_cancelled(self, exception)
         else:
             _restore_object_selection(context, original_selected, original_active)
