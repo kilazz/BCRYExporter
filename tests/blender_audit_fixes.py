@@ -6,6 +6,7 @@ Run:
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import unittest
@@ -391,6 +392,41 @@ class AuditFixTests(unittest.TestCase):
             any("non-identity scale" in issue.message for issue in issues),
             [issue.message for issue in issues],
         )
+
+    def test_b20_close_vertices_rejects_nonfinite_threshold_and_coordinates(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh()
+        for threshold in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(threshold=threshold):
+                issues = []
+                _check_close_vertices(obj, threshold, 10, issues)
+                self.assertTrue(
+                    any(
+                        issue.blocking
+                        and "threshold" in issue.message
+                        and "NaN or infinite" in issue.message
+                        for issue in issues
+                    ),
+                    [issue.message for issue in issues],
+                )
+
+        original = obj.data.vertices[0].co.copy()
+        obj.data.vertices[0].co = (float("nan"), 0.0, 0.0)
+        read_back = obj.data.vertices[0].co.copy()
+        if any(not math.isfinite(component) for component in read_back):
+            issues = []
+            _check_close_vertices(obj, 0.001, 10, issues)
+            self.assertTrue(
+                any(
+                    issue.blocking
+                    and "vertex coordinates" in issue.message
+                    and "NaN or infinite" in issue.message
+                    for issue in issues
+                ),
+                [issue.message for issue in issues],
+            )
+        obj.data.vertices[0].co = original
 
     def test_b18_armature_rest_keyed_and_nonfinite_scale(self):
         from io_bcry_exporter.exporter.validation import (

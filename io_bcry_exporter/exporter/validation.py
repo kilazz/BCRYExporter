@@ -180,10 +180,30 @@ def _check_shape_keys(obj, issues):
 
 def _check_close_vertices(obj, threshold, max_pairs, issues):
     vertices = obj.data.vertices
+    if not math.isfinite(threshold):
+        issues.append(
+            ValidationIssue(
+                "Geometry",
+                obj.name,
+                "close-vertex threshold is NaN or infinite",
+                blocking=True,
+            )
+        )
+        return
     if threshold <= 0.0 or len(vertices) < 2:
         return
     tree = kdtree.KDTree(len(vertices))
     coords = [obj.matrix_world @ vertex.co for vertex in vertices]
+    if any(not math.isfinite(component) for co in coords for component in co):
+        issues.append(
+            ValidationIssue(
+                "Geometry",
+                obj.name,
+                "mesh contains NaN or infinite vertex coordinates",
+                blocking=True,
+            )
+        )
+        return
     for index, co in enumerate(coords):
         tree.insert(co, index)
     tree.balance()
