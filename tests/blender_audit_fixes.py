@@ -5782,6 +5782,39 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j04_geom_decal_failure_cleans_temporary_objects(self):
+        from io_bcry_exporter.operators.max_plugin_tools import geom_decal
+
+        target = self._mesh("DecalTargetFail", size=2.0)
+        projector = self._mesh("DecalProjectorFail", size=1.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        target.select_set(True)
+        projector.select_set(True)
+        bpy.context.view_layer.objects.active = projector
+        object_count = len(bpy.data.objects)
+        mesh_count = len(bpy.data.meshes)
+
+        with (
+            mock.patch.object(
+                geom_decal, "_filter_by_angle", side_effect=RuntimeError("boom")
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            bpy.ops.bcry.geom_decal(
+                "EXEC_DEFAULT",
+                mesh_push=0.0,
+                use_projection_size=True,
+                projection_size=(2.0, 2.0, 2.0),
+            )
+
+        self.assertEqual(len(bpy.data.objects), object_count)
+        self.assertEqual(len(bpy.data.meshes), mesh_count)
+        self.assertFalse(projector.hide_viewport)
+        self.assertFalse(projector.hide_render)
+        self.assertIsNone(bpy.data.objects.get("GeomDecal_TempProjector"))
+        self.assertTrue(projector.select_get())
+        self.assertIs(bpy.context.view_layer.objects.active, projector)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
