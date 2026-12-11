@@ -5782,6 +5782,62 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j18_super_array_rotates_and_guards_scale(self):
+        import random
+
+        from mathutils import Matrix, Vector
+
+        from io_bcry_exporter.operators.max_plugin_tools.super_array import (
+            _random_scale,
+        )
+
+        self.assertEqual(
+            _random_scale(
+                random.Random(1),
+                random.Random(2),
+                {
+                    "scale_min": (float("nan"), 1.0, 1.0),
+                    "scale_max": (1.0, 1.0, 1.0),
+                    "scale_distribution": 1.0,
+                    "flip_x": False,
+                    "flip_y": False,
+                    "flip_z": False,
+                },
+            ),
+            Vector((1.0, 1.0, 1.0)),
+        )
+
+        source = self._mesh("SuperRotateSource")
+        source.data.transform(Matrix.Diagonal((2.0, 1.0, 1.0, 1.0)))
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        created = None
+        try:
+            result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="COUNT",
+                copy_count=1,
+                base_rotation=(0.0, 0.0, 90.0),
+                random_scale_min=(1.0, 1.0, 1.0),
+                random_scale_max=(1.0, 1.0, 1.0),
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+                output_name="SuperRotated",
+            )
+            self.assertIn("FINISHED", result)
+            created = bpy.context.active_object
+            xs = [vertex.co.x for vertex in created.data.vertices]
+            ys = [vertex.co.y for vertex in created.data.vertices]
+            self.assertAlmostEqual(max(xs) - min(xs), 1.0, places=4)
+            self.assertAlmostEqual(max(ys) - min(ys), 2.0, places=4)
+        finally:
+            if created is not None:
+                mesh = created.data
+                bpy.data.objects.remove(created, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
     def test_j04_geom_decal_failure_cleans_temporary_objects(self):
         from io_bcry_exporter.operators.max_plugin_tools import geom_decal
 

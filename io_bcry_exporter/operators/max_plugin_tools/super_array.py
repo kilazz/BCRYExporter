@@ -79,12 +79,21 @@ def _random_offset(rng, props):
 
 
 def _random_scale(scale_rng, flip_rng, props):
+    distribution = float(props["scale_distribution"])
+    bounds = (*props["scale_min"], *props["scale_max"])
+    if distribution <= 0.0 or not all(math.isfinite(value) for value in bounds):
+        return Vector((1.0, 1.0, 1.0))
+    if not math.isfinite(distribution):
+        return Vector((1.0, 1.0, 1.0))
+
     output = []
     for axis in range(3):
+        low = float(props["scale_min"][axis])
+        high = float(props["scale_max"][axis])
+        if low > high:
+            low, high = high, low
         rand_float = scale_rng.random()
-        value = (rand_float ** props["scale_distribution"]) * (
-            props["scale_max"][axis] - props["scale_min"][axis]
-        ) + props["scale_min"][axis]
+        value = (rand_float**distribution) * (high - low) + low
         output.append(value)
 
     # Max calls flip random for all axes before checking user checkboxes.
