@@ -7718,6 +7718,74 @@ class AuditFixTests(unittest.TestCase):
         axis, _ = axis_of("Bip01_Pelvis")
         self.assertAlmostEqual(axis.x, 1.0, places=3)
 
+    def test_b37_add_proxy_uses_world_transform(self):
+        import math
+
+        from mathutils import Matrix, Quaternion, Vector
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        cgf = bpy.data.collections.new("Box.cgf")
+        root.children.link(cgf)
+
+        parent = bpy.data.objects.new("Parent", None)
+        bpy.context.scene.collection.objects.link(parent)
+        parent.rotation_euler = (0, 0, math.radians(90))
+        parent.scale = (2.0, 2.0, 2.0)
+        parent.location = (10.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+
+        src = self._mesh("SourceMesh", collection=cgf)
+        src.parent = parent
+        src.matrix_parent_inverse = Matrix.Identity(4)
+        src.location = (1.0, 2.0, 3.0)
+        src.rotation_mode = "QUATERNION"
+        src.rotation_quaternion = Quaternion((0.7071068, 0.0, 0.0, 0.7071068))
+        bpy.context.view_layer.update()
+        expected_center = (
+            sum(
+                (src.matrix_world @ Vector(c) for c in src.bound_box), Vector((0, 0, 0))
+            )
+            / 8.0
+        )
+        expected_dims = src.dimensions.copy()
+
+        def bbox_center(obj):
+            return (
+                sum(
+                    (obj.matrix_world @ Vector(c) for c in obj.bound_box),
+                    Vector((0, 0, 0)),
+                )
+                / 8.0
+            )
+
+        def assert_proxy_matches(proxy):
+            self.assertEqual(proxy.get("phys_proxy"), "box")
+            self.assertIn(cgf, proxy.users_collection)
+            center = bbox_center(proxy)
+            for got, want in zip(center, expected_center):
+                self.assertAlmostEqual(got, want, places=3)
+            for got, want in zip(proxy.dimensions, expected_dims):
+                self.assertAlmostEqual(got, want, places=3)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        src.select_set(True)
+        bpy.context.view_layer.objects.active = src
+        result = bpy.ops.bcry.add_proxy("EXEC_DEFAULT", type_="box")
+        self.assertIn("FINISHED", result)
+        proxy = bpy.data.objects.get("SourceMesh_box-proxy")
+        self.assertIsNotNone(proxy)
+        self.assertIsNone(proxy.parent)
+        assert_proxy_matches(proxy)
+
+        # Child proxy: parented to the source, still enveloping it.
+        result = bpy.ops.bcry.add_proxy("EXEC_DEFAULT", type_="box", child_=True)
+        self.assertIn("FINISHED", result)
+        child_proxy = bpy.data.objects.get("SourceMesh_box-proxy.001")
+        self.assertIsNotNone(child_proxy)
+        self.assertIs(child_proxy.parent, src)
+        assert_proxy_matches(child_proxy)
+
     def test_g09_path_helpers_round_trip(self):
         import tempfile
 

@@ -3,6 +3,7 @@
 # Purpose:     All operator classes related to physics proxies, joints, and UDPs
 # ------------------------------------------------------------------------------
 
+import bmesh
 import bpy
 from bpy.props import (
     BoolProperty,
@@ -10,7 +11,7 @@ from bpy.props import (
     FloatProperty,
     StringProperty,
 )
-from mathutils import Vector
+from mathutils import Matrix, Quaternion, Vector
 
 from .. import utils
 
@@ -251,62 +252,85 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
             self.report({"ERROR"}, f"Object {object_.name} is not in any export node!")
             return {"CANCELLED"}
 
-        bpy.ops.object.select_all(action="DESELECT")
-        object_.select_set(True)
-        old_origin = object_.location.copy()
-        old_cursor = bpy.context.scene.cursor.location.copy()
-        bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
-        bpy.ops.object.select_all(action="DESELECT")
+        # The source's world placement must be captured first: its local
+        # `location`/`rotation_euler`/`dimensions` lose parent
+        # rotation/scale and quaternion/axis-angle orientation, which is
+        # exactly what made proxies land in the wrong place/size.
+        bpy.context.view_layer.update()
+        source_world = object_.matrix_world.copy()
+        source_dimensions = object_.dimensions.copy()
+        if source_dimensions.length < 1e-8:
+            self.report({"ERROR"}, f"Object {object_.name} has no size for a proxy.")
+            return {"CANCELLED"}
 
-        bpy.ops.mesh.primitive_cube_add()
-        bound_box = bpy.context.active_object
-        bound_box.name = f"{object_.name}_{self.type_}-proxy"
+        # Build a unit cube directly in the space the proxy will live in:
+        # world space for a standalone proxy (geometry baked, identity
+        # object transform), or the source's local space for a child
+        # proxy (unit cube scaled to the source's local dimensions, so
+        # object bounds match the source bounds under the same parent).
+        bound_box = bpy.data.objects.new(
+            f"{object_.name}_{self.type_}-proxy", bpy.data.meshes.new("ProxyCube")
+        )
+        object_.users_collection[0].objects.link(bound_box)
         bound_box.display_type = "WIRE"
-
-        bound_box.dimensions = object_.dimensions
-        bound_box.location = object_.location
-        bound_box.rotation_euler = object_.rotation_euler
-
-        # Blender 5.2 UV API.
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)
+        bm.to_mesh(bound_box.data)
+        bm.free()
         if not bound_box.data.uv_layers:
             bound_box.data.uv_layers.new()
 
         if self.child_:
-            bpy.ops.object.transform_apply(location=True, rotation=False, scale=True)
+            # The proxy is parented to the source with identity local
+            # TRS, so it must be sized in the source's *local* space:
+            # the bound_box extent of the source mesh itself (independent
+            # of parent/world rotation and scale), not world dimensions.
+            bb = [Vector(corner) for corner in object_.bound_box]
+            local_size = Vector(
+                (
+                    max(c.x for c in bb) - min(c.x for c in bb),
+                    max(c.y for c in bb) - min(c.y for c in bb),
+                    max(c.z for c in bb) - min(c.z for c in bb),
+                )
+            )
+            if local_size.length < 1e-8:
+                local_size = source_dimensions.copy()
+            bound_box.scale = local_size
+            bound_box.parent = object_
+            bound_box.matrix_parent_inverse = Matrix.Identity(4)
+            bound_box.location = (0, 0, 0)
+            bound_box.rotation_mode = "QUATERNION"
+            bound_box.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
         else:
+            # Standalone: bake the world placement into the geometry and
+            # keep an identity object transform.
+            bound_box.matrix_world = source_world
+            bound_box.dimensions = source_dimensions
+            bpy.ops.object.select_all(action="DESELECT")
+            bound_box.select_set(True)
+            utils.set_active(bound_box)
             bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+            bpy.context.view_layer.update()
+            # Re-assert exact placement/size after baking.
+            bound_box.matrix_world = Matrix.Identity(4)
+            bound_box.dimensions = source_dimensions
 
         name = f"{utils.get_node_name(exportNode)}__99__proxy__physProxyNoDraw"
         if name in bpy.data.materials:
             proxy_material = bpy.data.materials[name]
         else:
             proxy_material = bpy.data.materials.new(name)
-        bound_box.data.materials.append(proxy_material)
+        if len(bound_box.data.materials) == 0:
+            bound_box.data.materials.append(proxy_material)
+        else:
+            bound_box.data.materials[0] = proxy_material
 
         bound_box["phys_proxy"] = self.type_
 
-        bpy.context.scene.cursor.location = old_origin
         bpy.ops.object.select_all(action="DESELECT")
-        object_.select_set(True)
-        bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
-        object_.select_set(False)
         bound_box.select_set(True)
         utils.set_active(bound_box)
-        bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
-        bpy.context.scene.cursor.location = old_cursor
-
-        if len(bound_box.users_collection) > 0:
-            for c in list(bound_box.users_collection):
-                c.objects.unlink(bound_box)
-
-        object_.users_collection[0].objects.link(bound_box)
-        bpy.ops.object.select_all(action="DESELECT")
-
-        if self.child_:
-            bound_box.parent = object_
-            bound_box.location = (0, 0, 0)
-            bound_box.rotation_euler = (0, 0, 0)
-            bound_box.scale = (1, 1, 1)
+        return {"FINISHED"}
 
     def invoke(self, context, event):
         if context is None:
