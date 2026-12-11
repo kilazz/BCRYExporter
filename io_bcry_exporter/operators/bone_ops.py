@@ -1429,15 +1429,23 @@ PREFERRED_CHAINS = (
 
 
 def _choose_anatomical_child(edit_bone):
+    """Pick the child the bone should point at.
+
+    The current bone axis is intentionally *not* required to align with
+    the chosen child: this fallback exists precisely for bones whose axis
+    was scrambled (e.g. by a bad retarget), so alignment is only a
+    tie-breaker. Preferred anatomical chains win first, then the nearest
+    child, then alignment with the current axis.
+    """
     axis = edit_bone.tail - edit_bone.head
     if axis.length < 1e-5:
-        return None
-    axis.normalize()
+        axis = Vector((0.0, 0.0, 1.0))
+    else:
+        axis.normalize()
     parent_name = _normalize_bone_name(edit_bone.name)
 
     best_child = None
-    best_score = -1.0
-    best_distance = math.inf
+    best_key = None
     for child in edit_bone.children:
         child_name = _normalize_bone_name(child.name)
         if any(token in child_name for token in HELPER_TOKENS):
@@ -1446,20 +1454,17 @@ def _choose_anatomical_child(edit_bone):
         distance = direction.length
         if distance < 1e-5:
             continue
+        preferred = any(
+            parent_token in parent_name
+            and any(token in child_name for token in child_tokens)
+            for parent_token, child_tokens in PREFERRED_CHAINS
+        )
         alignment = axis.dot(direction.normalized())
-        score = alignment
-        for parent_token, child_tokens in PREFERRED_CHAINS:
-            if parent_token in parent_name and any(
-                token in child_name for token in child_tokens
-            ):
-                score += 100.0
-                break
-        if score > best_score or (score == best_score and distance < best_distance):
-            best_score = score
-            best_distance = distance
+        # Preferred chain > nearest child > current-axis alignment.
+        key = (1 if preferred else 0, distance, -alignment)
+        if best_key is None or key < best_key:
+            best_key = key
             best_child = child
-    if best_child is None or best_score < 0.0:
-        return None
     return best_child
 
 

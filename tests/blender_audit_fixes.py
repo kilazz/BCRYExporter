@@ -7620,6 +7620,104 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNotNone(bpy.data.objects.get("HeroBody"))
         self.assertIsNotNone(bpy.data.objects.get("HeroRig"))
 
+    def test_d16_fix_bone_orientations_exact_and_topology_fallback(self):
+        import json
+
+        from mathutils import Vector
+
+        armature = self._armature("HeroRig")
+        bpy.ops.object.mode_set(mode="EDIT")
+        pelvis = armature.data.edit_bones["Root"]
+        pelvis.name = "Bip01_Pelvis"
+        pelvis.head = (0.0, 0.0, 0.0)
+        pelvis.tail = (0.0, 0.0, -0.5)
+        spine = armature.data.edit_bones.new("Bip01_Spine")
+        spine.head = (0.0, 0.0, 0.4)
+        spine.tail = (0.0, 0.4, 0.4)
+        spine.parent = pelvis
+        spine1 = armature.data.edit_bones.new("Bip01 Spine1")
+        spine1.head = (0.0, 0.4, 0.4)
+        spine1.tail = (0.0, 0.4, 0.9)
+        spine1.parent = spine
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        def axis_of(name):
+            bpy.ops.object.mode_set(mode="EDIT")
+            bone = armature.data.edit_bones[name]
+            axis = bone.tail - bone.head
+            bpy.ops.object.mode_set(mode="OBJECT")
+            return axis.normalized(), axis.length
+
+        orientations = {
+            "Bip01_Pelvis": {
+                "axis": (0.0, 0.0, 1.0),
+                "z": (0.0, 1.0, 0.0),
+                "length": 1.0,
+            },
+            "Bip01_Spine": {
+                "axis": (0.0, 0.0, 1.0),
+                "z": (1.0, 0.0, 0.0),
+                "length": 1.0,
+            },
+            # Matched only after name normalization (space vs underscores).
+            "Bip01__Spine1": {
+                "axis": (0.0, 0.0, 1.0),
+                "z": (0.0, 1.0, 0.0),
+                "length": 0.3,
+            },
+        }
+        armature["bcry_bone_orientations"] = json.dumps(orientations)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        result = bpy.ops.bcry.fix_bone_orientations("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        for name, expected_length in (
+            ("Bip01_Pelvis", 0.5),
+            ("Bip01_Spine", 0.4),
+            ("Bip01 Spine1", 0.5),
+        ):
+            axis, length = axis_of(name)
+            self.assertAlmostEqual(axis.z, 1.0, places=3, msg=name)
+            self.assertAlmostEqual(length, expected_length, places=3, msg=name)
+
+        # Without length preservation the stored lengths are used.
+        result = bpy.ops.bcry.fix_bone_orientations(
+            "EXEC_DEFAULT", preserve_bone_length=False
+        )
+        self.assertIn("FINISHED", result)
+        _, length = axis_of("Bip01 Spine1")
+        self.assertAlmostEqual(length, 0.3, places=3)
+
+        # Corrupt the stored data and scramble the pelvis axis: the
+        # topology fallback must still point pelvis at its spine child.
+        armature["bcry_bone_orientations"] = "{not json"
+        bpy.ops.object.mode_set(mode="EDIT")
+        pelvis = armature.data.edit_bones["Bip01_Pelvis"]
+        pelvis.tail = pelvis.head + Vector((0.5, 0.0, 0.0))
+        bpy.ops.object.mode_set(mode="OBJECT")
+        result = bpy.ops.bcry.fix_bone_orientations("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        axis, _ = axis_of("Bip01_Pelvis")
+        self.assertAlmostEqual(axis.z, 1.0, places=3)
+        self.assertAlmostEqual(axis.x, 0.0, places=3)
+
+        # A missing explicit .chr with the fallback disabled leaves the
+        # bone untouched and still finishes.
+        bpy.ops.object.mode_set(mode="EDIT")
+        pelvis = armature.data.edit_bones["Bip01_Pelvis"]
+        pelvis.tail = pelvis.head + Vector((0.5, 0.0, 0.0))
+        bpy.ops.object.mode_set(mode="OBJECT")
+        result = bpy.ops.bcry.fix_bone_orientations(
+            "EXEC_DEFAULT",
+            chr_file="Z:/nope/Missing.chr",
+            use_topology_fallback=False,
+        )
+        self.assertIn("FINISHED", result)
+        axis, _ = axis_of("Bip01_Pelvis")
+        self.assertAlmostEqual(axis.x, 1.0, places=3)
+
     def test_g09_path_helpers_round_trip(self):
         import tempfile
 
