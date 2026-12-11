@@ -216,26 +216,57 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
     material_name = None
 
     def execute(self, context):
+        material_name_snapshot = []
+
+        def restore_material_names():
+            restoration_errors = []
+            for material_index, (material, _name) in enumerate(material_name_snapshot):
+                _restore_step(
+                    f"temporary rename material {material_index}",
+                    lambda material=material: setattr(
+                        material,
+                        "name",
+                        f"__bcry_restore_material_{id(material):x}",
+                    ),
+                    restoration_errors,
+                )
+            for material_index, (material, original_name) in enumerate(
+                material_name_snapshot
+            ):
+                _restore_step(
+                    f"restore material name {material_index}",
+                    lambda material=material, original_name=original_name: setattr(
+                        material, "name", original_name
+                    ),
+                    restoration_errors,
+                )
+            return restoration_errors
+
+        def cancelled(message):
+            restoration_errors = restore_material_names()
+            cancellation = RuntimeError(str(message))
+            _attach_restoration_errors(cancellation, restoration_errors)
+            rendered_message = "\n".join(
+                [str(message), *getattr(cancellation, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
+
         try:
             if self.errorReport is not None:
-                return _report_operator_cancelled(self, self.errorReport)
+                return cancelled(self.errorReport)
             if self.exportNode is None:
-                return _report_operator_cancelled(self, "No Cry Export node selected.")
+                return cancelled("No Cry Export node selected.")
             if not hasattr(self.exportNode, "objects") or not hasattr(
                 self.exportNode, "name"
             ):
-                return _report_operator_cancelled(self, "No Cry Export node selected.")
+                return cancelled("No Cry Export node selected.")
             if (
                 not isinstance(self.material_name, str)
                 or not self.material_name.strip()
             ):
-                return _report_operator_cancelled(
-                    self, "Material name cannot be empty."
-                )
+                return cancelled("Material name cannot be empty.")
             if not isinstance(self.material_phys, str) or not self.material_phys:
-                return _report_operator_cancelled(
-                    self, "Physical proxy cannot be empty."
-                )
+                return cancelled("Physical proxy cannot be empty.")
 
             # Fetch active physical parameters across all registry settings.
             physics_properties = material_utils.get_material_physics() or {}
@@ -243,6 +274,10 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
             export_node_name = self.exportNode.name
             material_counter[export_node_name] = material_counter.get(
                 export_node_name, 0
+            )
+
+            material_name_snapshot.extend(
+                (material, material.name) for material in bpy.data.materials
             )
 
             handled_sub_mat_names = {}
@@ -254,9 +289,7 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
                         continue
                     material_old_name = slot.material.name
                     if not isinstance(material_old_name, str) or not material_old_name:
-                        return _report_operator_cancelled(
-                            self, "Active material has no name."
-                        )
+                        return cancelled("Active material has no name.")
                     material_old_name_no_props = material_utils.remove_bcry_properties(
                         material_old_name
                     )
@@ -264,9 +297,7 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
                         not isinstance(material_old_name_no_props, str)
                         or not material_old_name_no_props
                     ):
-                        return _report_operator_cancelled(
-                            self, "Could not remove BCry material properties."
-                        )
+                        return cancelled("Could not remove BCry material properties.")
 
                     if handled_sub_mat_names.get(material_old_name_no_props) is None:
                         material_counter[export_node_name] += 1
@@ -299,7 +330,12 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
             IndexError,
             OverflowError,
         ) as exception:
-            return _report_operator_cancelled(self, exception)
+            restoration_errors = restore_material_names()
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            return _report_operator_cancelled(self, rendered_message)
 
         return {"FINISHED"}
 

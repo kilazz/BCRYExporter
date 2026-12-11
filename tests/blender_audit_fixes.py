@@ -1933,6 +1933,149 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(output, {"CANCELLED"})
         self.assertTrue(any(level == {"ERROR"} for level, _ in invoke_operator.reports))
 
+    def test_b32_add_material_properties_exception_restores_all_material_names(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        mesh = self._mesh("X", collection=node)
+        first_material = bpy.data.materials.new("Original")
+        second_material = bpy.data.materials.new("SecondOriginal")
+        collision = bpy.data.materials.new("X__01__Original__physDefault")
+        unrelated = bpy.data.materials.new("Unrelated")
+        mesh.data.materials.append(first_material)
+        mesh.data.materials.append(second_material)
+
+        original_names = [(material, material.name) for material in bpy.data.materials]
+        injected = RuntimeError("injected rename failure")
+
+        def fail_after_first_rename(message):
+            if message.startswith("Renamed Original ->"):
+                raise injected
+
+        class FakeOperator:
+            material_name = "X"
+            material_phys = "physDefault"
+            errorReport = None
+            exportNode = node
+
+            def report(self, *_args):
+                pass
+
+        with mock.patch.object(
+            material_ops, "bcPrint", side_effect=fail_after_first_rename
+        ):
+            output = material_ops.BCRY_OT_add_material_properties.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        for material, original_name in original_names:
+            self.assertEqual(material.name, original_name, original_name)
+        self.assertIs(bpy.data.materials.get(collision.name), collision)
+        self.assertIs(bpy.data.materials.get(unrelated.name), unrelated)
+        notes = list(getattr(injected, "__notes__", []))
+        self.assertEqual(notes, [])
+
+    def test_b32_add_material_properties_early_return_restores_partial_renames(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        mesh = self._mesh("X", collection=node)
+        first_material = bpy.data.materials.new("Original")
+        second_material = bpy.data.materials.new("SecondOriginal")
+        mesh.data.materials.append(first_material)
+        mesh.data.materials.append(second_material)
+        original_names = [material.name for material in bpy.data.materials]
+
+        class FakeOperator:
+            material_name = "X"
+            material_phys = "physDefault"
+            errorReport = None
+            exportNode = node
+
+            def report(self, *_args):
+                pass
+
+        real_remove_bcry_properties = material_ops.material_utils.remove_bcry_properties
+
+        def fail_on_second_material(name):
+            if name == "SecondOriginal":
+                return None
+            return real_remove_bcry_properties(name)
+
+        with mock.patch.object(
+            material_ops.material_utils,
+            "remove_bcry_properties",
+            side_effect=fail_on_second_material,
+        ):
+            output = material_ops.BCRY_OT_add_material_properties.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(
+            [material.name for material in bpy.data.materials], original_names
+        )
+
+    def test_b32_add_material_properties_attaches_restoration_errors(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        mesh = self._mesh("X", collection=node)
+        material = bpy.data.materials.new("Original")
+        mesh.data.materials.append(material)
+        injected = BCryException("original failure")
+
+        class FakeOperator:
+            material_name = "X"
+            material_phys = "physDefault"
+            errorReport = None
+            exportNode = node
+
+            def report(self, *_args):
+                pass
+
+        real_restore_step = material_ops._restore_step
+
+        def restore_step(label, restoration, errors):
+            if label.startswith("restore material name"):
+                errors.append((label, ValueError("injected restoration failure")))
+                return False
+            return real_restore_step(label, restoration, errors)
+
+        def fail_on_rename(message):
+            if message.startswith("Renamed Original ->"):
+                raise injected
+
+        with (
+            mock.patch.object(material_ops, "bcPrint", side_effect=fail_on_rename),
+            mock.patch.object(material_ops, "_restore_step", side_effect=restore_step),
+        ):
+            output = material_ops.BCRY_OT_add_material_properties.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        notes = list(getattr(injected, "__notes__", []))
+        self.assertTrue(any("restore material name" in note for note in notes), notes)
+        self.assertTrue(any("injected restoration failure" in note for note in notes))
+
     def test_b32_generate_materials_invoke_exceptions_are_cancelled(self):
         from unittest import mock
 
