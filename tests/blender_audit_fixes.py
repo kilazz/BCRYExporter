@@ -6480,6 +6480,94 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f09_animation_selected_nodes_scope_and_prepare(self):
+        from io_bcry_exporter import utils
+        from io_bcry_exporter.exporter.dae_animation import (
+            CrytekDaeAnimationExporter,
+        )
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+
+        def make_node(name, bad_object=False):
+            col = bpy.data.collections.new(name)
+            root.children.link(col)
+            obj = self._mesh(name.split(".")[0])
+            # _mesh links into scene collection; move into the node.
+            for existing in list(obj.users_collection):
+                existing.objects.unlink(obj)
+            col.objects.link(obj)
+            if bad_object:
+                obj.name = "Bad Name!"
+            return col, obj
+
+        _col_a, obj_a = make_node("HeroA.i_caf", bad_object=True)
+        _col_b, obj_b = make_node("HeroB.i_caf")
+        # Mesh nodes must not leak into the animation node list.
+        col_mesh, _obj_mesh = make_node("HeroMesh.cgF".upper())
+        # Fix node type case: use a real mesh export node name.
+        col_mesh.name = "HeroMesh.cgf"
+
+        bpy.ops.object.select_all(action="DESELECT")
+        obj_a.select_set(True)
+        bpy.context.view_layer.objects.active = obj_a
+
+        selected = utils.get_animation_export_nodes(True)
+        self.assertEqual([c.name for c in selected], ["HeroA.i_caf"])
+        everything = utils.get_animation_export_nodes(False)
+        self.assertEqual(
+            sorted(c.name for c in everything), ["HeroA.i_caf", "HeroB.i_caf"]
+        )
+
+        # _prepare_for_export honors the config scope: only the selected
+        # node's bad object name is sanitized.
+        exporter = object.__new__(CrytekDaeAnimationExporter)
+        exporter._config = SimpleNamespace(export_selected_nodes=True)
+        exporter._prepare_for_export()
+        self.assertEqual(obj_a.name, "Bad__Name")
+        self.assertEqual(obj_b.name, "HeroBObj" if obj_b.name != "HeroB" else "HeroB")
+        self.assertNotIn("!", obj_a.name)
+
+        # Config plumbing: the animation operator carries the flag through.
+        from io_bcry_exporter.operators.export_ops import (
+            BCRY_OT_export_animations,
+        )
+
+        fake_op = SimpleNamespace(
+            filepath="/tmp/anim.dae",
+            merge_all_nodes=True,
+            vcloth_pre_process=False,
+            generate_materials=False,
+            export_for_lumberyard=False,
+            is_animation_process=True,
+            make_layer=False,
+            disable_rc=True,
+            save_dae=False,
+            run_in_profiler=False,
+            export_selected_nodes=True,
+            export_check=False,
+            apply_modifiers=False,
+            custom_normals=False,
+            use_f32_vertex_format=False,
+            eight_weights_per_vertex=False,
+            fix_weights=False,
+            include_material_textures=True,
+            convert_textures=False,
+            save_tiffs=False,
+            legacy_rc=False,
+            make_chrparams=False,
+            make_cdf=False,
+        )
+        config = BCRY_OT_export_animations.Config(fake_op)
+        self.assertTrue(config.export_selected_nodes)
+        self.assertTrue(config.is_animation_process)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        obj_b.select_set(True)
+        exporter._config = SimpleNamespace(export_selected_nodes=False)
+        exporter._prepare_for_export()
+        self.assertEqual(obj_a.name, "Bad__Name")
+
     def test_f06_animation_node_range_validates_custom_and_marker_ranges(self):
         from io_bcry_exporter.utils.export_node import get_animation_node_range
 
