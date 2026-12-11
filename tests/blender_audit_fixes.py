@@ -3907,6 +3907,37 @@ class AuditFixTests(unittest.TestCase):
                 self.assertGreater(counts[index], 0)
                 self.assertLess(counts[index], counts[index - 1])
 
+    def test_generate_lods_success_restores_original_selection_and_active(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        base = self._mesh("X", collection=node)
+        base.data.materials.append(bpy.data.materials.new("XMat"))
+        other = self._mesh("Other", collection=node)
+        unselected = self._mesh("Unselected", collection=node)
+
+        for obj in bpy.data.objects:
+            obj.select_set(False)
+        base.select_set(True)
+        other.select_set(True)
+        unselected.select_set(False)
+        bpy.context.view_layer.objects.active = base
+        original_selected = {obj.name for obj in bpy.context.selected_objects}
+
+        result = bpy.ops.bcry.generate_lod_meshes(
+            "EXEC_DEFAULT", lod_count=2, view_offset=0.0
+        )
+        self.assertIn("FINISHED", result)
+
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selected
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, base)
+        self.assertFalse(unselected.select_get())
+        for index in range(1, 3):
+            self.assertFalse(bpy.data.objects[f"X_LOD{index}"].select_get())
+
     def test_generate_lods_preserves_mesh_modifier_and_object_data(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

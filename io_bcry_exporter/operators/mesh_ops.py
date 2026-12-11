@@ -371,10 +371,7 @@ class BCRY_OT_generate_lods(bpy.types.Operator):
                     pass
             return _report_operator_cancelled(self, original_exception)
 
-        for obj in original_selected:
-            if obj.name in bpy.data.objects:
-                obj.select_set(True)
-        context.view_layer.objects.active = original_active
+        _restore_object_selection(context, original_selected, original_active)
         return {"FINISHED"}
 
     def invoke(self, context, event):
