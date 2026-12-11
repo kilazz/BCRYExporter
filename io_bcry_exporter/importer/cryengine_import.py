@@ -1765,19 +1765,24 @@ def _configure_file_logging(cdf_path):
         LOGGER.exception("Could not create import log directory '%s'", log_root)
         return
     log_path = log_root / (cdf_path.name + ".import.log")
-    for handler in list(LOGGER.handlers):
-        if isinstance(handler, logging.FileHandler):
-            LOGGER.removeHandler(handler)
-            handler.close()
+    existing_file_handlers = [
+        handler
+        for handler in list(LOGGER.handlers)
+        if isinstance(handler, logging.FileHandler)
+    ]
     try:
         file_handler = logging.FileHandler(str(log_path), mode="a", encoding="utf-8")
     except OSError:
         LOGGER.exception("Could not create import log file '%s'", log_path)
         return
+
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
     )
+    for handler in existing_file_handlers:
+        LOGGER.removeHandler(handler)
+        handler.close()
     LOGGER.addHandler(file_handler)
     LOGGER.info("Detailed import log: %s", log_path)
 

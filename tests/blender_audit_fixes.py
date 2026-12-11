@@ -2358,6 +2358,44 @@ class AuditFixTests(unittest.TestCase):
             self.assertEqual(unrelated.read_bytes(), b"unrelated")
             self.assertEqual(getattr(injected, "__notes__", []), [])
 
+    def test_h15_file_logging_open_failure_preserves_existing_handlers(self):
+        import logging
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            original_handler = logging.FileHandler(
+                temp_path / "original.log", mode="a", encoding="utf-8"
+            )
+            logger = cryengine_import.LOGGER
+            initial_handlers = list(logger.handlers)
+            logger.handlers.append(original_handler)
+            try:
+                with (
+                    mock.patch.object(
+                        cryengine_import.bpy.utils,
+                        "user_resource",
+                        return_value=temp_dir,
+                    ),
+                    mock.patch.object(
+                        cryengine_import.logging.FileHandler,
+                        "__init__",
+                        side_effect=OSError("injected log-open failure"),
+                    ),
+                ):
+                    cryengine_import._configure_file_logging(Path("X.cdf"))
+
+                self.assertIn(original_handler, logger.handlers)
+                self.assertFalse(
+                    original_handler.stream.closed if original_handler.stream else False
+                )
+                self.assertEqual(logger.handlers.count(original_handler), 1)
+            finally:
+                logger.handlers[:] = initial_handlers
+                original_handler.close()
+
     def test_b41_dae_converter_exception_restores_dae_lyr_and_rcdone(self):
         import tempfile
         from xml.dom.minidom import Document
