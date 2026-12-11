@@ -89,6 +89,13 @@ def _armatures_for_export(selected_only=False):
     return sorted(armatures, key=lambda item: item.name)
 
 
+def _value_is_finite(value):
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _matrix_has_only_finite_values(transform):
     if transform is None:
         return False
@@ -274,9 +281,45 @@ def _check_shape_keys(obj, issues):
                 break
     if basis is None and blocks and blocks[0].name == "Basis":
         basis = blocks[0]
-    nonzero = [
-        block.name for block in blocks if block != basis and abs(block.value) > 1e-6
-    ]
+    nonfinite_influences = []
+    nonfinite_coordinates = []
+    nonzero = []
+    for block in blocks:
+        influence = getattr(block, "value", None)
+        finite_influence = _value_is_finite(influence)
+        if not finite_influence:
+            nonfinite_influences.append(block.name)
+        elif block != basis and abs(influence) > 1e-6:
+            nonzero.append(block.name)
+
+        for key_vertex in getattr(block, "data", None) or []:
+            coordinates = getattr(key_vertex, "co", None)
+            if coordinates is None or not all(
+                _value_is_finite(component) for component in coordinates
+            ):
+                nonfinite_coordinates.append(block.name)
+                break
+
+    if nonfinite_influences:
+        issues.append(
+            ValidationIssue(
+                "Morph",
+                obj.name,
+                "shape key influence is NaN or infinite: "
+                + ", ".join(nonfinite_influences[:10]),
+                blocking=True,
+            )
+        )
+    if nonfinite_coordinates:
+        issues.append(
+            ValidationIssue(
+                "Morph",
+                obj.name,
+                "shape key coordinates contain NaN or infinite values: "
+                + ", ".join(nonfinite_coordinates[:10]),
+                blocking=True,
+            )
+        )
     if nonzero:
         issues.append(
             ValidationIssue(

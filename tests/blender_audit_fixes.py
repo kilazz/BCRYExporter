@@ -674,6 +674,45 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_b23_check_shape_keys_rejects_nonfinite_influence_and_coordinates(self):
+        obj = self._mesh()
+        obj.shape_key_add(name="Basis")
+        morph = obj.shape_key_add(name="Morph")
+        morph.value = float("nan")
+
+        issues = []
+        _check_shape_keys(obj, issues)
+        self.assertTrue(
+            any("influence is NaN or infinite" in issue.message for issue in issues)
+        )
+        self.assertTrue(
+            all(
+                issue.blocking
+                for issue in issues
+                if "influence is NaN or infinite" in issue.message
+            )
+        )
+
+        morph.value = 0.0
+        coordinate = morph.data[0].co.copy()
+        coordinate.x = float("nan")
+        morph.data[0].co = coordinate
+        issues = []
+        _check_shape_keys(obj, issues)
+        self.assertTrue(
+            any(
+                "coordinates contain NaN or infinite" in issue.message
+                for issue in issues
+            )
+        )
+        self.assertTrue(
+            all(
+                issue.blocking
+                for issue in issues
+                if "coordinates contain NaN or infinite" in issue.message
+            )
+        )
+
     def test_c02_basis_uses_relative_key_not_name_and_keyed_basis_name(self):
         from io_bcry_exporter.operators.morph_ops import _basis_key, _key_blocks
 
