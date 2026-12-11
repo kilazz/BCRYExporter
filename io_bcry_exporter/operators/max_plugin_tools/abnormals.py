@@ -352,9 +352,11 @@ def _apply_auto_chamfer(mesh, source, method, radius, segments):
         # unless a selected source face still supplies its group.
         created_faces = result.get("faces", [])
         if created_faces:
-            color_layer = bm.loops.layers.color.get(ABNORMALS_LAYER)
-            if color_layer is not None:
-                clear_color = (1.0, 1.0, 1.0, 1.0)
+            clear_color = (1.0, 1.0, 1.0, 1.0)
+            for layers in (bm.loops.layers.float_color, bm.loops.layers.color):
+                color_layer = layers.get(ABNORMALS_LAYER)
+                if color_layer is None:
+                    continue
                 for face in created_faces:
                     for loop in face.loops:
                         loop[color_layer] = clear_color

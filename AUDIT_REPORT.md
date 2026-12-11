@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **55** `[x]`, **37** `[~]`, **61** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **55** `[x]`, **38** `[~]`, **60** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 190 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 191 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -243,7 +243,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 
 - [x] *(UV conversion matches the legacy palette on red/green instead of the impossible `rgb=(u,v,v)` triple; color conversion is domain-aware; regression covers UV and BYTE_COLOR channels)* `_convert_legacy_colors` UV packing `rgb=(u,v,v)`; verify original MaxPluginTools packing + `_match_legacy_color`, legacy `LEGACY_GROUP_COLORS`, `LEGACY`, `UV`, `Color`, `Illumination`, `Alpha`, `VertexIllumination`, `Col`.
 - [x] *(color read/write map corner loops to POINT or CORNER attribute indices and round-trip both FLOAT_COLOR POINT and BYTE_COLOR CORNER; regression covers both)* `_read_group_value`, `_write_group_value`, `_read_color_value`, `_write_color_value`, CORNER + POINT, BYTE + FLOAT; `Alpha` alpha channel vs average RGB; output `BCRY` convention; exporter reads active color only; externally created layers.
-- [ ] **J11** `_apply_auto_chamfer`, `mesh_ops`, BMesh color layer + `float_color`, created faces, sharp + smoothing + material + custom normals + selection restore; `mesh.shade_smooth`, `mark_sharp`, `material_index`.
+- [~] *(chamfer clears generated faces in FLOAT_COLOR and BYTE_COLOR Abnormals layers; regression checks face growth, kept selected values and cleared new faces; sharp/smoothing/material parity still pending)* `_apply_auto_chamfer`, `mesh_ops`, BMesh color layer + `float_color`, created faces, sharp + smoothing + material + custom normals + selection restore; `mesh.shade_smooth`, `mark_sharp`, `material_index`.
 - [~] *(UV layer creation now stops if Blender refuses a new layer instead of looping forever; saved-channel, invalid-ID and name-collision cases still pending)* `_get_uv_layer` `UV_LAYERS_MAX`, `uv_layers.new()` `None`, infinite loop; invalid `recorded_channel`, `recorded_uv`, saved ID properties `load_uv`, `save_uv`, `clear`, `hotkey`, name collisions `UV*`, safe `int`, `max=99`.
 - [ ] **J13** `_abnormals_set_overlay`, `show_normals`, `show_normals_size`, `viewport`, `_abnormals_draw`, overlay + GPU restore + mode + exception; original active; keymap conflicts + register/unregister + hotkeys + group + color; `select_abnormal_group`.
 - [ ] **J14** `_apply`, `_clear`, `_save`, `_load`, `_chamfer`, `_hard_chamfer`, `_select`, `_set_group`, `_toggle`, group `1-4`, clear groups, legacy aliases `assign_abnormal_group`, `flow_paint`, `create_decal`, etc.

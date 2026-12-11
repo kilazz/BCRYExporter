@@ -5782,6 +5782,29 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j11_abnormals_chamfer_clears_new_faces(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalChamfer")
+        mesh = obj.data
+        attr = mesh.color_attributes.new(
+            name=abnormals.ABNORMALS_LAYER, type="FLOAT_COLOR", domain="CORNER"
+        )
+        for data in attr.data:
+            data.color = (0.1, 0.1, 0.1, 1.0)
+        for edge in mesh.edges:
+            edge.use_edge_sharp = True
+        original_faces = len(mesh.polygons)
+
+        abnormals._apply_auto_chamfer(mesh, "HARD_EDGES", "STANDARD", 0.05, 1)
+
+        self.assertGreater(len(mesh.polygons), original_faces)
+        chamfer_attr = mesh.color_attributes.get(abnormals.ABNORMALS_LAYER)
+        self.assertIsNotNone(chamfer_attr)
+        values = [round(data.color[0], 3) for data in chamfer_attr.data]
+        self.assertIn(1.0, values)
+        self.assertIn(0.1, values)
+
     def test_j09_abnormals_converts_legacy_uv_and_color(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 
