@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **57** `[x]`, **50** `[~]`, **46** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **57** `[x]`, **51** `[~]`, **45** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 201 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 202 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -200,7 +200,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] *(malformed and truncated chunk files, unknown versions and out-of-range chunks now have regressions; finite checks cover positions, normals, UVs, weights; the remaining float/UTF-8 matrix needs sample files)* `_read_cgf`, `_read_skin`, `_read_cgf_0745`, `_read_cgf_0745_from_chunks`, `_read_cgf_0745_mesh`; malformed + truncated + integer + endian + UTF-8 + float + NaN + finite; `struct.error`; error wrapping + cause.
 - [x] **H15** `_configure_file_logging`; remove/replace source-side `.import.log`, `mode="w"`, truncate, create for failed; user log dir; `mode="a"`; unique; `try/finally`; `LOGGER` handlers + `propagate`. *(user-level `bcry_logs` dir + append `mode="a"` + `.import.log` not written beside source + original FileHandlers preserved when new handler cannot open; original handler list + streams restored + created handler removed + independently restored per item + restoration-error `add_note` on FileHandler open + setup + close + registration + append failure; original exception preserved; `propagate` unchanged verified; unique append-output collision handling + numeric suffix verified; concurrency-safe `O_EXCL` unique reservation; `try/finally` on main restoration verified; full-function `try/finally` restores `propagate` + `_restore_step` + `add_note` + original exception verified; created log output removed on reservation-close + construction + mutation failure; `os.close` failure restores output + `_restore_step` + `add_note` + original exception verified)*
 - [x] **H16** `.chr`, `.skin`, `.cgf`, `.cdf`, `.cga`, `.skin` importer operator exception type; `CANCELLED`; `report`; state; `FileNotFoundError`; `ValueError`; `TypeError`; `KeyError`; `IndexError`; `AttributeError`; `OverflowError`.
-- [ ] **H17** `_read_cdf`, `_read_cdf_attachment_records`, `_read_cdf_skin_attachments`, `_read_cdf_skin_attachments`; CryEngine-specific CDF versions; root `.chr` reference matching `chr_path_override`; `.chr` source selection; attachment names + `.001`.
+- [~] *(parser tolerates bad position/rotation/flags and unknown attachment types, and wraps malformed XML and a missing model with clear errors; regression covers these; real CryEngine CDF versions still need samples)* `_read_cdf`, `_read_cdf_attachment_records`, `_read_cdf_skin_attachments`, `_read_cdf_skin_attachments`; CryEngine-specific CDF versions; root `.chr` reference matching `chr_path_override`; `.chr` source selection; attachment names + `.001`.
 - [x] **H18** Importer output generated `.import.log`, no unrelated modifications; `.blend` user file safety; output collection `.001`; name collisions; cleanup.
 
 ---

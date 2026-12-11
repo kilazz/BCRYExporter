@@ -5859,6 +5859,43 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_h17_cdf_parser_handles_bad_values(self):
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            good = root / "Bad.cdf"
+            good.write_text(
+                "<CryXmlB><Model File='chars/Hero.chr'/>"
+                "<AttachmentList><Attachment AName='Bad' Type='CA_BOGUS'"
+                " Binding='bone_x' Position='1,nan,3' Rotation='bad' Flags='abc'/>"
+                "</AttachmentList></CryXmlB>",
+                encoding="utf-8",
+            )
+            model, records = cryengine_import._read_cdf_attachment_records(good)
+            self.assertEqual(model, "chars/Hero.chr")
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["type"], "CA_INVALID")
+            self.assertEqual(records[0]["flags"], 0)
+            self.assertEqual(records[0]["position"], (0.0, 0.0, 0.0))
+            self.assertEqual(records[0]["rotation"], (1.0, 0.0, 0.0, 0.0))
+
+            no_model = root / "NoModel.cdf"
+            no_model.write_text(
+                "<CryXmlB><AttachmentList/></CryXmlB>", encoding="utf-8"
+            )
+            with self.assertRaises(RuntimeError) as context:
+                cryengine_import._read_cdf_attachment_records(no_model)
+            self.assertIn("no Model File", str(context.exception))
+
+            broken = root / "Broken.cdf"
+            broken.write_text("<CryXmlB><Model", encoding="utf-8")
+            with self.assertRaises(RuntimeError) as context:
+                cryengine_import._read_cdf_attachment_records(broken)
+            self.assertIn("Could not read CDF", str(context.exception))
+
     def test_c10_extract_morph_skips_duplicate_names(self):
         base = self._mesh("MorphBaseExtract")
         source = self._mesh("MorphSourceExtract")
