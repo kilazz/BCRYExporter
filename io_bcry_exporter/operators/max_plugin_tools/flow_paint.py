@@ -38,9 +38,12 @@ def _get_flow_layer(mesh):
             name=FLOW_LAYER, type="BYTE_COLOR", domain="CORNER"
         )
     elif attr.domain != "CORNER":
-        attr = mesh.color_attributes.new(
-            name=FLOW_LAYER + "_CORNER", type="BYTE_COLOR", domain="CORNER"
-        )
+        # Keep one corner layer; do not create a new `.001` layer per call.
+        attr = mesh.color_attributes.get(FLOW_LAYER + "_CORNER")
+        if attr is None or attr.domain != "CORNER":
+            attr = mesh.color_attributes.new(
+                name=FLOW_LAYER + "_CORNER", type="BYTE_COLOR", domain="CORNER"
+            )
     return set_active_color(mesh, attr)
 
 
@@ -71,32 +74,42 @@ def _flow_draw():
     except ImportError:
         return
 
-    mesh.calc_tangents()
-    mesh.update()
-    matrix_3x3 = obj.matrix_world.to_3x3()
+    if not mesh.uv_layers:
+        return  # calc_tangents needs a UV map
     matrix = obj.matrix_world
+    normal_matrix = matrix.inverted_safe().transposed().to_3x3()
     positions = []
-    for poly in mesh.polygons:
-        for loop_index in poly.loop_indices:
-            if loop_index >= len(attr.data):
-                continue
-            loop = mesh.loops[loop_index]
-            vert_index = loop.vertex_index
-            start = matrix @ mesh.vertices[vert_index].co
-            color = attr.data[loop_index].color
-            dx = -(float(color[0]) * 2.0 - 1.0)  # FLIP_FLOW_X, matching MaxPluginTools
-            dy = float(color[1]) * 2.0 - 1.0
-            tangent = (matrix_3x3 @ loop.tangent).normalized()
-            normal = (matrix_3x3 @ loop.normal).normalized()
-            bitangent = (normal.cross(tangent)).normalized()
-            direction = tangent * dx + bitangent * dy
-            if direction.length > 0.000001:
-                direction.normalize()
-            else:
-                direction = Vector((0.0, 0.0, 0.0))
-            positions.extend((tuple(start), tuple(start + direction * display_length)))
-    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
-        mesh.free_tangents()
+    try:
+        mesh.calc_tangents()
+        mesh.update()
+        for poly in mesh.polygons:
+            for loop_index in poly.loop_indices:
+                if loop_index >= len(attr.data):
+                    continue
+                loop = mesh.loops[loop_index]
+                vert_index = loop.vertex_index
+                start = matrix @ mesh.vertices[vert_index].co
+                color = attr.data[loop_index].color
+                dx = -(
+                    float(color[0]) * 2.0 - 1.0
+                )  # FLIP_FLOW_X, matching MaxPluginTools
+                dy = float(color[1]) * 2.0 - 1.0
+                tangent = (normal_matrix @ loop.tangent).normalized()
+                normal = (normal_matrix @ loop.normal).normalized()
+                bitangent = (normal.cross(tangent)).normalized()
+                direction = tangent * dx + bitangent * dy
+                if direction.length > 0.000001:
+                    direction.normalize()
+                else:
+                    direction = Vector((0.0, 0.0, 0.0))
+                positions.extend(
+                    (tuple(start), tuple(start + direction * display_length))
+                )
+    except (RuntimeError, ValueError, TypeError, AttributeError):
+        return
+    finally:
+        with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+            mesh.free_tangents()
     if not positions:
         return
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
@@ -163,6 +176,10 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
             self.tangents_ready = True
         except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
             self.report({"WARNING"}, f"Need UV map for correct flow painting: {exc}")
+        original_active_color = mesh.color_attributes.active_color
+        self.original_color_name = (
+            original_active_color.name if original_active_color is not None else None
+        )
         color_layer = _get_flow_layer(mesh)
         self.color_layer_name = color_layer.name
         self.painting = False
@@ -193,6 +210,13 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
             self.tangents_ready = False
             with suppress(RuntimeError, ValueError, TypeError, AttributeError):
                 self.obj.data.free_tangents()
+        original_color = None
+        if getattr(self, "original_color_name", None) and self.obj and self.obj.data:
+            original_color = self.obj.data.color_attributes.get(
+                self.original_color_name
+            )
+        if original_color is not None:
+            set_active_color(self.obj.data, original_color)
         _FLOW_PAINT_VIEWPORT.hide()
         _FLOW_PAINT_VIEWPORT.tag_redraw()
         if context.area:

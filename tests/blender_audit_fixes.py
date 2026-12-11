@@ -5782,6 +5782,30 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j07_flow_paint_reuses_corner_layer_and_restores_colors(self):
+        from io_bcry_exporter.operators.max_plugin_tools import flow_paint
+
+        obj = self._mesh("FlowLayer")
+        mesh = obj.data
+        mesh.color_attributes.new(name="Col", type="BYTE_COLOR", domain="POINT")
+
+        first = flow_paint._get_flow_layer(mesh)
+        second = flow_paint._get_flow_layer(mesh)
+        self.assertEqual(first.name, second.name)
+        self.assertEqual(first.domain, "CORNER")
+        self.assertEqual(
+            [attr.name for attr in mesh.color_attributes].count("Col_CORNER"), 1
+        )
+
+        for data in first.data:
+            data.color = (0.25, 0.5, 0.75, 1.0)
+        snapshot = flow_paint._snapshot_color_layer(first)
+        for data in first.data:
+            data.color = (0.0, 0.0, 0.0, 1.0)
+        flow_paint._restore_color_layer(first, snapshot)
+        self.assertAlmostEqual(first.data[0].color[0], 0.25, places=2)
+        self.assertAlmostEqual(first.data[0].color[2], 0.75, places=2)
+
     def test_j13_abnormals_overlay_lifecycle(self):
         from io_bcry_exporter.operators.max_plugin_tools import abnormals
 

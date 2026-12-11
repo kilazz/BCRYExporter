@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **55** `[x]`, **42** `[~]`, **56** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **55** `[x]`, **44** `[~]`, **54** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 192 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 193 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -236,8 +236,8 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 
 - [~] *(brush radius is measured in world space and tangents use the inverse-transpose normal matrix, so nonuniform scale and shear no longer skew painting; manual stroke check pending)* Brush radius local vs world; `matrix_world.to_scale().x`, negative + nonuniform + object scale + rotation + translation + parent; `_paint_direction`, `_falloff_value`, `strength`, `size`, `mirror`, `mode`.
 - [~] *(world-space hit distance and inverse-transpose tangent/normal transform now replace the object-scale approximation; mirror check and Max parity pending)* Normals `matrix @ normal`, bitangent, tangent frame + sign + inverse-transpose + shear + `calc_tangents`, UV-less; world-space `hit`, `direction`, `mirror_x/y/z`, `_paint_direction`, `mirror`; match original MaxPluginTools.
-- [ ] **J07** `Col` + `FLOAT_COLOR`, `BYTE_COLOR`, CORNER + POINT conflict `Col_CORNER`, `VertexIllumination`, `Alpha`; `_get_flow_layer`, `_read_color`, `_write_color`, backup + cancel; `_cancel_stroke`, `_finish`, `_start_modal`, `_finish_stroke`, original active color + mode + selection + overlay; exception.
-- [ ] **J08** `_falloff_value`, `_falloff`, `_apply`, `_stroke`, `_modal`, ESC + right-click + cancel + mouse outside + repeated stroke; output exporter active color.
+- [~] *(one corner `Col_CORNER` layer is reused for point-domain meshes, and the original active color is restored on exit; regression covers layer reuse and stroke snapshot/restore; remaining channel cases pending)* `Col` + `FLOAT_COLOR`, `BYTE_COLOR`, CORNER + POINT conflict `Col_CORNER`, `VertexIllumination`, `Alpha`; `_get_flow_layer`, `_read_color`, `_write_color`, backup + cancel; `_cancel_stroke`, `_finish`, `_start_modal`, `_finish_stroke`, original active color + mode + selection + overlay; exception.
+- [~] *(overlay draw skips meshes without UVs, frees tangents in `finally`, and never raises from the draw handler; falloff matrix and modal ESC/right-click still need a GUI check)* `_falloff_value`, `_falloff`, `_apply`, `_stroke`, `_modal`, ESC + right-click + cancel + mouse outside + repeated stroke; output exporter active color.
 
 ### Abnormals
 
