@@ -17,6 +17,7 @@ from .. import utils
 from ..core import exceptions
 from ..core.logger import bcPrint
 from ..engine.compiler import RCInstance
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
 
 class CrytekMaterialExporter:
@@ -241,7 +242,7 @@ class CrytekMaterialExporter:
 
 
 def generate_mtl_files(config, materials=None):
-    """Generates verified CryEngine material templates (.mtl)."""
+    """Generate material files transactionally, restoring outputs on any error."""
     include_textures = getattr(config, "include_material_textures", True)
     if materials is None:
         materials = get_materials(
@@ -249,6 +250,51 @@ def generate_mtl_files(config, materials=None):
             include_textures=include_textures,
         )
 
+    output_directory = os.path.dirname(config.filepath)
+    output_targets = [
+        os.path.join(output_directory, f"{node}.mtl")
+        for node in get_material_groups(materials)
+    ]
+    original_outputs = {}
+    for filepath in output_targets:
+        if not os.path.lexists(filepath):
+            original_outputs[filepath] = None
+            continue
+        if os.path.islink(filepath) or not os.path.isfile(filepath):
+            raise exceptions.BCryException(
+                f"Material output is not a regular file: {filepath!r}."
+            )
+        with open(filepath, "rb") as material_file:
+            original_outputs[filepath] = material_file.read()
+
+    try:
+        return _generate_mtl_files(config, materials)
+    except BaseException as original_exception:
+        restoration_errors = []
+        for output_index, filepath in enumerate(output_targets):
+            original_output = original_outputs[filepath]
+
+            def remove_created(filepath=filepath):
+                if os.path.isfile(filepath) or os.path.islink(filepath):
+                    os.remove(filepath)
+
+            def restore_original(filepath=filepath, original_output=original_output):
+                with open(filepath, "wb") as material_file:
+                    material_file.write(original_output)
+
+            _restore_step(
+                f"restore material output {output_index}",
+                remove_created if original_output is None else restore_original,
+                restoration_errors,
+            )
+        _attach_restoration_errors(original_exception, restoration_errors)
+        raise
+
+
+def _generate_mtl_files(config, materials):
+    """Generates verified CryEngine material templates (.mtl)."""
+    include_textures = getattr(config, "include_material_textures", True)
+    output_directory = os.path.dirname(config.filepath)
     generated_files = []
     for node in get_material_groups(materials):
         doc = Document()
@@ -283,7 +329,7 @@ def generate_mtl_files(config, materials=None):
         doc.appendChild(parent_material)
 
         filename = f"{node}.mtl"
-        filepath = os.path.join(os.path.dirname(config.filepath), filename)
+        filepath = os.path.join(output_directory, filename)
         utils.generate_xml(filepath, doc, overwrite=True, ind=1)
         utils.clear_xml_header(filepath)
         generated_files.append(filepath)

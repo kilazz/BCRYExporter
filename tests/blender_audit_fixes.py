@@ -2305,6 +2305,101 @@ class AuditFixTests(unittest.TestCase):
                     any(level == {"ERROR"} for level, _ in operator.reports)
                 )
 
+    def test_generate_materials_exception_restores_partial_outputs(self):
+        from io_bcry_exporter.exporter import materials as material_utils
+
+        with __import__("tempfile").TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            first_output = temp_path / "X.mtl"
+            second_output = temp_path / "Y.mtl"
+            first_output.write_bytes(b"original X")
+            second_output.write_bytes(b"original Y")
+            created_output = temp_path / "Created.mtl"
+            injected = BCryException("injected output failure")
+
+            material = bpy.data.materials.new("X")
+            # Only X + Y outputs are attempted; pre-existing unrelated output stays intact.
+            unrelated = temp_path / "Unrelated.mtl"
+            unrelated.write_bytes(b"unrelated")
+
+            calls = []
+
+            def fail_on_second_output(filepath, _contents, **_kwargs):
+                calls.append(Path(filepath))
+                if len(calls) == 1:
+                    Path(filepath).write_bytes(b"partial replacement")
+                    return
+                raise injected
+
+            config = SimpleNamespace(
+                filepath=str(temp_path / "X.dae"),
+                convert_textures=False,
+                include_material_textures=False,
+                export_selected_nodes=False,
+            )
+            materials = {
+                "X__01__X__physDefault": material,
+                "Y__01__Y__physDefault": material,
+            }
+            with (
+                mock.patch.object(
+                    material_utils.utils,
+                    "generate_xml",
+                    side_effect=fail_on_second_output,
+                ),
+                self.assertRaises(BCryException) as caught,
+            ):
+                material_utils.generate_mtl_files(config, materials=materials)
+
+            self.assertIs(caught.exception, injected)
+            self.assertEqual(first_output.read_bytes(), b"original X")
+            self.assertEqual(second_output.read_bytes(), b"original Y")
+            self.assertFalse(created_output.exists())
+            self.assertEqual(unrelated.read_bytes(), b"unrelated")
+            self.assertEqual(getattr(injected, "__notes__", []), [])
+
+    def test_generate_materials_exception_removes_created_outputs(self):
+        from io_bcry_exporter.exporter import materials as material_utils
+
+        with __import__("tempfile").TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            original_output = temp_path / "X.mtl"
+            original_output.write_bytes(b"original X")
+            created_output = temp_path / "Created.mtl"
+            injected = RuntimeError("injected output failure")
+            calls = []
+
+            def fail_after_creating_second_output(filepath, _contents, **_kwargs):
+                calls.append(Path(filepath))
+                Path(filepath).write_bytes(b"partial")
+                if len(calls) == 2:
+                    raise injected
+
+            material = bpy.data.materials.new("X")
+            config = SimpleNamespace(
+                filepath=str(temp_path / "X.dae"),
+                convert_textures=False,
+                include_material_textures=False,
+                export_selected_nodes=False,
+            )
+            materials = {
+                "X__01__X__physDefault": material,
+                "Created__01__X__physDefault": material,
+            }
+            with (
+                mock.patch.object(
+                    material_utils.utils,
+                    "generate_xml",
+                    side_effect=fail_after_creating_second_output,
+                ),
+                self.assertRaises(RuntimeError) as caught,
+            ):
+                material_utils.generate_mtl_files(config, materials=materials)
+
+            self.assertIs(caught.exception, injected)
+            self.assertEqual(original_output.read_bytes(), b"original X")
+            self.assertFalse(created_output.exists())
+
     def test_generate_materials_verifies_generated_mtl_output(self):
         from types import SimpleNamespace
 

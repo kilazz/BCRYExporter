@@ -67,7 +67,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 - [ ] **B38** `material` conversion doesn't preserve full CryEngine material; Principled conversion incomplete; `shininess`, `specular`, `emissive`, `opacity`, normal map, diffuse map, generated/embedded/packed images.
 - [ ] **B39** `_find_image_texture` scans image/node names, not links; `_load...`; packed/generated `filepath`; `.tif/.dds` conversion; normal-map `_ddn`, `_ddna`, `Bumpmap`, `NormalMap`, `Normal Map`; `image.name` sanitization reversibility.
 - [ ] **B40** `_DAEConverter` generated `.chrparams`, `.cdf`, `.lyr`, `.mtl`, `.cgf`, `.chr`, `.skin`, `.cga`, animation outputs don't uniformly use `overwrite=True`; stale output can remain while `FINISHED`.
-- [ ] **B41** Failed export can leave partial `.dae`, `.rcdone`, `.lyr`, `.caf`, `.anm`, `.cryasset`, `.animsettings`, `.$animsettings`, `.tif`, `.dds`, `.mtl`, logs; no output directory policy.
+- [~] **B41** Failed export can leave partial `.dae`, `.rcdone`, `.lyr`, `.caf`, `.anm`, `.cryasset`, `.animsettings`, `.$animsettings`, `.tif`, `.dds`, `.mtl`, logs; no output directory policy. *(`generate_mtl_files` transactionally restores original generated `.mtl` bytes + removes created outputs on exception; rejects non-regular + symlink outputs; per-output restoration + `add_note`; verified partial replacement + created output + unrelated output preservation; remaining outputs + logs + output directory policy pending)*
 
 ---
 
