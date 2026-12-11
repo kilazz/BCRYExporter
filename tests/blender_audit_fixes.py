@@ -4984,6 +4984,22 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b32_add_proxy_invoke_rejects_missing_context(self):
+        from io_bcry_exporter.operators import proxy_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        output = proxy_ops.BCRY_OT_add_proxy.invoke(operator, None, None)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
     def test_b04_add_proxy_propagates_cancelled_invalid_and_exception(self):
         from types import SimpleNamespace
         from unittest import mock

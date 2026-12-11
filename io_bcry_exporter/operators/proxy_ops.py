@@ -203,6 +203,8 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
             bound_box.scale = (1, 1, 1)
 
     def invoke(self, context, event):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         if (
             context.object is None
             or context.object.type != "MESH"
