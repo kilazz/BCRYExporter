@@ -5109,6 +5109,87 @@ class AuditFixTests(unittest.TestCase):
             )
         )
 
+    def test_b32_edit_inverse_kinematics_invalid_context_and_exception_rollback(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import bone_ops
+
+        class FakeOperator:
+            def __init__(self, bone=None):
+                self.bone = bone
+                self.reports = []
+                self.proxy_type = "physDefault"
+                self.is_rotation_lock = [True, False, True]
+                self.rotation_min = [-90, -45, 0]
+                self.rotation_max = [90, 45, 30]
+                self.bone_spring = [0.1, 0.2, 0.3]
+                self.bone_spring_tension = [0.4, 0.5, 0.6]
+                self.bone_damping = [0.7, 0.8, 0.9]
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        output = bone_ops.BCRY_OT_edit_inverse_kinematics.invoke(operator, None, None)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
+        operator = FakeOperator()
+        output = bone_ops.BCRY_OT_edit_inverse_kinematics.execute(
+            operator, SimpleNamespace()
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
+        armature = self._armature("Rig")
+        pose_bone = armature.pose.bones[0]
+        pose_bone["phys_proxy"] = "physProxyNoDraw"
+        pose_bone["Spring"] = [1.0, 1.0, 1.0]
+        pose_bone["Spring Tension"] = [2.0, 2.0, 2.0]
+        pose_bone["Damping"] = [3.0, 3.0, 3.0]
+
+        def snapshot_properties():
+            result = {}
+            for name in ("phys_proxy", "Spring", "Spring Tension", "Damping"):
+                value = pose_bone[name]
+                if isinstance(value, str):
+                    result[name] = value
+                else:
+                    result[name] = list(value)
+            return result
+
+        original_properties = snapshot_properties()
+        original_locks = (
+            pose_bone.lock_ik_x,
+            pose_bone.lock_ik_y,
+            pose_bone.lock_ik_z,
+        )
+        original_min = (pose_bone.ik_min_x, pose_bone.ik_min_y, pose_bone.ik_min_z)
+        original_max = (pose_bone.ik_max_x, pose_bone.ik_max_y, pose_bone.ik_max_z)
+        injected = RuntimeError("injected IK update failure")
+        operator = FakeOperator(pose_bone)
+
+        with mock.patch.object(bone_ops.math, "radians", side_effect=injected):
+            output = bone_ops.BCRY_OT_edit_inverse_kinematics.execute(
+                operator, SimpleNamespace()
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(snapshot_properties(), original_properties)
+        self.assertEqual(
+            (pose_bone.lock_ik_x, pose_bone.lock_ik_y, pose_bone.lock_ik_z),
+            original_locks,
+        )
+        self.assertEqual(
+            (pose_bone.ik_min_x, pose_bone.ik_min_y, pose_bone.ik_min_z), original_min
+        )
+        self.assertEqual(
+            (pose_bone.ik_max_x, pose_bone.ik_max_y, pose_bone.ik_max_z), original_max
+        )
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_a09_apply_animation_scale_requires_existing_animation_data_and_action(
         self,
     ):

@@ -28,6 +28,7 @@ from .. import utils
 # Modular package imports
 from ..core.logger import bcPrint
 from ..engine import constants
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
 
 class BCRY_OT_edit_inverse_kinematics(bpy.types.Operator):
@@ -96,6 +97,9 @@ class BCRY_OT_edit_inverse_kinematics(bpy.types.Operator):
     bone = None
 
     def invoke(self, context, event):
+        if context is None:
+            self.report({"ERROR"}, "No context.")
+            return {"CANCELLED"}
         if (
             context.object is None
             or context.object.type != "ARMATURE"
@@ -134,27 +138,90 @@ class BCRY_OT_edit_inverse_kinematics(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        if self.bone is None:
+        bone = getattr(self, "bone", None)
+        if bone is None:
             self.report({"ERROR"}, "No active bone selected.")
             return {"CANCELLED"}
 
-        self.bone["phys_proxy"] = self.proxy_type
+        property_names = ("phys_proxy", "Spring", "Spring Tension", "Damping")
+        attribute_names = (
+            "lock_ik_x",
+            "lock_ik_y",
+            "lock_ik_z",
+            "ik_min_x",
+            "ik_min_y",
+            "ik_min_z",
+            "ik_max_x",
+            "ik_max_y",
+            "ik_max_z",
+        )
+        original_properties = {
+            name: (name in bone, bone.get(name, None)) for name in property_names
+        }
+        original_attributes = {name: getattr(bone, name) for name in attribute_names}
 
-        self.bone.lock_ik_x = self.is_rotation_lock[0]
-        self.bone.lock_ik_y = self.is_rotation_lock[1]
-        self.bone.lock_ik_z = self.is_rotation_lock[2]
+        def restore_bone_state():
+            restoration_errors = []
+            for name, (existed, value) in original_properties.items():
+                if not existed:
 
-        self.bone.ik_min_x = math.radians(self.rotation_min[0])
-        self.bone.ik_min_y = math.radians(self.rotation_min[1])
-        self.bone.ik_min_z = math.radians(self.rotation_min[2])
+                    def remove_created_property(name=name):
+                        if name in bone:
+                            del bone[name]
 
-        self.bone.ik_max_x = math.radians(self.rotation_max[0])
-        self.bone.ik_max_y = math.radians(self.rotation_max[1])
-        self.bone.ik_max_z = math.radians(self.rotation_max[2])
+                    _restore_step(
+                        f"remove created bone property {name!r}",
+                        remove_created_property,
+                        restoration_errors,
+                    )
+                    continue
 
-        self.bone["Spring"] = self.bone_spring
-        self.bone["Spring Tension"] = self.bone_spring_tension
-        self.bone["Damping"] = self.bone_damping
+                def restore_property(name=name, value=value):
+                    bone[name] = value
+
+                _restore_step(
+                    f"restore bone property {name!r}",
+                    restore_property,
+                    restoration_errors,
+                )
+            for name, value in original_attributes.items():
+
+                def restore_attribute(name=name, value=value):
+                    setattr(bone, name, value)
+
+                _restore_step(
+                    f"restore bone attribute {name!r}",
+                    restore_attribute,
+                    restoration_errors,
+                )
+            return restoration_errors
+
+        try:
+            bone["phys_proxy"] = self.proxy_type
+
+            bone.lock_ik_x = self.is_rotation_lock[0]
+            bone.lock_ik_y = self.is_rotation_lock[1]
+            bone.lock_ik_z = self.is_rotation_lock[2]
+
+            bone.ik_min_x = math.radians(self.rotation_min[0])
+            bone.ik_min_y = math.radians(self.rotation_min[1])
+            bone.ik_min_z = math.radians(self.rotation_min[2])
+
+            bone.ik_max_x = math.radians(self.rotation_max[0])
+            bone.ik_max_y = math.radians(self.rotation_max[1])
+            bone.ik_max_z = math.radians(self.rotation_max[2])
+
+            bone["Spring"] = self.bone_spring
+            bone["Spring Tension"] = self.bone_spring_tension
+            bone["Damping"] = self.bone_damping
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = restore_bone_state()
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            self.report({"ERROR"}, rendered_message)
+            return {"CANCELLED"}
 
         return {"FINISHED"}
 
