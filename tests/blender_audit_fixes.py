@@ -5859,6 +5859,58 @@ class AuditFixTests(unittest.TestCase):
             abnormals._ABNORMALS_VIEWPORT.hide()
             abnormals._ABNORMALS_OVERLAY["show"] = False
 
+    def test_h13_create_armature_keeps_hierarchy_and_heads(self):
+        import json
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        def matrix(tx, ty, tz):
+            return [
+                1.0,
+                0.0,
+                0.0,
+                tx,
+                0.0,
+                1.0,
+                0.0,
+                ty,
+                0.0,
+                0.0,
+                1.0,
+                tz,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+            ]
+
+        bones = [
+            {"name": "Root", "matrix": matrix(0.0, 0.0, 0.0), "parent": -1},
+            {"name": "Child", "matrix": matrix(0.0, 1.0, 0.0), "parent": 0},
+        ]
+        scale = cryengine_import.BLENDER_UNITS_PER_CRYENGINE_METER
+        armature, names = cryengine_import._create_armature(
+            Path("Hero.chr"), bones, bpy.context.scene.collection
+        )
+        try:
+            self.assertEqual(names, ["Root", "Child"])
+            self.assertEqual(armature.name, "Hero_Armature")
+            data = armature.data
+            self.assertIn("Root", data.bones)
+            self.assertIn("Child", data.bones)
+            self.assertEqual(data.bones["Child"].parent.name, "Root")
+            self.assertAlmostEqual(
+                data.bones["Child"].head_local.y, 1.0 * scale, places=5
+            )
+            orientations = json.loads(armature["bcry_bone_orientations"])
+            self.assertEqual(set(orientations), {"Root", "Child"})
+            self.assertTrue(armature["bcry_source_chr"].endswith("Hero.chr"))
+        finally:
+            mesh = armature.data
+            bpy.data.objects.remove(armature, do_unlink=True)
+            if mesh.users == 0:
+                bpy.data.armatures.remove(mesh)
+
     def test_h11_cdf_attachment_metadata_round_trip(self):
         import tempfile
 
