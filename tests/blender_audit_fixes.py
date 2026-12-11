@@ -5484,6 +5484,36 @@ class AuditFixTests(unittest.TestCase):
             restoration_notes,
         )
 
+    def test_a09_apply_animation_scale_rejects_output_name_collision_before_changes(
+        self,
+    ):
+        armature = self._armature("Rig")
+        armature.animation_data_create()
+        original_action = bpy.data.actions.new("UniqueWalk")
+        armature.animation_data.action = original_action
+        collision = bpy.data.actions.new("UniqueWalk_scaled")
+        collision.use_fake_user = True
+        original_objects = {obj.name for obj in bpy.data.objects}
+        original_actions = list(bpy.data.actions)
+        original_selected = {obj.name for obj in bpy.context.selected_objects}
+        original_active = bpy.context.view_layer.objects.active
+        original_frame = bpy.context.scene.frame_current
+        original_scale = armature.scale.copy()
+
+        with self.assertRaisesRegex(RuntimeError, "output name collision"):
+            utils.apply_animation_scale(armature)
+
+        self.assertEqual({obj.name for obj in bpy.data.objects}, original_objects)
+        self.assertEqual(list(bpy.data.actions), original_actions)
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects}, original_selected
+        )
+        self.assertIs(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(bpy.context.scene.frame_current, original_frame)
+        self.assertEqual(armature.scale, original_scale)
+        self.assertIs(armature.animation_data.action, original_action)
+        self.assertEqual(collision.name, "UniqueWalk_scaled")
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

@@ -1020,6 +1020,12 @@ def _apply_animation_scale(armature):
     bpy.context.view_layer.active_layer_collection = x
     original_action = armature.animation_data.action
     original_actions = list(bpy.data.actions)
+    output_action_name = original_action.name + "_scaled"
+    if any(
+        action != original_action and action.name.lower() == output_action_name.lower()
+        for action in original_actions
+    ):
+        raise RuntimeError(f"Animation output name collision: {output_action_name!r}.")
     empties = []
 
     deselect_all()
@@ -1092,7 +1098,7 @@ def _apply_animation_scale(armature):
 
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    armature.animation_data.action.name = original_action.name + "_scaled"
+    armature.animation_data.action.name = output_action_name
     armature.animation_data.action.use_fake_user = True
 
     deselect_all()
