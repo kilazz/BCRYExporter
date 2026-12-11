@@ -6,6 +6,7 @@ Run:
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import sys
@@ -6479,6 +6480,95 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("BEZIER"), "LINEAR")
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
+
+    def test_f10_animation_export_clip_duration_and_channels(self):
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        animation_node = bpy.data.collections.new("Walk.i_caf")
+        export_root.children.link(animation_node)
+        bpy.ops.object.armature_add()
+        armature = bpy.context.active_object
+        armature.name = "Rig"
+        animation_node.objects.link(armature)
+        for collection in list(armature.users_collection):
+            if collection != animation_node:
+                collection.objects.unlink(armature)
+
+        pose_bone = armature.pose.bones["Bone"]
+        pose_bone.keyframe_insert("location", frame=1)
+        pose_bone.location.x = 1.0
+        pose_bone.keyframe_insert("location", frame=10)
+        pose_bone.rotation_euler = (0.5, 0.0, 0.0)
+        pose_bone.keyframe_insert("rotation_euler", frame=10)
+        # Tests share one scene; pin the range the exporter will use.
+        bpy.context.scene.frame_start = 1
+        bpy.context.scene.frame_end = 10
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "walk.dae"
+            result = bpy.ops.bcry.export_animations(
+                "EXEC_DEFAULT",
+                filepath=str(output),
+                disable_rc=True,
+                save_dae=True,
+            )
+            self.assertIn("FINISHED", result)
+            self.assertTrue(output.is_file())
+            root = ET.parse(output).getroot()
+
+        def local(tag):
+            return tag.split("}")[-1]
+
+        clips = [el for el in root.iter() if local(el.tag) == "animation_clip"]
+        self.assertEqual(len(clips), 1)
+        # The clip spans the exported frame range converted to seconds
+        # (scene fps), with baked subframe samples between the keys.
+        start = float(clips[0].get("start"))
+        end = float(clips[0].get("end"))
+        self.assertLess(start, end)
+        self.assertGreater(end - start, 0.05)
+
+        animations = [el for el in root.iter() if local(el.tag) == "animation"]
+        samplers = [el for el in root.iter() if local(el.tag) == "sampler"]
+        channels = [el for el in root.iter() if local(el.tag) == "channel"]
+        self.assertGreaterEqual(len(animations), 6)
+        self.assertEqual(len(samplers), len(animations))
+        self.assertEqual(len(channels), len(animations))
+
+        inputs = {}
+        outputs = {}
+        for element in root.iter():
+            if local(element.tag) != "source":
+                continue
+            source_id = element.get("id") or ""
+            array = next(
+                (child for child in element if local(child.tag) == "float_array"),
+                None,
+            )
+            if array is None or not array.text:
+                continue
+            if source_id.endswith("-input"):
+                inputs[source_id] = [float(v) for v in array.text.split()]
+            elif source_id.endswith("-output"):
+                outputs[source_id] = [float(v) for v in array.text.split()]
+
+        self.assertTrue(inputs)
+        self.assertTrue(outputs)
+        for times in inputs.values():
+            self.assertGreater(len(times), 2)
+            self.assertAlmostEqual(times[0], start, places=4)
+            self.assertAlmostEqual(times[-1], end, places=4)
+            self.assertTrue(all(b >= a for a, b in itertools.pairwise(times)))
+        location_x = next(
+            values
+            for source_id, values in outputs.items()
+            if "location_X-output" in source_id
+        )
+        self.assertAlmostEqual(location_x[0], 0.0, places=3)
+        self.assertAlmostEqual(max(location_x), 1.0, places=3)
 
     def test_b26_geometry_normals_uv_triangulation_and_shape_keys(self):
         import tempfile
