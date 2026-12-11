@@ -1712,6 +1712,146 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotEqual(reported[0], "restore injected")
         bpy.ops.object.mode_set(mode="OBJECT")
 
+    def test_b04_feet_on_floor_invalid_injected_restore_and_real(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        class FakeOperator:
+            z_offset = 0.0
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        def assert_cancelled(operator, output):
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(operator.reports)
+            self.assertTrue(
+                all(level == {"ERROR"} for level, _message in operator.reports)
+            )
+
+        for context in (
+            None,
+            SimpleNamespace(selected_objects=[], mode="OBJECT"),
+            SimpleNamespace(selected_objects=[1], mode="EDIT"),
+        ):
+            operator = FakeOperator()
+            output = mesh_ops.BCRY_OT_feet_on_floor.execute(operator, context)
+            assert_cancelled(operator, output)
+
+        # Real floor placement.
+        mesh = self._mesh("X")
+        mesh.location = (0, 0, 5)
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        result = bpy.ops.bcry.feet_on_floor("EXEC_DEFAULT", z_offset=0.0)
+        self.assertIn("FINISHED", result)
+        bpy.context.view_layer.update()
+        min_z = min((mesh.matrix_world @ vertex.co).z for vertex in mesh.data.vertices)
+        self.assertAlmostEqual(min_z, 0.0, places=4)
+
+    def test_b04_feet_on_floor_injected_exception_restores_scene_mesh_cursor(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        mesh = self._mesh("X")
+        mesh.location = (1, 2, 3)
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        bpy.context.view_layer.update()
+        scene = bpy.context.scene
+        original_matrix = mesh.matrix_local.copy()
+        original_matrix_basis = mesh.matrix_basis.copy()
+        original_matrix_world = mesh.matrix_world.copy()
+        original_matrix_parent_inverse = mesh.matrix_parent_inverse.copy()
+        original_location = mesh.location.copy()
+        original_rotation_mode = mesh.rotation_mode
+        original_rotation_euler = mesh.rotation_euler.copy()
+        original_rotation_quaternion = mesh.rotation_quaternion.copy()
+        original_scale = mesh.scale.copy()
+        original_vertices = [vertex.co.copy() for vertex in mesh.data.vertices]
+        original_cursor_location = scene.cursor.location.copy()
+        original_cursor_rotation = scene.cursor.rotation_euler.copy()
+        original_active = bpy.context.view_layer.objects.active
+        original_selected = list(bpy.context.selected_objects)
+        original_mode = mesh.mode
+
+        class FakeOperator:
+            z_offset = 0.0
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(
+            mesh_ops, "_require_blender_success", side_effect=BCryException("x")
+        ):
+            output = mesh_ops.BCRY_OT_feet_on_floor.execute(operator, bpy.context)
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(operator.reports)
+        self.assertTrue(all(level == {"ERROR"} for level, _message in operator.reports))
+
+        def matrix_error(left, right):
+            return sum(
+                abs(left[r][c] - right[r][c]) for r in range(4) for c in range(4)
+            )
+
+        self.assertLess(matrix_error(mesh.matrix_local, original_matrix), 1e-4)
+        self.assertLess(matrix_error(mesh.matrix_basis, original_matrix_basis), 1e-4)
+        self.assertLess(matrix_error(mesh.matrix_world, original_matrix_world), 1e-4)
+        self.assertLess(
+            matrix_error(mesh.matrix_parent_inverse, original_matrix_parent_inverse),
+            1e-4,
+        )
+        self.assertLess((mesh.location - original_location).length, 1e-4)
+        self.assertEqual(mesh.rotation_mode, original_rotation_mode)
+        self.assertLess(
+            sum(
+                abs(mesh.rotation_euler[index] - original_rotation_euler[index])
+                for index in range(3)
+            ),
+            1e-4,
+        )
+        self.assertLess(
+            sum(
+                abs(
+                    mesh.rotation_quaternion[index]
+                    - original_rotation_quaternion[index]
+                )
+                for index in range(4)
+            ),
+            1e-4,
+        )
+        self.assertLess((mesh.scale - original_scale).length, 1e-4)
+        for vertex, coordinate in zip(mesh.data.vertices, original_vertices):
+            self.assertLess((vertex.co - coordinate).length, 1e-4)
+        self.assertLess((scene.cursor.location - original_cursor_location).length, 1e-4)
+        self.assertLess(
+            sum(
+                abs(
+                    scene.cursor.rotation_euler[index] - original_cursor_rotation[index]
+                )
+                for index in range(3)
+            ),
+            1e-4,
+        )
+        self.assertEqual(bpy.context.view_layer.objects.active, original_active)
+        self.assertEqual(
+            {obj.name for obj in bpy.context.selected_objects},
+            {obj.name for obj in original_selected},
+        )
+        self.assertEqual(mesh.mode, original_mode)
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)

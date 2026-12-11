@@ -90,26 +90,136 @@ class BCRY_OT_feet_on_floor(bpy.types.Operator):
     )
 
     def execute(self, context):
-        if not context.selected_objects or context.mode != "OBJECT":
-            self.report({"ERROR"}, "Select one or more objects in OBJECT mode.")
-            return {"CANCELLED"}
-
-        old_cursor = context.scene.cursor.location.copy()
         try:
-            for obj in context.selected_objects:
-                ctx = utils.override(obj, active=True, selected=True)
-                # Blender 5.2 context.temp_override.
-                with context.temp_override(**ctx):
-                    bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
-                    bpy.ops.view3d.snap_cursor_to_selected()
-                    x, y, z = context.scene.cursor.location
-                    z = obj.location.z - obj.dimensions.z / 2 - self.z_offset
-                    context.scene.cursor.location = mathutils.Vector((x, y, z))
-                    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
-                    context.scene.cursor.location = mathutils.Vector((0, 0, 0))
-                    bpy.ops.view3d.snap_selected_to_cursor()
-        finally:
-            context.scene.cursor.location = old_cursor
+            if (
+                context is None
+                or not context.selected_objects
+                or context.mode != "OBJECT"
+            ):
+                return _report_operator_cancelled(
+                    self, "Select one or more objects in OBJECT mode."
+                )
+
+            selected_objects = list(context.selected_objects)
+            view_layer = context.view_layer
+            original_active = view_layer.objects.active if view_layer else None
+            original_selected = list(context.selected_objects)
+            original_mode = (
+                original_active.mode if original_active is not None else "OBJECT"
+            )
+            scene = context.scene
+            cursor = scene.cursor
+            original_cursor_location = cursor.location.copy()
+            original_cursor_rotation = cursor.rotation_euler.copy()
+            original_cursor_matrix = (
+                cursor.matrix.copy() if hasattr(cursor, "matrix") else None
+            )
+
+            object_states = {}
+            for obj in selected_objects:
+                if obj is None:
+                    continue
+                mesh_vertices = None
+                if obj.type == "MESH" and obj.data is not None:
+                    mesh_vertices = [vertex.co.copy() for vertex in obj.data.vertices]
+                object_states[obj.name] = {
+                    "matrix_local": obj.matrix_local.copy(),
+                    "matrix_basis": obj.matrix_basis.copy(),
+                    "matrix_world": obj.matrix_world.copy(),
+                    "matrix_parent_inverse": obj.matrix_parent_inverse.copy(),
+                    "location": obj.location.copy(),
+                    "rotation_mode": obj.rotation_mode,
+                    "rotation_euler": obj.rotation_euler.copy(),
+                    "rotation_quaternion": obj.rotation_quaternion.copy(),
+                    "scale": obj.scale.copy(),
+                    "mesh_vertices": mesh_vertices,
+                }
+
+            try:
+                for obj in selected_objects:
+                    if obj is None:
+                        continue
+                    ctx = utils.override(obj, active=True, selected=True)
+                    # Blender 5.2 context.temp_override.
+                    with context.temp_override(**ctx):
+                        _require_blender_success(
+                            bpy.ops.object.origin_set(
+                                type="ORIGIN_GEOMETRY", center="BOUNDS"
+                            ),
+                            f"Could not set origin for {obj.name!r}.",
+                        )
+                        _require_blender_success(
+                            bpy.ops.view3d.snap_cursor_to_selected(),
+                            f"Could not snap cursor to {obj.name!r}.",
+                        )
+                        x, y, z = scene.cursor.location
+                        z = obj.location.z - obj.dimensions.z / 2 - self.z_offset
+                        scene.cursor.location = mathutils.Vector((x, y, z))
+                        _require_blender_success(
+                            bpy.ops.object.origin_set(type="ORIGIN_CURSOR"),
+                            f"Could not move origin for {obj.name!r}.",
+                        )
+                        scene.cursor.location = mathutils.Vector((0, 0, 0))
+                        _require_blender_success(
+                            bpy.ops.view3d.snap_selected_to_cursor(),
+                            f"Could not snap {obj.name!r} to cursor.",
+                        )
+            except BaseException as original_exception:
+                restoration_errors = []
+                for name, saved in object_states.items():
+                    obj = bpy.data.objects.get(name)
+                    if obj is None:
+                        continue
+
+                    def restore_object(obj=obj, saved=saved):
+                        obj.rotation_mode = saved["rotation_mode"]
+                        obj.matrix_parent_inverse = saved["matrix_parent_inverse"]
+                        obj.matrix_basis = saved["matrix_basis"]
+                        if saved["mesh_vertices"] is not None and obj.data is not None:
+                            for vertex, coordinate in zip(
+                                obj.data.vertices, saved["mesh_vertices"]
+                            ):
+                                vertex.co = coordinate
+                            obj.data.update()
+
+                    _restore_step(
+                        f"object {name!r} transforms + mesh",
+                        restore_object,
+                        restoration_errors,
+                    )
+                for label, restoration_error in restoration_errors:
+                    try:
+                        original_exception.add_note(
+                            f"Restoration failed for {label}: "
+                            f"{type(restoration_error).__name__}: {restoration_error}"
+                        )
+                    except Exception:  # noqa: BLE001,S110 - preserve original
+                        pass
+                raise
+            finally:
+                cursor.location = original_cursor_location
+                if hasattr(cursor, "rotation_euler"):
+                    cursor.rotation_euler = original_cursor_rotation
+                if original_cursor_matrix is not None and hasattr(cursor, "matrix"):
+                    try:
+                        cursor.matrix = original_cursor_matrix
+                    except (RuntimeError, ValueError, TypeError, AttributeError):
+                        pass
+                _restore_object_selection(context, original_selected, original_active)
+                if original_mode != "OBJECT" and original_active is not None:
+                    bpy.ops.object.mode_set(mode=original_mode)
+        except (
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            OSError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):
@@ -698,6 +808,13 @@ def _restore_original_vertex_selection(obj, original_vertex_selection):
     for index, selected in enumerate(original_vertex_selection):
         if index < len(obj.data.vertices):
             obj.data.vertices[index].select = selected
+
+
+def _require_blender_success(result, message):
+    if result is None or not isinstance(result, (set, list, tuple, frozenset)):
+        raise RuntimeError(message)
+    if "CANCELLED" in result or "FINISHED" not in result:
+        raise RuntimeError(message)
 
 
 def _restore_object_selection(context, original_selected, original_active):
