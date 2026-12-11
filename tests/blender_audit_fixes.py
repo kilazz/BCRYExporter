@@ -10,6 +10,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -421,6 +422,60 @@ class AuditFixTests(unittest.TestCase):
         armature_parent = self._armature("ParentRig")
         obj.parent = armature_parent
         self.assertIn(armature_parent, _armatures_for_export())
+
+    def test_b06_empty_meshes_nodes_and_matching_export_nodes(self):
+        from xml.dom.minidom import Document, parseString
+
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        for scenario in ("empty_mesh", "no_polygons", "empty_node", "no_matching"):
+            with self.subTest(scenario=scenario):
+                for scene_object in list(bpy.data.objects):
+                    bpy.data.objects.remove(scene_object, do_unlink=True)
+                for collection in list(bpy.data.collections):
+                    if collection.name != "Collection":
+                        bpy.data.collections.remove(collection)
+
+                if scenario != "no_matching":
+                    export_root = bpy.data.collections.new("cry_export_nodes")
+                    bpy.context.scene.collection.children.link(export_root)
+                    node = bpy.data.collections.new("X.cgf")
+                    export_root.children.link(node)
+                    if scenario != "empty_node":
+                        mesh = bpy.data.meshes.new("XMesh")
+                        obj = bpy.data.objects.new("X", mesh)
+                        node.objects.link(obj)
+                        if scenario == "no_polygons":
+                            mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [])
+                            mesh.update()
+
+                config = SimpleNamespace(
+                    export_selected_nodes=False,
+                    apply_modifiers=False,
+                    include_material_textures=False,
+                    custom_normals=False,
+                )
+                exporter = CrytekDaeExporter(config)
+                document = Document()
+                root = document.createElement("COLLADA")
+                document.appendChild(root)
+                exporter._export_library_geometries(root)
+                output = document.toxml()
+                parseString(output)
+                geometries = root.getElementsByTagName("geometry")
+                triangles = root.getElementsByTagName("triangles")
+                if scenario in ("empty_mesh", "no_polygons"):
+                    self.assertEqual(len(geometries), 1)
+                    self.assertEqual(triangles, [])
+                    source = geometries[0].getElementsByTagName("source")[0]
+                    float_array = source.getElementsByTagName("float_array")[0]
+                    if scenario == "empty_mesh":
+                        self.assertEqual(float_array.getAttribute("count"), "0")
+                    else:
+                        self.assertEqual(float_array.getAttribute("count"), "9")
+                else:
+                    self.assertEqual(geometries, [])
+                    self.assertEqual(triangles, [])
 
     def test_b15_object_transform_rejects_nan_and_infinite_components(self):
         from types import SimpleNamespace
