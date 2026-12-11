@@ -529,6 +529,62 @@ def _copy_animation_value(value):
         return value
 
 
+def _snapshot_nla_strip(strip):
+    saved_properties = {}
+    property_names = {
+        "extrapolation",
+        "blend_type",
+        "frame_start",
+        "frame_end",
+        "blend_in",
+        "blend_out",
+        "use_auto_blend",
+        "action",
+        "action_slot_handle",
+        "action_slot",
+        "action_frame_start",
+        "action_frame_end",
+        "repeat",
+        "scale",
+        "influence",
+        "use_animated_influence",
+        "use_animated_time",
+        "use_animated_time_cyclic",
+        "mute",
+        "use_reverse",
+        "use_sync_length",
+        "select",
+    }
+    for property_name in property_names:
+        if not hasattr(strip, property_name):
+            continue
+        try:
+            saved_properties[property_name] = _copy_animation_value(
+                getattr(strip, property_name)
+            )
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            continue
+    return {"name": strip.name, "properties": saved_properties}
+
+
+def _snapshot_nla(animation_data):
+    if animation_data is None or not hasattr(animation_data, "nla_tracks"):
+        return []
+    snapshot = []
+    for track in animation_data.nla_tracks:
+        snapshot.append(
+            {
+                "name": track.name,
+                "is_solo": track.is_solo,
+                "muted": track.mute,
+                "locked": track.lock,
+                "selected": track.select,
+                "strips": [_snapshot_nla_strip(strip) for strip in track.strips],
+            }
+        )
+    return snapshot
+
+
 def _snapshot_constraint(constraint):
     saved_properties = []
     for prop in constraint.bl_rna.properties:
@@ -575,6 +631,7 @@ def apply_animation_scale(armature):
     original_objects = list(bpy.data.objects)
     original_actions = list(bpy.data.actions)
     original_action = None
+    original_nla = []
     original_object_transform = None
     original_rest_bones = []
     original_pose_bones = []
@@ -587,6 +644,7 @@ def apply_animation_scale(armature):
             original_action_name = (
                 original_action.name if original_action is not None else None
             )
+            original_nla = _snapshot_nla(animation_data)
         original_object_transform = {
             "matrix_world": armature.matrix_world.copy(),
             "matrix_basis": armature.matrix_basis.copy(),
@@ -679,6 +737,80 @@ def apply_animation_scale(armature):
             "restore original active action",
             restore_original_active_action,
             restoration_errors,
+        )
+
+        def restore_original_nla():
+            if original_exception is None or armature is None:
+                return
+            if armature.animation_data is None:
+                return
+            nla_tracks = armature.animation_data.nla_tracks
+            for track in list(nla_tracks):
+                nla_tracks.remove(track)
+            for saved_track in original_nla:
+                track = nla_tracks.new()
+                track.name = saved_track["name"]
+                track.is_solo = saved_track["is_solo"]
+                track.mute = saved_track["muted"]
+                track.lock = saved_track["locked"]
+                track.select = saved_track["selected"]
+                for saved_strip in saved_track["strips"]:
+                    saved_properties = saved_strip["properties"]
+                    strip = track.strips.new(
+                        saved_strip["name"],
+                        int(saved_properties.get("frame_start", scene.frame_start)),
+                        saved_properties.get("action", original_action),
+                    )
+                    for property_name, value in saved_properties.items():
+                        if property_name in {
+                            "action",
+                            "frame_start",
+                            "frame_end",
+                            "name",
+                        }:
+                            continue
+                        _restore_step(
+                            f"restore NLA strip {saved_strip['name']!r} property {property_name!r}",
+                            lambda property_name=property_name, value=value, strip=strip: (
+                                setattr(strip, property_name, value)
+                            ),
+                            restoration_errors,
+                        )
+                    if "frame_start" in saved_properties:
+                        _restore_step(
+                            f"restore NLA strip {saved_strip['name']!r} frame_start",
+                            lambda value=saved_properties["frame_start"], strip=strip: (
+                                setattr(strip, "frame_start", value)
+                            ),
+                            restoration_errors,
+                        )
+                    if "frame_end" in saved_properties:
+                        _restore_step(
+                            f"restore NLA strip {saved_strip['name']!r} frame_end",
+                            lambda value=saved_properties["frame_end"], strip=strip: (
+                                setattr(strip, "frame_end", value)
+                            ),
+                            restoration_errors,
+                        )
+                    if "blend_in" in saved_properties:
+                        _restore_step(
+                            f"restore NLA strip {saved_strip['name']!r} blend_in",
+                            lambda value=saved_properties["blend_in"], strip=strip: (
+                                setattr(strip, "blend_in", value)
+                            ),
+                            restoration_errors,
+                        )
+                    if "blend_out" in saved_properties:
+                        _restore_step(
+                            f"restore NLA strip {saved_strip['name']!r} blend_out",
+                            lambda value=saved_properties["blend_out"], strip=strip: (
+                                setattr(strip, "blend_out", value)
+                            ),
+                            restoration_errors,
+                        )
+
+        _restore_step(
+            "restore original NLA tracks", restore_original_nla, restoration_errors
         )
         _restore_step(
             "remove created actions", remove_created_actions, restoration_errors

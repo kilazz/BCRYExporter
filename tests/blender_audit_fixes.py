@@ -5388,6 +5388,102 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(original_constraint_restored.use_y)
         self.assertTrue(original_constraint_restored.use_z)
 
+    def test_a09_apply_animation_scale_failure_restores_original_nla_tracks(self):
+        from unittest import mock
+
+        armature = self._armature("Rig")
+        armature.animation_data_create()
+        original_action = bpy.data.actions.new("Walk")
+        armature.animation_data.action = original_action
+        pose_bone = armature.pose.bones[0]
+        pose_bone.keyframe_insert("location", frame=1)
+        pose_bone.location = (1.0, 0.0, 0.0)
+        pose_bone.keyframe_insert("location", frame=10)
+
+        original_track = armature.animation_data.nla_tracks.new()
+        original_track.name = "OriginalTrack"
+        original_track.mute = True
+        original_strip = original_track.strips.new("OriginalStrip", 1, original_action)
+        if original_action.slots and original_strip.action_slot is None:
+            original_strip.action_slot = original_action.slots[0]
+        original_action_slot = original_strip.action_slot
+        original_strip.blend_in = 0.2
+        original_strip.blend_out = 0.3
+        original_strip.influence = 0.4
+        original_strip.repeat = 1.5
+        original_strip.scale = 1.2
+        original_strip.frame_end = 10
+        original_values = {
+            "name": original_strip.name,
+            "muted": original_track.mute,
+            "blend_in": original_strip.blend_in,
+            "blend_out": original_strip.blend_out,
+            "influence": original_strip.influence,
+            "repeat": original_strip.repeat,
+            "scale": original_strip.scale,
+            "frame_start": original_strip.frame_start,
+            "frame_end": original_strip.frame_end,
+        }
+        original_objects = {obj.name for obj in bpy.data.objects}
+        original_actions = list(bpy.data.actions)
+        injected = RuntimeError("injected NLA failure")
+
+        real_bake = bpy.ops.nla.bake
+
+        def fail_pose_bake(**kwargs):
+            if kwargs.get("bake_types") != {"POSE"}:
+                return real_bake(**kwargs)
+            for track in list(armature.animation_data.nla_tracks):
+                armature.animation_data.nla_tracks.remove(track)
+            created_track = armature.animation_data.nla_tracks.new()
+            created_track.name = "InjectedCreated"
+            created_track.strips.new("InjectedCreated", 1, original_action)
+            raise injected
+
+        with (
+            mock.patch.object(bpy.ops, "nla", SimpleNamespace(bake=fail_pose_bake)),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            utils.apply_animation_scale(armature)
+
+        self.assertIs(caught.exception, injected)
+        self.assertEqual({obj.name for obj in bpy.data.objects}, original_objects)
+        self.assertEqual(
+            [
+                action.name
+                for action in bpy.data.actions
+                if action not in original_actions
+            ],
+            [],
+        )
+        tracks = list(armature.animation_data.nla_tracks)
+        self.assertEqual([track.name for track in tracks], ["OriginalTrack"])
+        restored_track = tracks[0]
+        self.assertEqual(restored_track.mute, original_values["muted"])
+        restored_strips = list(restored_track.strips)
+        self.assertEqual(len(restored_strips), 1)
+        restored_strip = restored_strips[0]
+        self.assertEqual(restored_strip.name, original_values["name"])
+        self.assertIs(restored_strip.action, original_action)
+        self.assertEqual(
+            restored_strip.action_slot.handle if restored_strip.action_slot else None,
+            original_action_slot.handle if original_action_slot else None,
+        )
+        self.assertAlmostEqual(restored_strip.blend_in, original_values["blend_in"])
+        self.assertAlmostEqual(restored_strip.blend_out, original_values["blend_out"])
+        self.assertAlmostEqual(restored_strip.influence, original_values["influence"])
+        self.assertAlmostEqual(restored_strip.repeat, original_values["repeat"])
+        self.assertAlmostEqual(restored_strip.scale, original_values["scale"])
+        self.assertAlmostEqual(
+            restored_strip.frame_start, original_values["frame_start"]
+        )
+        self.assertAlmostEqual(restored_strip.frame_end, original_values["frame_end"])
+        restoration_notes = list(getattr(injected, "__notes__", []))
+        self.assertFalse(
+            any("restore original NLA" in note for note in restoration_notes),
+            restoration_notes,
+        )
+
     def test_animation_export_blender52_slotted_action(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
