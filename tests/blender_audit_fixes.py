@@ -7072,6 +7072,37 @@ class AuditFixTests(unittest.TestCase):
             chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
             self.assertEqual(chosen.name, "scene_2.dae")
 
+    def test_d10_bake_deformation_bakes_frames_and_restores_range(self):
+        armature = self._armature("Rig")
+        mesh = self._mesh("Body")
+        modifier = mesh.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+        mesh.parent = armature
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 3
+        scene.frame_set(2)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        mesh.select_set(True)
+        bpy.context.view_layer.objects.active = mesh
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+
+        result = bpy.ops.bcry.bake_deformation_to_bones("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        collection = bpy.data.collections.get("BakedDeformationBones")
+        self.assertIsNotNone(collection)
+        self.assertEqual(len(collection.objects), len(mesh.data.vertices))
+        for empty in collection.objects:
+            self.assertIsNotNone(empty.animation_data)
+            self.assertIsNotNone(empty.animation_data.action)
+        self.assertEqual(scene.frame_current, 2)
+        self.assertEqual(scene.frame_start, 1)
+        self.assertEqual(scene.frame_end, 3)
+        self.assertIs(bpy.context.view_layer.objects.active, mesh)
+
     def test_d09_mirror_weapon_bone_copies_metadata(self):
         armature = self._armature("Rig")
         bpy.context.view_layer.objects.active = armature

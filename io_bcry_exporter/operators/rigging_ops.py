@@ -496,34 +496,56 @@ class BCRY_OT_bake_deformation_to_bones(bpy.types.Operator):
             return {"CANCELLED"}
         bpy.ops.object.mode_set(mode="OBJECT")
 
-        start = context.scene.frame_start
-        end = context.scene.frame_end
+        scene = context.scene
+        start = scene.frame_start
+        end = scene.frame_end
         if end - start + 1 > self.max_frames:
             self.report({"ERROR"}, "Frame range exceeds Max Frames.")
             return {"CANCELLED"}
 
+        original_frame = scene.frame_current
+        original_subframe = scene.frame_subframe
+        original_active = context.view_layer.objects.active
+        original_selected = list(context.selected_objects)
+
         collection = bpy.data.collections.new("BakedDeformationBones")
-        context.scene.collection.children.link(collection)
+        scene.collection.children.link(collection)
         empties = []
-        for index in indices:
-            empty = bpy.data.objects.new(f"bakeBone_{index}", None)
-            empty.empty_display_type = "PLAIN_AXES"
-            empty.empty_display_size = 0.05
-            collection.objects.link(empty)
-            empties.append(empty)
+        try:
+            for index in indices:
+                empty = bpy.data.objects.new(f"bakeBone_{index}", None)
+                empty.empty_display_type = "PLAIN_AXES"
+                empty.empty_display_size = 0.05
+                collection.objects.link(empty)
+                empties.append(empty)
 
-        for frame in range(start, end + 1):
-            context.scene.frame_set(frame)
-            depsgraph = context.evaluated_depsgraph_get()
-            evaluated = obj.evaluated_get(depsgraph)
-            mesh = evaluated.to_mesh()
-            for empty, index in zip(empties, indices):
-                if index < len(mesh.vertices):
-                    empty.location = obj.matrix_world @ mesh.vertices[index].co
-                    empty.keyframe_insert(data_path="location", frame=frame)
-            evaluated.to_mesh_clear()
+            for frame in range(start, end + 1):
+                scene.frame_set(frame)
+                depsgraph = context.evaluated_depsgraph_get()
+                evaluated = obj.evaluated_get(depsgraph)
+                mesh = evaluated.to_mesh()
+                try:
+                    for empty, index in zip(empties, indices):
+                        if index < len(mesh.vertices):
+                            empty.location = obj.matrix_world @ mesh.vertices[index].co
+                            empty.keyframe_insert(data_path="location", frame=frame)
+                finally:
+                    evaluated.to_mesh_clear()
+        except BaseException:
+            for empty in empties:
+                bpy.data.objects.remove(empty, do_unlink=True)
+            bpy.data.collections.remove(collection)
+            raise
+        finally:
+            scene.frame_set(original_frame, subframe=original_subframe)
+            for selected in context.selected_objects:
+                selected.select_set(False)
+            for selected in original_selected:
+                if selected.name in bpy.data.objects:
+                    selected.select_set(True)
+            if original_active is not None:
+                context.view_layer.objects.active = original_active
 
-        context.scene.frame_set(start)
         self.report({"INFO"}, f"Baked {len(empties)} vertex bone(s).")
         return {"FINISHED"}
 
