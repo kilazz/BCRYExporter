@@ -795,10 +795,13 @@ class BCRY_OT_edit_physic_proxy(bpy.types.Operator):
     object_ = None
 
     def invoke(self, context, event):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         self.object_ = context.active_object
         if self.object_ is None or self.object_.type not in ("MESH", "EMPTY"):
-            self.report({"ERROR"}, "Please select a valid mesh or Empty helper object.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(
+                self, "Please select a valid mesh or Empty helper object."
+            )
 
         self.proxy_type, self.is_proxy = udp.get_udp(
             self.object_, "phys_proxy", self.proxy_type, self.is_proxy
@@ -813,20 +816,45 @@ class BCRY_OT_edit_physic_proxy(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         if self.object_ is None:
-            self.report({"ERROR"}, "No active object selected.")
-            return {"CANCELLED"}
+            return _report_operator_cancelled(self, "No active object selected.")
 
-        udp.edit_udp(self.object_, "phys_proxy", self.proxy_type, self.is_proxy)
-        udp.edit_udp(
-            self.object_,
-            "no_explosion_occlusion",
-            "no_explosion_occlusion",
-            self.no_exp_occlusion,
-        )
-        udp.edit_udp(
-            self.object_, "colltype_player", "colltype_player", self.colltype_player
-        )
+        keys = ("phys_proxy", "no_explosion_occlusion", "colltype_player")
+        original_values = {}
+        for key in keys:
+            existed = key in self.object_
+            original_values[key] = (existed, self.object_[key] if existed else None)
+
+        try:
+            udp.edit_udp(self.object_, "phys_proxy", self.proxy_type, self.is_proxy)
+            udp.edit_udp(
+                self.object_,
+                "no_explosion_occlusion",
+                "no_explosion_occlusion",
+                self.no_exp_occlusion,
+            )
+            udp.edit_udp(
+                self.object_,
+                "colltype_player",
+                "colltype_player",
+                self.colltype_player,
+            )
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            for key in reversed(keys):
+                existed, value = original_values[key]
+                _restore_step(
+                    f"restore physic proxy property {key!r}",
+                    lambda key=key, existed=existed, value=value: _restore_udp_key(
+                        self.object_, key, existed, value
+                    ),
+                    restoration_errors,
+                )
+            _attach_restoration_errors(exception, restoration_errors)
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
 

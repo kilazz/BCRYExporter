@@ -4984,6 +4984,61 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b35_edit_physic_proxy_exception_restores_udp_properties(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        obj = self._mesh("PhysProxy")
+        obj["phys_proxy"] = "box"
+        obj["colltype_player"] = True
+
+        class FakeOperator:
+            is_proxy = True
+            proxy_type = "sphere"
+            no_exp_occlusion = True
+            colltype_player = False
+
+            def __init__(self, object_=None):
+                self.object_ = object_
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        self.assertEqual(
+            proxy_ops.BCRY_OT_edit_physic_proxy.execute(operator, None),
+            {"CANCELLED"},
+        )
+        self.assertEqual(
+            proxy_ops.BCRY_OT_edit_physic_proxy.invoke(operator, None, None),
+            {"CANCELLED"},
+        )
+
+        injected = RuntimeError("injected physic proxy failure")
+        calls = []
+
+        def fail_after_partial(obj_, key, *_args):
+            calls.append(key)
+            if len(calls) == 2:
+                raise injected
+
+        operator = FakeOperator(obj)
+        with mock.patch.object(
+            proxy_ops.udp, "edit_udp", side_effect=fail_after_partial
+        ):
+            output = proxy_ops.BCRY_OT_edit_physic_proxy.execute(
+                operator, SimpleNamespace()
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertEqual(obj["phys_proxy"], "box")
+        self.assertTrue(obj["colltype_player"])
+        self.assertNotIn("no_explosion_occlusion", obj)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_b35_edit_deformable_exception_restores_udp_properties(self):
         from unittest import mock
 
