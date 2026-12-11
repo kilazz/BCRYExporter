@@ -11010,7 +11010,7 @@ class AuditFixTests(unittest.TestCase):
             "Oscar Martin Garcia; Duo Oratar; David Marcelis; "
             "Leonid Bilousov; Zach Wang",
         )
-        self.assertEqual(manifest["version"], "1.3.0")
+        self.assertEqual(manifest["version"], "2.0.0")
         self.assertEqual(manifest["blender_version_min"], "5.2.0")
         self.assertEqual(
             manifest["website"],
@@ -11019,7 +11019,7 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn("Import-Export", manifest["tags"])
         self.assertEqual(
             manifest["license"],
-            ["SPDX:GPL-2.0-or-later"],
+            ["SPDX:GPL-3.0-or-later"],
         )
         self.assertLessEqual(len(manifest["tagline"]), 64)
         self.assertFalse(manifest["tagline"].endswith("."))
@@ -11031,6 +11031,9 @@ class AuditFixTests(unittest.TestCase):
                 self.assertTrue(value.strip())
             elif isinstance(value, list):
                 self.assertTrue(value)
+        from io_bcry_exporter.core.config import VERSION
+
+        self.assertEqual(VERSION, manifest["version"])
 
     def test_i06_configuration_rejects_invalid_types_and_saves(self):
         import json

@@ -52,7 +52,7 @@ cd io_bcry_exporter
 blender --command extension build
 ```
 
-This writes `io_bcry_exporter-1.3.0.zip`. Validate the source folder with `blender --command extension validate --source-dir io_bcry_exporter`, or a built package with `blender --command extension validate io_bcry_exporter-1.3.0.zip`.
+This writes `io_bcry_exporter-2.0.0.zip`. Validate the source folder with `cd io_bcry_exporter && blender --command extension validate`, or a built package with `blender --command extension validate io_bcry_exporter-2.0.0.zip`.
 
 1. Download the repository ZIP or the built extension ZIP.
 2. Blender: **Edit → Preferences → Extensions → Install from Disk…**, select the extension ZIP, enable **BCRY Exporter**.
@@ -94,11 +94,11 @@ blender -b --factory-startup --python tests/blender_cryengine_rc.py
 python -m ruff check .
 python -m ruff format --check .
 python -m compileall io_bcry_exporter tests
-blender --command extension validate --source-dir io_bcry_exporter
+cd io_bcry_exporter && blender --command extension validate
 ```
 
 The audit suite covers the fixed findings. Real CryEngine resource compilation, importing production CGF/SKIN/CDF assets and visual 3ds Max parity are not part of automated tests and need manual checks with game files.
 
 ## License
 
-GPLv2+. Importer provenance needs review before redistribution.
+GPLv3+. Importer provenance needs review before redistribution.

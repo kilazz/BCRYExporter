@@ -182,4 +182,5 @@ class __Configuration:
 Configuration = __Configuration()
 
 # Expose the VERSION constant to resolve import errors in operator submodules
-VERSION = "1.3.0"
+# Keep in sync with version in blender_manifest.toml (test-enforced).
+VERSION = "2.0.0"
