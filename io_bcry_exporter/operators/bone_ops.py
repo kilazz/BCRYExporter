@@ -349,7 +349,14 @@ class BCRY_OT_add_root_bone(bpy.types.Operator):
         if armature.pose.bones.find(self.root_name) != -1:
             self.report({"ERROR"}, f"Root bone {self.root_name!r} already exists.")
             return {"CANCELLED"}
+        if self.hips_bone not in armature.data.bones:
+            self.report({"ERROR"}, f"Hips bone {self.hips_bone!r} was not found.")
+            return {"CANCELLED"}
+        if self.hips_bone == self.root_name:
+            self.report({"ERROR"}, "The root bone and hips bone names must differ.")
+            return {"CANCELLED"}
 
+        original_mode = armature.mode
         bpy.ops.object.mode_set(mode="EDIT")
 
         bpy.ops.armature.select_all(action="DESELECT")
@@ -400,7 +407,7 @@ class BCRY_OT_add_root_bone(bpy.types.Operator):
         root_pose_bone.select = True
         armature.data.bones.active = root_pose_bone.bone
 
-        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.object.mode_set(mode=original_mode)
 
         return {"FINISHED"}
 

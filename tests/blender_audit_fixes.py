@@ -7485,6 +7485,54 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_d12_add_root_bone_creates_root_and_rejects_missing_hips(self):
+        armature = self._armature("RootRig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        hip = armature.data.edit_bones["Root"]
+        hip.name = "Hips"
+        hip.head = (0.0, 0.0, 1.0)
+        hip.tail = (0.0, 0.0, 2.0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        result = bpy.ops.bcry.add_root_bone(
+            "EXEC_DEFAULT",
+            forward_direction="y",
+            bone_length=0.25,
+            root_name="RigRoot",
+            hips_bone="Hips",
+        )
+        self.assertIn("FINISHED", result)
+        self.assertEqual(armature.mode, "OBJECT")
+        root = armature.data.bones.get("RigRoot")
+        self.assertIsNotNone(root)
+        self.assertAlmostEqual(tuple(root.head_local), (0.0, 0.0, 0.0), places=5)
+        self.assertAlmostEqual(root.tail_local.y, 0.25, places=5)
+        self.assertEqual(armature.data.bones["Hips"].parent.name, "RigRoot")
+        self.assertIn(
+            "bcry_root",
+            {collection.name for collection in armature.data.collections_all},
+        )
+
+        with self.assertRaises(RuntimeError):
+            bpy.ops.bcry.add_root_bone(
+                "EXEC_DEFAULT",
+                root_name="RigRoot",
+                hips_bone="Hips",
+            )
+
+        other = self._armature("NoHipsRig")
+        bpy.context.view_layer.objects.active = other
+        with self.assertRaises(RuntimeError):
+            bpy.ops.bcry.add_root_bone(
+                "EXEC_DEFAULT",
+                root_name="RigRoot",
+                hips_bone="Nope",
+            )
+        self.assertIsNone(other.data.bones.get("RigRoot"))
+        self.assertEqual(other.mode, "OBJECT")
+
     def test_d11_apply_animation_scale_rejects_output_name_collision(self):
         for stale in list(bpy.data.actions):
             if stale.name.startswith("Walk"):
