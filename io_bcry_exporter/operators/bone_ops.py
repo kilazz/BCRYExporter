@@ -527,6 +527,7 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
             )
             return {"CANCELLED"}
 
+        original_mode = armature.mode
         bpy.ops.object.mode_set(mode="EDIT")
 
         bpy.ops.armature.select_all(action="DESELECT")
@@ -618,6 +619,7 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
                 copy_rotation.use_z = True
                 copy_rotation.mix_mode = "AFTER"
 
+        bpy.ops.object.mode_set(mode=original_mode)
         return {"FINISHED"}
 
 

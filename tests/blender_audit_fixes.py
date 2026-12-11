@@ -7485,6 +7485,69 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(bpy.context.scene.frame_current, original_frame)
         self.assertEqual(armature.mode, original_mode)
 
+    def test_d13_add_locator_locomotion_builds_constraints(self):
+        armature = self._armature("LocomotionRig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        root = armature.data.edit_bones["Root"]
+        hips = armature.data.edit_bones.new("Hips")
+        hips.head = (0.0, 0.5, 0.0)
+        hips.tail = (0.0, 1.0, 0.0)
+        hips.parent = root
+        arm = armature.data.edit_bones.new("Arm")
+        arm.head = (0.5, 0.0, 0.0)
+        arm.tail = (1.0, 0.0, 0.0)
+        arm.parent = root
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        result = bpy.ops.bcry.add_locator_locomotion(
+            "EXEC_DEFAULT",
+            forward_direction="y",
+            bone_length=0.5,
+            root_bone="Root",
+            movement_bone="Hips",
+            x_axis=False,
+            y_axis=True,
+            z_axis=False,
+        )
+        self.assertIn("FINISHED", result)
+        self.assertEqual(armature.mode, "OBJECT")
+        locator = armature.data.bones.get("Locator_Locomotion")
+        self.assertIsNotNone(locator)
+        self.assertEqual(locator.parent.name, "Root")
+        self.assertAlmostEqual(locator.tail_local.y, 0.5, places=5)
+
+        pose_locator = armature.pose.bones["Locator_Locomotion"]
+        copy_location = pose_locator.constraints.get("Copy Location")
+        self.assertIsNotNone(copy_location)
+        self.assertEqual(copy_location.subtarget, "Hips")
+        self.assertFalse(copy_location.use_x)
+        self.assertTrue(copy_location.use_y)
+        self.assertFalse(copy_location.use_z)
+        self.assertTrue(copy_location.use_offset)
+
+        pose_arm = armature.pose.bones["Arm"]
+        self.assertIsNotNone(pose_arm.constraints.get("Copy Location"))
+        self.assertIsNotNone(pose_arm.constraints.get("Copy Rotation"))
+        self.assertIsNone(
+            pose_arm.constraints["Copy Rotation"].subtarget != pose_locator.name or None
+        )
+
+        with self.assertRaises(RuntimeError):
+            bpy.ops.bcry.add_locator_locomotion(
+                "EXEC_DEFAULT", root_bone="Root", movement_bone="Hips"
+            )
+
+        other = self._armature("LocomotionNoBones")
+        bpy.context.view_layer.objects.active = other
+        with self.assertRaises(RuntimeError):
+            bpy.ops.bcry.add_locator_locomotion(
+                "EXEC_DEFAULT", root_bone="Missing", movement_bone="Hips"
+            )
+        self.assertIsNone(other.data.bones.get("Locator_Locomotion"))
+        self.assertEqual(other.mode, "OBJECT")
+
     def test_d12_add_root_bone_creates_root_and_rejects_missing_hips(self):
         armature = self._armature("RootRig")
         bpy.context.view_layer.objects.active = armature
