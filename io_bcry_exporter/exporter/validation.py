@@ -14,6 +14,7 @@ from mathutils import kdtree
 
 from .. import utils
 from ..utils.scene_state import _restore_step
+from .dae_animation import _action_fcurves
 
 
 @dataclass(frozen=True)
@@ -501,6 +502,29 @@ def _restore_active_pose_bone(armature, name):
     )
 
 
+def _check_identity_scale(armature, issues, label, scale, category="Bone"):
+    scale_components = tuple(scale)
+    if any(not math.isfinite(component) for component in scale_components):
+        issues.append(
+            ValidationIssue(
+                category,
+                armature.name,
+                f"{label} has NaN or infinite scale; reset scale before export",
+                blocking=True,
+            )
+        )
+    elif any(abs(component - 1.0) > 1e-4 for component in scale_components):
+        issues.append(
+            ValidationIssue(
+                category,
+                armature.name,
+                f"{label} has non-identity scale "
+                f"{tuple(round(v, 5) for v in scale_components)}; reset scale before export",
+                blocking=True,
+            )
+        )
+
+
 def _check_bones(
     armature,
     issues,
@@ -508,29 +532,61 @@ def _check_bones(
     unlink_weapon_children=False,
     unlink_weapon_bone_children=False,
 ):
+    _check_identity_scale(
+        armature,
+        issues,
+        "armature object",
+        armature.scale,
+        category="Transform",
+    )
+    animation_data = armature.animation_data
+    fcurves = _action_fcurves(animation_data.action, armature) if animation_data else []
+
     for pose_bone in armature.pose.bones:
-        scale = pose_bone.scale
-        scale_components = tuple(scale)
-        if any(not math.isfinite(component) for component in scale_components):
-            issues.append(
-                ValidationIssue(
-                    "Bone",
-                    armature.name,
-                    f"bone '{pose_bone.name}' has NaN or infinite scale; "
-                    "reset bone scale before export",
-                    blocking=True,
+        _check_identity_scale(
+            armature,
+            issues,
+            f"bone '{pose_bone.name}'",
+            pose_bone.scale,
+        )
+        rest_scale = pose_bone.bone.matrix_local.to_scale()
+        _check_identity_scale(
+            armature,
+            issues,
+            f"bone '{pose_bone.name}' rest",
+            rest_scale,
+        )
+
+        escaped_name = bpy.utils.escape_identifier(pose_bone.name)
+        scale_path = f'pose.bones["{escaped_name}"].scale'
+        keyed_scale = [
+            keyframe
+            for fcurve in fcurves
+            if fcurve.data_path == scale_path
+            for keyframe in fcurve.keyframe_points
+        ]
+        if keyed_scale:
+            keyed_components = [keyframe.co[1] for keyframe in keyed_scale]
+            if any(not math.isfinite(value) for value in keyed_components):
+                issues.append(
+                    ValidationIssue(
+                        "Bone",
+                        armature.name,
+                        f"bone '{pose_bone.name}' has NaN or infinite keyed scale; "
+                        "reset keyed scale before export",
+                        blocking=True,
+                    )
                 )
-            )
-        elif any(abs(component - 1.0) > 1e-4 for component in scale_components):
-            issues.append(
-                ValidationIssue(
-                    "Bone",
-                    armature.name,
-                    f"bone '{pose_bone.name}' has non-identity scale "
-                    f"{tuple(round(v, 5) for v in scale_components)}; reset bone scale before export",
-                    blocking=True,
+            elif any(abs(value - 1.0) > 1e-4 for value in keyed_components):
+                issues.append(
+                    ValidationIssue(
+                        "Bone",
+                        armature.name,
+                        f"bone '{pose_bone.name}' has non-identity keyed scale; "
+                        "reset keyed scale before export",
+                        blocking=True,
+                    )
                 )
-            )
 
     twist_issues, repairs = _find_twist_parent_issues(armature)
     if fix_twist_parents:

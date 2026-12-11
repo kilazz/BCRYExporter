@@ -392,6 +392,112 @@ class AuditFixTests(unittest.TestCase):
             [issue.message for issue in issues],
         )
 
+    def test_b18_armature_rest_keyed_and_nonfinite_scale(self):
+        from io_bcry_exporter.exporter.validation import (
+            _check_bones,
+            _check_identity_scale,
+        )
+
+        armature = self._armature()
+        pose_bone = armature.pose.bones["Root"]
+
+        armature.scale = (-1.0, 1.0, 1.0)
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(
+            any(
+                issue.blocking
+                and issue.message.startswith("armature object has non-identity scale")
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
+        armature.scale = (1.0, 1.0, 1.0)
+        armature.scale = (float("nan"), 1.0, 1.0)
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(
+            any(
+                issue.blocking
+                and issue.message.startswith(
+                    "armature object has NaN or infinite scale"
+                )
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
+        armature.scale = (1.0, 1.0, 1.0)
+        pose_bone.scale = (1.0, 1.0, 1.0)
+        pose_bone.keyframe_insert(data_path="scale", frame=1)
+        pose_bone.scale = (-2.0, 1.0, 1.0)
+        pose_bone.keyframe_insert(data_path="scale", frame=10)
+        pose_bone.scale = (1.0, 1.0, 1.0)
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(
+            any(
+                issue.blocking
+                and "keyed scale" in issue.message
+                and "non-identity" in issue.message
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
+        action = armature.animation_data.action
+        from io_bcry_exporter.exporter.dae_animation import _action_fcurves
+
+        scale_curves = [
+            fcurve
+            for fcurve in _action_fcurves(action, armature)
+            if fcurve.data_path == 'pose.bones["Root"].scale'
+        ]
+        for fcurve in scale_curves:
+            if fcurve.array_index == 0:
+                fcurve.keyframe_points[-1].co[1] = float("nan")
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(
+            any(
+                issue.blocking and "NaN or infinite keyed scale" in issue.message
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
+        rest_issues = []
+        _check_identity_scale(
+            armature, rest_issues, "bone 'Root' rest", [1.0, 0.0, 1.0]
+        )
+        self.assertTrue(
+            any("non-identity scale" in issue.message for issue in rest_issues)
+        )
+
+    def test_b18_read_only_scale_checks_preserve_rest_and_pose(self):
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        armature = self._armature()
+        pose_bone = armature.pose.bones["Root"]
+        pose_bone.location = (0.1, 0.2, 0.3)
+        pose_bone.rotation_mode = "XYZ"
+        pose_bone.rotation_euler = (0.1, 0.2, 0.3)
+        pose_bone.scale = (1.1, 1.1, 1.1)
+        original_pose_basis = pose_bone.matrix_basis.copy()
+        original_rest_matrix = pose_bone.bone.matrix_local.copy()
+        original_armature_scale = armature.scale.copy()
+        bpy.context.view_layer.update()
+        original_pose_matrix = pose_bone.matrix.copy()
+
+        issues = []
+        _check_bones(armature, issues)
+
+        self.assertEqual(pose_bone.matrix_basis, original_pose_basis)
+        self.assertEqual(pose_bone.matrix, original_pose_matrix)
+        self.assertEqual(pose_bone.bone.matrix_local, original_rest_matrix)
+        self.assertEqual(armature.scale, original_armature_scale)
+
     def test_b19_armature_discovery_nested_collections_and_modifier_only(self):
         from io_bcry_exporter.exporter.validation import _armatures_for_export
 
