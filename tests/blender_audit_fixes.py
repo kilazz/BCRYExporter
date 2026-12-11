@@ -5782,6 +5782,63 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j16_j17_super_array_span_count_and_transform(self):
+        source = self._mesh("SuperBase")
+        source.location = (1.0, 2.0, 3.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+
+        created = []
+        try:
+            distance_result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="DISTANCE",
+                copy_distance=5.0,
+                copy_distance_exact=True,
+                copy_direction="X",
+                spacing_bounds=0.0,
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+            )
+            self.assertIn("FINISHED", distance_result)
+            distance_output = bpy.context.active_object
+            self.assertEqual(distance_output.name, "SuperArray")
+            created.append(distance_output)
+            xs = [vertex.co.x for vertex in distance_output.data.vertices]
+            self.assertAlmostEqual(max(xs) - min(xs), 5.0, places=4)
+            self.assertEqual(
+                [
+                    round(value, 6)
+                    for value in distance_output.matrix_world.to_translation()
+                ],
+                [1.0, 2.0, 3.0],
+            )
+
+            bpy.ops.object.select_all(action="DESELECT")
+            source.select_set(True)
+            bpy.context.view_layer.objects.active = source
+            count_result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="COUNT",
+                copy_count=3,
+                copy_direction="X",
+                spacing_bounds=0.0,
+                output_name="SuperCount",
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+            )
+            self.assertIn("FINISHED", count_result)
+            count_output = bpy.context.active_object
+            created.append(count_output)
+            self.assertEqual(len(count_output.data.vertices), 24)
+        finally:
+            for obj in created:
+                mesh = obj.data
+                bpy.data.objects.remove(obj, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
     def test_j15_super_array_skips_non_finite_random_ranges(self):
         import random
 
