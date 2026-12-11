@@ -588,38 +588,68 @@ class BCRY_OT_add_breakable_joint(bpy.types.Operator):
     collection_ = None
 
     def execute(self, context):
-        bpy.ops.object.empty_add(type="CUBE")
-        joint_ = bpy.context.active_object
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
+        if getattr(self, "object_", None) is None:
+            return _report_operator_cancelled(self, "No active helper selected.")
+        if getattr(self, "collection_", None) is None:
+            return _report_operator_cancelled(self, "No Cry Export node selected.")
 
-        joint_.name = utils.get_joint_name(self.object_)
-        joint_.parent = self.object_
-        if self.collection_ not in joint_.users_collection:
-            self.collection_.objects.link(joint_)
+        original_objects = list(bpy.data.objects)
+        try:
+            bpy.ops.object.empty_add(type="CUBE")
+            joint_ = bpy.context.active_object
 
-        udp.edit_udp(joint_, "limit", self.limit, self.is_limit)
-        udp.edit_udp(joint_, "bend", self.bend, self.is_bend)
-        udp.edit_udp(joint_, "twist", self.twist, self.is_twist)
-        udp.edit_udp(joint_, "pull", self.pull, self.is_pull)
-        udp.edit_udp(joint_, "push", self.push, self.is_push)
-        udp.edit_udp(joint_, "shift", self.shift, self.is_shift)
-        udp.edit_udp(
-            joint_, "player_can_break", "player_can_break", self.player_can_break
-        )
-        udp.edit_udp(
-            joint_, "gameplay_critical", "gameplay_critical", self.gameplay_critical
-        )
+            joint_.name = utils.get_joint_name(self.object_)
+            joint_.parent = self.object_
+            if self.collection_ not in joint_.users_collection:
+                self.collection_.objects.link(joint_)
 
-        joint_.empty_display_size = self.draw_size
+            udp.edit_udp(joint_, "limit", self.limit, self.is_limit)
+            udp.edit_udp(joint_, "bend", self.bend, self.is_bend)
+            udp.edit_udp(joint_, "twist", self.twist, self.is_twist)
+            udp.edit_udp(joint_, "pull", self.pull, self.is_pull)
+            udp.edit_udp(joint_, "push", self.push, self.is_push)
+            udp.edit_udp(joint_, "shift", self.shift, self.is_shift)
+            udp.edit_udp(
+                joint_, "player_can_break", "player_can_break", self.player_can_break
+            )
+            udp.edit_udp(
+                joint_,
+                "gameplay_critical",
+                "gameplay_critical",
+                self.gameplay_critical,
+            )
+
+            joint_.empty_display_size = self.draw_size
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            for obj in list(bpy.data.objects):
+                if obj in original_objects:
+                    continue
+
+                def remove_created_joint(obj=obj):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+
+                _restore_step(
+                    "remove created breakable joint",
+                    remove_created_joint,
+                    restoration_errors,
+                )
+            _attach_restoration_errors(exception, restoration_errors)
+            return _report_operator_cancelled(self, exception)
+
         return {"FINISHED"}
 
     def invoke(self, context, event):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         self.object_ = bpy.context.active_object
         message = (
             "Please select an empty helper assigned to an active BCRY export node."
         )
         if self.object_ is None or self.object_.type != "EMPTY":
-            self.report({"ERROR"}, message)
-            return {"FINISHED"}
+            return _report_operator_cancelled(self, message)
 
         for collection in self.object_.users_collection:
             if (
@@ -629,8 +659,7 @@ class BCRY_OT_add_breakable_joint(bpy.types.Operator):
                 self.collection_ = collection
                 return context.window_manager.invoke_props_dialog(self)
 
-        self.report({"ERROR"}, message)
-        return {"FINISHED"}
+        return _report_operator_cancelled(self, message)
 
 
 class BCRY_OT_add_branch(bpy.types.Operator):
@@ -640,10 +669,14 @@ class BCRY_OT_add_branch(bpy.types.Operator):
     bl_idname = "bcry.add_branch"
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         x = context.view_layer.layer_collection
         context.view_layer.active_layer_collection = x
 
         active_object = context.active_object
+        if active_object is None or active_object.type != "MESH":
+            return _report_operator_cancelled(self, "Select a mesh object.")
         bpy.ops.object.mode_set(mode="OBJECT")
         selected_vert_coordinates = get_vertex_data()
 
@@ -671,13 +704,13 @@ class BCRY_OT_add_branch(bpy.types.Operator):
 
     def invoke(self, context, event):
         if (
-            context.object is None
+            context is None
+            or context.object is None
             or context.object.type != "MESH"
             or context.object.mode != "EDIT"
             or not get_vertex_data()
         ):
-            self.report({"ERROR"}, "Select a vertex in EDIT mode.")
-            return {"FINISHED"}
+            return _report_operator_cancelled(self, "Select a vertex in EDIT mode.")
 
         return self.execute(context)
 
@@ -689,7 +722,11 @@ class BCRY_OT_add_branch_joint(bpy.types.Operator):
     bl_idname = "bcry.add_branch_joint"
 
     def execute(self, context):
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
         active_object = context.active_object
+        if active_object is None or active_object.type != "MESH":
+            return _report_operator_cancelled(self, "Select a mesh object.")
         bpy.ops.object.mode_set(mode="OBJECT")
         selected_vert_coordinates = get_vertex_data()
         if selected_vert_coordinates:
@@ -711,13 +748,13 @@ class BCRY_OT_add_branch_joint(bpy.types.Operator):
 
     def invoke(self, context, event):
         if (
-            context.object is None
+            context is None
+            or context.object is None
             or context.object.type != "MESH"
             or context.object.mode != "EDIT"
             or not get_vertex_data()
         ):
-            self.report({"ERROR"}, "Select a vertex in EDIT mode.")
-            return {"FINISHED"}
+            return _report_operator_cancelled(self, "Select a vertex in EDIT mode.")
 
         return self.execute(context)
 

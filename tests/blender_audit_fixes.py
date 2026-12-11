@@ -4984,6 +4984,36 @@ class AuditFixTests(unittest.TestCase):
             output = proxy_ops.BCRY_OT_add_mesh_proxy.execute(operator, context)
             assert_cancelled(operator, output)
 
+    def test_b35_joint_and_branch_invalid_invocations_are_cancelled(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators import proxy_ops
+
+        class FakeOperator:
+            def report(self, level, message):
+                pass
+
+        operators = (
+            proxy_ops.BCRY_OT_add_breakable_joint,
+            proxy_ops.BCRY_OT_add_branch,
+            proxy_ops.BCRY_OT_add_branch_joint,
+        )
+        contexts = (
+            None,
+            SimpleNamespace(object=None, active_object=None, mode="OBJECT"),
+            SimpleNamespace(
+                object=SimpleNamespace(type="MESH", mode="OBJECT"),
+                active_object=SimpleNamespace(type="MESH", mode="OBJECT"),
+                mode="OBJECT",
+            ),
+        )
+        for operator_class in operators:
+            for context in contexts:
+                with self.subTest(operator=operator_class.__name__, context=context):
+                    output = operator_class.invoke(FakeOperator(), context, None)
+                    self.assertEqual(output, {"CANCELLED"})
+                    self.assertNotIn("FINISHED", output)
+
     def test_b36_add_mesh_proxy_rejects_edit_mesh_and_restores_on_duplicate_failure(
         self,
     ):
