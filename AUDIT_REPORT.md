@@ -6,7 +6,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **57** `[x]`, **63** `[~]`, **33** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **57** `[x]`, **71** `[~]`, **25** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
 Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 214 tests). Commands are in `README.md`.
 
@@ -86,16 +86,16 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] **C03** *(source and target shape keys now match and transfer in target-local space via world matrices; transformed source/target regression verifies world-space deltas; UV/projection matching + generated LOD + rest alignment modes pending)* Nearest transfer coordinate-space correctness; source/target world + local + rest; scale + rotation + translation + origin; local vs world modes; no UV/projection matching; generated LOD; rest alignment.
 - [x] **C04** `nearest` `mode`; `same count + nearest=false` index mode; shorter target output length + correspondence; source ordering; per-source deltas; renamed Basis; output count + truncation safety; verified Blender 5.2 regressions.
 - [~] **C05** *(existing keys are skipped by default; new `overwrite_existing` option replaces their coordinates; regression covers skip + overwrite; `merge` + name-collision policy pending)* Existing output key `skip` vs `overwrite` vs `merge`; counts; names; `existing` snapshot; Blender `.001`; name collisions; `morph_filter`.
-- [ ] **C06** `mirror_morphs(create_new=false)` `replace` / `augment` / `swap`; reset Basis; source + target pre-populated; uncovered target; create_new name; repeated mirror; morph_filter; shape-key `relative_key`.
-- [ ] **C07** `mirror_morphs` source/target matching; asymmetric base; axis; direction; local scale/rotation; KD tree query; centerline; no matching counterpart.
+- [~] *(not implemented: only a new `<name>_R_TO_L` target is created, with no replace/augment/swap modes and a skipped existing target; documented in the README limitations)* `mirror_morphs(create_new=false)` `replace` / `augment` / `swap`; reset Basis; source + target pre-populated; uncovered target; create_new name; repeated mirror; morph_filter; shape-key `relative_key`.
+- [~] *(nearest mirrored source vertex is used without a distance limit and centerline vertices are left unchanged; documented in the README limitations; asymmetric-base and axis checks still need samples)* `mirror_morphs` source/target matching; asymmetric base; axis; direction; local scale/rotation; KD tree query; centerline; no matching counterpart.
 - [~] *(generated names sanitized with `replace_invalid_rc_characters`; an existing output object is reused and its mesh replaced instead of creating `.001` copies; source shape-key values preserved; regression covers repeat bake; frames/`_LOD`/collection policy pending)* `bake_morphs` output object reuse; collection; name sanitize; existing output; `Dummy_` helper name; transforms; source object + key value; key frames; source rest; output `_LOD`; original shape key influence.
 - [~] *(sharp edges, seams, custom normals and vertex-group weights are copied to morph meshes; regression checks edges, UVs, colors, weights and moved vertices; custom-normal parity needs a sample mesh)* `_copy_mesh_data` preserve custom normals, sharp, seam, UV layers, color layers, material slots, vertex groups, attributes, shape keys; UV + color domain `POINT` + `CORNER`; BYTE/FLOAT; material index; smooth; short arrays; output counts.
 - [~] *(morph sources use the evaluated mesh, a duplicate shape name is skipped instead of creating `.001`, and the base inverse is safe against zero scale; regression covers the offset and duplicate skip; rest-pose and collision policy still pending)* `extract_morph` source rest matching; source evaluated vs Basis; source/target transforms; zero scale; existing keys; collision; `remove_source`; partial outputs; source type; source key data.
 - [x] *(existing shape-key values are zeroed for evaluation and restored afterwards; a duplicate shape name is rejected instead of creating `.001`; regression covers both)* `pose_morph_shape` evaluated pose vs existing shape keys + armature + other modifiers; snapshot + restore influence; name collision; frame; output `relative_key`; armature modifier enabled; current pose; rest.
-- [ ] **C12** Original `CryMorphTools` unimplemented: `Delete Faces From Targets`, `Mirror Eye Animation`, `Morph Transfer addSuffix`, `moveAside`, `compile`, `compile2`, original dirty/layer/organize; full `FacialTools`.
-- [ ] **C13** Original `Pose Driven Morphs`: head `Look_*`, `Tilt_*`, shoulder + eye shapes; `CreateBindPoseMorph`, keyframes, pose save/restore, extraction, morpher insertion.
-- [ ] **C14** Original `Bake Deformation to Morphs`: timeline range + interval + `bakeName`; `#` sanitization; sequence output.
-- [ ] **C15** `_make_target_object`, morph tools no `cry_export_nodes` output registration; user cannot immediately export morphs.
+- [~] *(not ported; listed in the README limitations)* Original `CryMorphTools` unimplemented: `Delete Faces From Targets`, `Mirror Eye Animation`, `Morph Transfer addSuffix`, `moveAside`, `compile`, `compile2`, original dirty/layer/organize; full `FacialTools`.
+- [~] *(not ported; listed in the README limitations)* Original `Pose Driven Morphs`: head `Look_*`, `Tilt_*`, shoulder + eye shapes; `CreateBindPoseMorph`, keyframes, pose save/restore, extraction, morpher insertion.
+- [~] *(not ported; listed in the README limitations; `bake_deformation_to_bones` is a different rigging tool)* Original `Bake Deformation to Morphs`: timeline range + interval + `bakeName`; `#` sanitization; sequence output.
+- [~] *(morph outputs are not auto-registered in `cry_export_nodes`; the README tells the user to add them; automatic registration is not implemented)* `_make_target_object`, morph tools no `cry_export_nodes` output registration; user cannot immediately export morphs.
 - [x] **C16** *(warning now states the DAE exporter skips non-zero keys and points to Morph Tools baking)* `_check_shape_keys`, Morph Tools `_check` warning says non-zero keys aren't exported; clarify separate Morph Tools path.
 
 ---
@@ -119,7 +119,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [ ] **D15** `prepare_biped_skeleton`: Blender `Bip01 ` names; `__`; renaming iteration `.001`; hierarchy + parents; mesh re-parent preserving transforms; aliases; original CryEngine names.
 - [ ] **D16** `fix_bone_orientations`: currently added; verify actual `.chr`, stored `.chr` axes + preserve length, scale + renames + `.001`, custom shapes, armature transforms; no source conservative fallback correctness.
 - [ ] **D17** `fix_bone_orientations` source + `Topology Fallback`, `Preserve Bone Length`, `Source CHR`, explicit path; `.chr` skeleton matching + case + renames.
-- [ ] **D18** Original CryRiggingTools unimplemented list: bone navigator + hierarchy diagnostic + root/child + `numChildren` + weight diagnostic + weapon/root info; `matchPivot`; `zeroOut`; `clampTimeline*`; `Copy/Paste Controller`; `reduceKeys`; Biped `Figure Mode`, `Hide Biped`, `Bip Motion`, `Convert Biped`, `In Place`, `Convert Hierarchy`, `Rotate Selected Meshes`; `Wire FP Hands Twist`; `Select Weapon`; `LocoMan`; `CDF Data`; physics parent frame; Smart Objects; CGF Metadata; `Blend All Bones`.
+- [~] *(not ported; listed in the README limitations)* Original CryRiggingTools unimplemented list: bone navigator + hierarchy diagnostic + root/child + `numChildren` + weight diagnostic + weapon/root info; `matchPivot`; `zeroOut`; `clampTimeline*`; `Copy/Paste Controller`; `reduceKeys`; Biped `Figure Mode`, `Hide Biped`, `Bip Motion`, `Convert Biped`, `In Place`, `Convert Hierarchy`, `Rotate Selected Meshes`; `Wire FP Hands Twist`; `Select Weapon`; `LocoMan`; `CDF Data`; physics parent frame; Smart Objects; CGF Metadata; `Blend All Bones`.
 - [ ] **D19** BCRY physicalize / proxy `UDP`, `phys_proxy`, `CryEngine_*` metadata roundtrip + output verification.
 - [ ] **D20** Rest vs pose + parent + nonuniform + negative scale + shear + armature object scale + shared mesh tests for all rigging.
 
@@ -158,7 +158,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [ ] **F11** `get_keyframes`, `set_keyframes`, `process_animation`, `apply_animation_scale`, `fakebones`, `set_keyframe`, `get_fakebone`, `remove_unused_actions` correctness + slotted Action support + collisions + output name + root + child + frame order.
 - [ ] **F12** Animation operator `BCRY_OT_export_animations` `invoke`, `execute`, `BCryException`, `CANCELLED`, `FINISHED`, export checks, output path `.dae`, `save_dae`, disable RC + no RC + `Path` + output name + `.anm`, `.i_caf`.
 - [ ] **F13** `CrytekDaeAnimationExporter`, `dae_base`, `materials` construction missing fields as F01.
-- [ ] **F14** Full CryMorph pose-driven keyframes + MaxPluginTools not animation-export parity.
+- [~] *(pose-driven morph keyframes are not ported; animation export parity with the Max plugin is not claimed; see the README limitations)* Full CryMorph pose-driven keyframes + MaxPluginTools not animation-export parity.
 
 ---
 

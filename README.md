@@ -35,6 +35,10 @@ Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` laye
 - SuperArray creates real geometry and stops at 100 copies; it does not create instances or particle-like arrays. Pool copies are packed in the first selected object's space, so other pool objects' locations and rotations are not kept.
 - CDF import does not simulate physics or cloth, and does not animate `CA_FACE` projections.
 - Export always writes the active UV map and active color attribute; other layers are not exported.
+- Mirror Morphs only creates a new `<name>_R_TO_L` target. It has no replace, augment or swap modes, it matches the nearest mirrored vertex without a distance limit, and it leaves centerline vertices unchanged. Repeated runs skip an existing target instead of overwriting it.
+- These Max tools are not ported: Delete Faces From Targets, Mirror Eye Animation, Morph Transfer with suffixes, Move Aside, Compile, Pose Driven Morphs (head and eye shapes), Bake Deformation to Morphs, and the full FacialTools set.
+- These CryRiggingTools helpers are not ported: bone navigator and hierarchy diagnostics, Match Pivot, Zero Out, Clamp Timeline, Copy/Paste Controller, Reduce Keys, Biped figure mode and conversions, Wire FP Hands Twist, Select Weapon, LocoMan, CDF Data, Smart Objects, CGF Metadata and Blend All Bones.
+- Morph tools do not register their output in `cry_export_nodes`; add the output to an export node before export.
 
 ## Installation
 
