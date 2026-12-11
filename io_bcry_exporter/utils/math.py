@@ -58,11 +58,38 @@ def transform_animation_matrix(matrix):
     return new_matrix
 
 
+def scene_frame_rate(fps=None, fps_base=None):
+    """Validated scene frames-per-second (fps / fps_base).
+
+    Raises ValueError for non-numeric, non-finite or non-positive rates
+    so animation timing never silently becomes garbage (e.g. fps_base=0).
+    Either argument may be passed explicitly (tests / callers with their
+    own render settings); omitted values come from the current scene.
+    """
+    render = bpy.context.scene.render
+    if fps is None:
+        fps = render.fps
+    if fps_base is None:
+        fps_base = render.fps_base
+    if not isinstance(fps, (int, float)) or not isinstance(fps_base, (int, float)):
+        raise TypeError("Scene frame rate must be numeric.")
+    if isinstance(fps, bool) or isinstance(fps_base, bool):
+        raise TypeError("Scene frame rate must be numeric.")
+    fps = float(fps)
+    fps_base = float(fps_base)
+    if (
+        not math.isfinite(fps)
+        or not math.isfinite(fps_base)
+        or fps <= 0.0
+        or fps_base <= 0.0
+    ):
+        raise ValueError("Scene frame rate must be finite and positive.")
+    return fps / fps_base
+
+
 def frame_to_time(frame):
-    """Converts a Blender timeline frame number to its exact time value in seconds."""
-    fps_base = bpy.context.scene.render.fps_base
-    fps = bpy.context.scene.render.fps
-    return fps_base * frame / fps
+    """Converts a Blender timeline frame number to seconds via scene_frame_rate."""
+    return frame / scene_frame_rate()
 
 
 def matrix_to_string(matrix):

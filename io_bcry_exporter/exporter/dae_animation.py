@@ -97,8 +97,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         lib_visual_scene.appendChild(visual_scene)
         root_element.appendChild(lib_visual_scene)
 
-        # Back up active workspace timeline frames
+        # Back up active workspace timeline frames (incl. subframe)
         initial_frame_active = bpy.context.scene.frame_current
+        initial_frame_subframe = bpy.context.scene.frame_subframe
         initial_frame_start = bpy.context.scene.frame_start
         initial_frame_end = bpy.context.scene.frame_end
 
@@ -149,7 +150,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                         bcPrint("Animation track generated.")
                 finally:
                     # A failed track must not leave the timeline changed.
-                    bpy.context.scene.frame_set(initial_frame_active)
+                    bpy.context.scene.frame_set(
+                        initial_frame_active, subframe=initial_frame_subframe
+                    )
                     bpy.context.scene.frame_start = initial_frame_start
                     bpy.context.scene.frame_end = initial_frame_end
 

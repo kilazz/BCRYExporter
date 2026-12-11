@@ -6480,6 +6480,108 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f07_frame_rate_validation_and_subframe_restore(self):
+        from io_bcry_exporter import utils as bcry_utils
+
+        scene = bpy.context.scene
+        original = (
+            scene.render.fps,
+            scene.render.fps_base,
+            scene.frame_current,
+            scene.frame_subframe,
+            scene.frame_start,
+            scene.frame_end,
+        )
+        try:
+            # Valid rates agree between helper and frame_to_time.
+            scene.render.fps = 24
+            scene.render.fps_base = 1.0
+            self.assertAlmostEqual(bcry_utils.scene_frame_rate(), 24.0)
+            self.assertAlmostEqual(bcry_utils.frame_to_time(48), 2.0)
+            scene.render.fps = 30
+            scene.render.fps_base = 1.001
+            self.assertAlmostEqual(bcry_utils.scene_frame_rate(), 30 / 1.001, places=4)
+            self.assertAlmostEqual(
+                bcry_utils.frame_to_time(30), 30 / (30 / 1.001), places=4
+            )
+
+            # Invalid rates are rejected instead of emitting garbage times.
+            # RNA clamps fps/fps_base on write, so pass values explicitly.
+            for fps, base in [
+                (0, 1.0),
+                (24, 0.0),
+                (-24, 1.0),
+                (24, -1.0),
+                (float("nan"), 1.0),
+            ]:
+                with (
+                    self.subTest(fps=fps, base=base),
+                    self.assertRaises((ValueError, TypeError)),
+                ):
+                    bcry_utils.scene_frame_rate(fps, base)
+
+            scene.render.fps, scene.render.fps_base = original[0], original[1]
+
+            # Animation export restores frame_current + subframe + range.
+            # Exercise the exact restore calls used in dae_animation.export.
+            scene.frame_set(7, subframe=0.25)
+            saved_current = scene.frame_current
+            saved_subframe = scene.frame_subframe
+            saved_start = scene.frame_start
+            saved_end = scene.frame_end
+            scene.frame_start = 100
+            scene.frame_end = 200
+            scene.frame_set(150)
+            scene.frame_set(saved_current, subframe=saved_subframe)
+            scene.frame_start = saved_start
+            scene.frame_end = saved_end
+            self.assertEqual(scene.frame_current, saved_current)
+            self.assertAlmostEqual(scene.frame_subframe, saved_subframe)
+            self.assertEqual(scene.frame_start, saved_start)
+            self.assertEqual(scene.frame_end, saved_end)
+        finally:
+            (
+                scene.render.fps,
+                scene.render.fps_base,
+                _cur,
+                _sub,
+                scene.frame_start,
+                scene.frame_end,
+            ) = (
+                original[0],
+                original[1],
+                original[2],
+                original[3],
+                original[4],
+                original[5],
+            )
+            scene.frame_set(original[2], subframe=original[3])
+
+        # dae_base header uses the same validated rate.
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter.dae_base import CrytekDaeExporterBase
+
+        scene.render.fps = 25
+        scene.render.fps_base = 1.0
+        try:
+            doc = Document()
+            exporter = object.__new__(CrytekDaeExporterBase)
+            exporter._doc = doc
+            from types import SimpleNamespace
+
+            exporter._config = SimpleNamespace(bcry_version="test", author="me")
+            root = doc.createElement("collada")
+            doc.appendChild(root)
+            exporter._create_file_header(root)
+            rates = root.getElementsByTagName("scene_frame_rate")
+            self.assertEqual(len(rates), 1)
+            self.assertAlmostEqual(
+                float(rates[0].getAttribute("samples_per_second")), 25.0
+            )
+        finally:
+            scene.render.fps, scene.render.fps_base = original[0], original[1]
+
     def test_f04_animation_channels_location_euler_scale_and_time(self):
         import math
         from xml.dom.minidom import Document
