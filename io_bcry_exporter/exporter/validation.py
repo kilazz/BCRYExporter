@@ -510,13 +510,24 @@ def _check_bones(
 ):
     for pose_bone in armature.pose.bones:
         scale = pose_bone.scale
-        if any(abs(component - 1.0) > 1e-4 for component in scale):
+        scale_components = tuple(scale)
+        if any(not math.isfinite(component) for component in scale_components):
+            issues.append(
+                ValidationIssue(
+                    "Bone",
+                    armature.name,
+                    f"bone '{pose_bone.name}' has NaN or infinite scale; "
+                    "reset bone scale before export",
+                    blocking=True,
+                )
+            )
+        elif any(abs(component - 1.0) > 1e-4 for component in scale_components):
             issues.append(
                 ValidationIssue(
                     "Bone",
                     armature.name,
                     f"bone '{pose_bone.name}' has non-identity scale "
-                    f"{tuple(round(v, 5) for v in scale)}; reset bone scale before export",
+                    f"{tuple(round(v, 5) for v in scale_components)}; reset bone scale before export",
                     blocking=True,
                 )
             )

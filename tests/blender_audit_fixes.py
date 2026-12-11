@@ -359,6 +359,38 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(shorter_coords[0].y, deltas[0][1])
         self.assertEqual(shorter_coords[1].y, deltas[1][1])
 
+    def test_b18_pose_scale_rejects_nan_and_negative_without_hiding_findings(self):
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        armature = self._armature()
+        pose_bone = armature.pose.bones["Root"]
+
+        pose_bone.scale = (-1.0, 1.0, 1.0)
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(
+            any(
+                issue.blocking and "non-identity scale" in issue.message
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
+        pose_bone.scale = (float("nan"), 1.0, 1.0)
+        issues = []
+        _check_bones(armature, issues)
+        self.assertTrue(
+            any(
+                issue.blocking and "NaN or infinite scale" in issue.message
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+        self.assertFalse(
+            any("non-identity scale" in issue.message for issue in issues),
+            [issue.message for issue in issues],
+        )
+
     def test_b19_armature_discovery_nested_collections_and_modifier_only(self):
         from io_bcry_exporter.exporter.validation import _armatures_for_export
 
