@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **58** `[x]`, **84** `[~]`, **11** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **58** `[x]`, **85** `[~]`, **10** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 224 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 225 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -121,7 +121,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] **D17** `fix_bone_orientations` source order: stored `bcry_bone_orientations` JSON (written by the `.chr` importer), then explicit Source CHR path, then stored `bcry_source_chr`, then a `<armature>.chr` search under the blend/game dirs; matching is case-insensitive and underscore/space-normalized. Corrupt stored JSON or a missing explicit `.chr` degrades to the topology fallback (or leaves bones untouched when disabled) instead of erroring. *(regression-tested for stored-axis matching and the missing-`.chr` path; parsing an actual `.chr` file is covered by the importer tests and still owes an engine-side spot check)*
 - [~] *(not ported; listed in the README limitations)* Original CryRiggingTools unimplemented list: bone navigator + hierarchy diagnostic + root/child + `numChildren` + weight diagnostic + weapon/root info; `matchPivot`; `zeroOut`; `clampTimeline*`; `Copy/Paste Controller`; `reduceKeys`; Biped `Figure Mode`, `Hide Biped`, `Bip Motion`, `Convert Biped`, `In Place`, `Convert Hierarchy`, `Rotate Selected Meshes`; `Wire FP Hands Twist`; `Select Weapon`; `LocoMan`; `CDF Data`; physics parent frame; Smart Objects; CGF Metadata; `Blend All Bones`.
 - [~] **D19** Object UDP round-trips through `_create_user_defined_property` (only registered keys, bool normalization, legacy `consrtaint_maxang` -> `constraint_maxang`, line-break rejection) and bone-level `phys_proxy` now emits `phys_proxy=<type>` instead of a bare value. Physicalize/proxy operators already set the same keys. CryEngine-side verification of the generated DAE extras is still pending. *(regression-tested: object UDP dict roundtrip, empty/plain objects, newline rejection, bone phys_proxy on/off)*
-- [ ] **D20** Rest vs pose + parent + nonuniform + negative scale + shear + armature object scale + shared mesh tests for all rigging.
+- [~] **D20** `_check_bones` now also flags rest-matrix shear and pose-matrix shear (in addition to pose/rest/armature-object scale, including negative and nonuniform); shared-mesh object transforms are checked per object. Blender normalizes edit-bone matrices on write, so rest shear/scale is exercised via explicit matrix doubles; all rigging paths still lack a real `.chr` roundtrip. *(regression-tested: clean rig, child negative/nonuniform pose scale, pose shear, rest shear+scale doubles, shared-mesh scaling)*
 
 ---
 

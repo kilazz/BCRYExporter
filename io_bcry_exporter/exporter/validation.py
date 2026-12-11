@@ -1051,13 +1051,37 @@ def _check_bones(
             f"bone '{pose_bone.name}'",
             pose_bone.scale,
         )
-        rest_scale = pose_bone.bone.matrix_local.to_scale()
+        # Rest matrix: edit-bone matrices can carry shear/scale even when
+        # to_scale() looks identity (lengths are normalized below).
+        rest_matrix = pose_bone.bone.matrix_local
+        if _matrix_has_shear(rest_matrix):
+            issues.append(
+                ValidationIssue(
+                    "Bone",
+                    armature.name,
+                    f"bone '{pose_bone.name}' rest has inherited shear; "
+                    "reset rest transform before export",
+                    blocking=True,
+                )
+            )
+        rest_scale = rest_matrix.to_scale()
         _check_identity_scale(
             armature,
             issues,
             f"bone '{pose_bone.name}' rest",
             rest_scale,
         )
+        # Pose matrix shear (independent of decomposed scale checks).
+        if _matrix_has_shear(getattr(pose_bone, "matrix", None)):
+            issues.append(
+                ValidationIssue(
+                    "Bone",
+                    armature.name,
+                    f"bone '{pose_bone.name}' has shear in pose matrix; "
+                    "reset pose transform before export",
+                    blocking=True,
+                )
+            )
 
         escaped_name = bpy.utils.escape_identifier(pose_bone.name)
         scale_path = f'pose.bones["{escaped_name}"].scale'

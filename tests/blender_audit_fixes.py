@@ -471,6 +471,112 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(shorter_coords[0].y, deltas[0][1])
         self.assertEqual(shorter_coords[1].y, deltas[1][1])
 
+    def test_d20_bone_transform_checks_cover_rest_pose_and_shear(self):
+        from io_bcry_exporter.exporter.validation import _check_bones
+
+        def rig_with_bones():
+            armature = self._armature("RigD20")
+            bpy.context.view_layer.objects.active = armature
+            bpy.ops.object.mode_set(mode="EDIT")
+            root = armature.data.edit_bones["Root"]
+            child = armature.data.edit_bones.new("Child")
+            child.head = (0, 1, 0)
+            child.tail = (0, 2, 0)
+            child.parent = root
+            bpy.ops.object.mode_set(mode="OBJECT")
+            return armature
+
+        def messages(armature):
+            issues = []
+            _check_bones(armature, issues)
+            return issues
+
+        # Clean rig: no findings.
+        arm = rig_with_bones()
+        self.assertEqual(messages(arm), [])
+
+        # Pose: negative + nonuniform scale on a child bone is blocking.
+        arm.pose.bones["Child"].scale = (-1.0, 2.0, 1.0)
+        issues = messages(arm)
+        self.assertTrue(
+            any(
+                issue.blocking and "Child" in issue.message and "scale" in issue.message
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+        arm.pose.bones["Child"].scale = (1.0, 1.0, 1.0)
+        self.assertEqual(messages(arm), [])
+
+        # Pose shear via matrix is caught (as scale and/or shear).
+        from mathutils import Matrix
+
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode="POSE")
+        arm.pose.bones["Root"].matrix = Matrix(
+            ((1, 0.5, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+        )
+        bpy.ops.object.mode_set(mode="OBJECT")
+        issues = messages(arm)
+        self.assertTrue(
+            any(issue.blocking for issue in issues),
+            [issue.message for issue in issues],
+        )
+        arm.pose.bones["Root"].scale = (1.0, 1.0, 1.0)
+        arm.pose.bones["Root"].matrix = arm.pose.bones["Root"].bone.matrix_local.copy()
+
+        # Rest-shear / rest-scale via test doubles with explicit matrices:
+        # Blender normalizes edit-bone matrices on write, so the check is
+        # exercised against a fake bone matrix_local.
+        class FakeBone:
+            matrix_local = Matrix(
+                ((1, 0.5, 0, 0), (0, 2, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+            )
+
+        fake_pose_bone = SimpleNamespace(
+            name="Fake",
+            scale=(1.0, 1.0, 1.0),
+            bone=FakeBone(),
+            matrix=Matrix.Identity(4),
+        )
+        fake_armature = SimpleNamespace(
+            name="FakeRig",
+            scale=(1.0, 1.0, 1.0),
+            animation_data=None,
+            pose=SimpleNamespace(bones=[fake_pose_bone]),
+            data=SimpleNamespace(bones=[]),
+        )
+        issues = []
+        # _check_bones also walks bpy.data.objects for weapon bones; the
+        # double has no 'data.bones' objects conflict because list is empty.
+        _check_bones(fake_armature, issues)
+        self.assertTrue(
+            any(
+                "rest" in issue.message and "shear" in issue.message for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+        self.assertTrue(
+            any(
+                "rest" in issue.message and "scale" in issue.message for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
+        # Shared mesh data: scaling one object does not hide the other.
+        from io_bcry_exporter.exporter.validation import _check_object_transform
+
+        first = self._mesh("SharedA")
+        second = bpy.data.objects.new("SharedB", first.data)
+        bpy.context.collection.objects.link(second)
+        second.scale = (2.0, 1.0, 1.0)
+        issues = []
+        _check_object_transform(second, issues)
+        self.assertTrue(any(issue.blocking for issue in issues))
+        issues = []
+        _check_object_transform(first, issues)
+        self.assertFalse(any(issue.blocking for issue in issues))
+
     def test_b18_pose_scale_rejects_nan_and_negative_without_hiding_findings(self):
         from io_bcry_exporter.exporter.validation import _check_bones
 
