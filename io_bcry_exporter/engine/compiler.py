@@ -351,6 +351,7 @@ class _DAEConverter:
 
                 if not self.__config.is_animation_process:
                     self.__recompile(os.path.abspath(self.__filepath))
+                    self.__verify_outputs()
                 else:
                     self.__rename_anm_files(os.path.abspath(self.__filepath))
 
@@ -363,6 +364,21 @@ class _DAEConverter:
             rcdone_path = os.path.abspath(self.__filepath) + ".rcdone"
             utils.remove_file(os.path.abspath(self.__filepath))
             utils.remove_file(rcdone_path)
+
+    def __verify_outputs(self):
+        """Ensure RC produced an asset file for every geometry export node."""
+        output_path = os.path.dirname(os.path.abspath(self.__filepath))
+        missing = []
+        for group in utils.get_export_nodes():
+            if utils.get_node_type(group) not in ("cgf", "cga", "chr", "skin"):
+                continue
+            output_path_for_node = os.path.join(output_path, group.name)
+            if not os.path.isfile(output_path_for_node):
+                missing.append(output_path_for_node)
+        if missing:
+            raise exceptions.BCryException(
+                "Resource Compiler produced no output for: " + ", ".join(missing)
+            )
 
     def __recompile(self, dae_path):
         # Skip the second pass for older Resource Compilers (Crysis 2 / CE3)

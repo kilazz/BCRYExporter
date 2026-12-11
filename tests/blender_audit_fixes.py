@@ -2701,6 +2701,44 @@ class AuditFixTests(unittest.TestCase):
                 logger.handlers[:] = initial_handlers
                 original_handler.close()
 
+    def test_g07_dae_converter_verifies_rc_outputs(self):
+        import tempfile
+
+        from io_bcry_exporter.engine import compiler as compiler_module
+        from io_bcry_exporter.engine.compiler import _DAEConverter
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("Verify.cgf")
+        export_root.children.link(node)
+        self._mesh("Verify", collection=node)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "Verify.dae"
+            config = SimpleNamespace(
+                make_layer=False,
+                disable_rc=False,
+                save_dae=True,
+                is_animation_process=False,
+                vcloth_pre_process=False,
+                legacy_rc=True,
+                rc_path="rc.exe",
+            )
+            converter = _DAEConverter(config, "<collada/>", str(output), str(output))
+
+            with (
+                mock.patch.object(compiler_module, "run_rc", return_value=object()),
+                mock.patch.object(compiler_module, "_wait_for_rc"),
+                mock.patch.object(
+                    _DAEConverter, "_DAEConverter__recompile", return_value=None
+                ),
+                self.assertRaises(BCryException) as context,
+            ):
+                converter()
+            self.assertIn("produced no output", str(context.exception))
+            self.assertFalse((Path(temp_dir) / "Verify.cgf").exists())
+            self.assertFalse(output.exists())
+
     def test_b41_dae_converter_exception_restores_dae_lyr_and_rcdone(self):
         import tempfile
         from xml.dom.minidom import Document
