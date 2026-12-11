@@ -221,11 +221,9 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
         if color_layer.domain != "CORNER":
             return
 
-        brush_radius = self.brush_size / max(
-            0.000001, self.obj.matrix_world.to_scale().x
-        )
-        matrix_3x3 = self.obj.matrix_world.to_3x3()
-        local_hit = self.obj.matrix_world.inverted() @ hit_pos_world
+        matrix = self.obj.matrix_world
+        normal_matrix = matrix.inverted_safe().transposed().to_3x3()
+        brush_radius = self.brush_size
 
         for poly in mesh.polygons:
             for loop_index in poly.loop_indices:
@@ -233,13 +231,14 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
                     continue
                 loop = mesh.loops[loop_index]
                 vert_index = loop.vertex_index
-                vert_pos = mesh.vertices[vert_index].co
-                distance = (vert_pos - local_hit).length
+                vert_world = matrix @ mesh.vertices[vert_index].co
+                distance = (vert_world - hit_pos_world).length
                 if distance > brush_radius:
                     continue
 
-                tangent = (matrix_3x3 @ loop.tangent).normalized()
-                normal = (matrix_3x3 @ loop.normal).normalized()
+                # Local tangents and normals follow the inverse transpose.
+                tangent = (normal_matrix @ loop.tangent).normalized()
+                normal = (normal_matrix @ loop.normal).normalized()
                 bitangent = (normal.cross(tangent)).normalized()
                 tangent.normalize()
                 dx = brush_dir.dot(tangent)
