@@ -1332,6 +1332,44 @@ class AuditFixTests(unittest.TestCase):
                 )
             assert_cancelled(operator, output)
 
+    def test_b30_discard_material_properties_malformed_unchanged_and_results(self):
+        from io_bcry_exporter.exporter import materials as material_utils
+
+        valid_transforms = {
+            "X__01__X__physDefault": "X",
+            "01__X": "X",
+            "X__physDefault": "X",
+            "X__01__Name__WithSeparators__physDefault": "Name__WithSeparators",
+        }
+        unchanged_names = [
+            "X",
+            "X01__Name",
+            "X__01__Name",
+            "X__A__Name",
+            "X__01",
+            "Name__phys",
+            "Name__physDefault_EXTRA",
+            "X__01__Name__physDefault_EXTRA",
+            "X__01__Name__physDefault__Junk",
+            "X__01__Name__physDefault_EXTRA__Junk",
+        ]
+        for original, expected in valid_transforms.items():
+            self.assertEqual(material_utils.remove_bcry_properties(original), expected)
+        for original in unchanged_names:
+            self.assertEqual(material_utils.remove_bcry_properties(original), original)
+
+        mesh = self._mesh("X")
+        material = bpy.data.materials.new("X")
+        mesh.data.materials.append(material)
+        mesh.active_material_index = len(mesh.data.materials) - 1
+        bpy.context.view_layer.objects.active = mesh
+
+        result = bpy.ops.bcry.discard_material_properties("EXEC_DEFAULT")
+
+        self.assertEqual(result, {"CANCELLED"})
+        self.assertNotIn("FINISHED", result)
+        self.assertEqual(material.name, "X")
+
     def test_b04_discard_material_properties_guards_exceptions_and_renames(self):
         from types import SimpleNamespace
         from unittest import mock

@@ -673,28 +673,23 @@ def get_material_parts(node, material):
 
 def extract_bcry_properties(material_name):
     """Regex parser to extract property indices from naming strings."""
-    if is_bcry_material(material_name):
-        groups = re.findall("(.+)__([0-9]+)__(.*)__(phys[A-Za-z0-9]+)", material_name)
-        properties = {}
-        properties["ExportNode"] = groups[0][0]
-        properties["Number"] = int(groups[0][1])
-        properties["Name"] = groups[0][2]
-        properties["Physics"] = groups[0][3]
-        return properties
-    else:
-        is_with_numbers = is_bcry_material_with_numbers(material_name)
-        is_with_phys = is_bcry_material_with_phys(material_name)
-        properties = {}
-        if is_with_numbers:
-            groups = re.findall("([0-9]+)__(.*)", material_name)
-            properties["Number"] = int(groups[0][0])
-            properties["Name"] = groups[0][1]
-        if is_with_phys:
-            groups = re.findall("(.*)__(phys[A-Za-z0-9]+)", material_name)
-            properties["Name"] = groups[0][0]
-            properties["Physics"] = groups[0][1]
-        if is_with_numbers or is_with_phys:
-            return properties
+    full_match = re.fullmatch("(.+)__([0-9]+)__(.*)__(phys[A-Za-z0-9]+)", material_name)
+    if full_match:
+        return {
+            "ExportNode": full_match[1],
+            "Number": int(full_match[2]),
+            "Name": full_match[3],
+            "Physics": full_match[4],
+        }
+
+    number_match = re.fullmatch("([0-9]+)__(.*)", material_name)
+    if number_match:
+        return {"Number": int(number_match[1]), "Name": number_match[2]}
+
+    phys_match = re.fullmatch("(.*)__(phys[A-Za-z0-9]+)", material_name)
+    if phys_match:
+        return {"Name": phys_match[1], "Physics": phys_match[2]}
+
     return None
 
 
@@ -708,17 +703,17 @@ def remove_bcry_properties(material_name):
 
 def is_bcry_material(material_name):
     """Checks if naming layout contains export groups, indices, and active physics suffixes."""
-    return bool(re.search(".+__[0-9]+__.*__phys[A-Za-z0-9]+", material_name))
+    return bool(re.fullmatch(".+__[0-9]+__.*__phys[A-Za-z0-9]+", material_name))
 
 
 def is_bcry_material_with_numbers(material_name):
     """Checks if naming layout prefix contains numeric index parameters."""
-    return bool(re.search("[0-9]+__.*", material_name))
+    return bool(re.fullmatch("[0-9]+__.*", material_name))
 
 
 def is_bcry_material_with_phys(material_name):
     """Checks if naming layout suffix contains active physical proxy identifiers."""
-    return bool(re.search(".*__phys[A-Za-z0-9]+", material_name))
+    return bool(re.fullmatch(".*__phys[A-Za-z0-9]+", material_name))
 
 
 def get_material_name(material_name):
