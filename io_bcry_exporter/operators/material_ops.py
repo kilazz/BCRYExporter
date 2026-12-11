@@ -456,16 +456,30 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
     def invoke(self, context, event):
-        if context is None:
-            return _report_operator_cancelled(self, "No context.")
-        if self.convert_textures and not Configuration.configured():
-            return _report_operator_cancelled(self, "Resource Compiler path not set.")
-        if not utils.get_export_nodes(self.export_selected_nodes):
-            return _report_operator_cancelled(
-                self, "No active CryExportNode groups found in scene."
-            )
+        try:
+            if context is None:
+                return _report_operator_cancelled(self, "No context.")
+            if self.convert_textures and not Configuration.configured():
+                return _report_operator_cancelled(
+                    self, "Resource Compiler path not set."
+                )
+            if not utils.get_export_nodes(self.export_selected_nodes):
+                return _report_operator_cancelled(
+                    self, "No active CryExportNode groups found in scene."
+                )
 
-        return ExportHelper.invoke(self, context, event)
+            return ExportHelper.invoke(self, context, event)
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
 
     def draw(self, context):
         layout = self.layout

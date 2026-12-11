@@ -1933,6 +1933,49 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(output, {"CANCELLED"})
         self.assertTrue(any(level == {"ERROR"} for level, _ in invoke_operator.reports))
 
+    def test_b32_generate_materials_invoke_exceptions_are_cancelled(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import material_ops
+
+        class FakeOperator:
+            convert_textures = False
+            export_selected_nodes = False
+            include_material_textures = False
+            filepath = "x.dae"
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        exceptions = (
+            BCryException("x"),
+            RuntimeError("x"),
+            ValueError("x"),
+            TypeError("x"),
+            KeyError("x"),
+            AttributeError("x"),
+            IndexError("x"),
+            OSError("x"),
+            OverflowError("x"),
+        )
+        for injected in exceptions:
+            with self.subTest(exception=type(injected).__name__):
+                operator = FakeOperator()
+                with mock.patch.object(
+                    material_ops.utils, "get_export_nodes", side_effect=injected
+                ):
+                    output = material_ops.BCRY_OT_generate_materials.invoke(
+                        operator, bpy.context, None
+                    )
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+                self.assertTrue(
+                    any(level == {"ERROR"} for level, _ in operator.reports)
+                )
+
     def test_generate_materials_verifies_generated_mtl_output(self):
         from types import SimpleNamespace
 
