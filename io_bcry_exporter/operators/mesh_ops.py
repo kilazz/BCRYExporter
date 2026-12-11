@@ -1432,7 +1432,9 @@ class BCRY_OT_flow_paint(bpy.types.Operator):
             return _report_operator_cancelled(self, "Please select a mesh object.")
 
         try:
+            # The full operator is modal and has no EXEC path, so invoke it.
             result = bpy.ops.bcry.flow_paint_full(
+                "INVOKE_DEFAULT",
                 brush_size=self.brush_size,
                 brush_strength=self.brush_strength,
                 falloff="CONSTANT",

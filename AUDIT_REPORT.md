@@ -6,7 +6,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **55** `[x]`, **38** `[~]`, **60** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **55** `[x]`, **39** `[~]`, **59** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
 Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 191 tests). Commands are in `README.md`.
 
@@ -246,7 +246,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] *(chamfer clears generated faces in FLOAT_COLOR and BYTE_COLOR Abnormals layers; regression checks face growth, kept selected values and cleared new faces; sharp/smoothing/material parity still pending)* `_apply_auto_chamfer`, `mesh_ops`, BMesh color layer + `float_color`, created faces, sharp + smoothing + material + custom normals + selection restore; `mesh.shade_smooth`, `mark_sharp`, `material_index`.
 - [~] *(UV layer creation now stops if Blender refuses a new layer instead of looping forever; saved-channel, invalid-ID and name-collision cases still pending)* `_get_uv_layer` `UV_LAYERS_MAX`, `uv_layers.new()` `None`, infinite loop; invalid `recorded_channel`, `recorded_uv`, saved ID properties `load_uv`, `save_uv`, `clear`, `hotkey`, name collisions `UV*`, safe `int`, `max=99`.
 - [ ] **J13** `_abnormals_set_overlay`, `show_normals`, `show_normals_size`, `viewport`, `_abnormals_draw`, overlay + GPU restore + mode + exception; original active; keymap conflicts + register/unregister + hotkeys + group + color; `select_abnormal_group`.
-- [ ] **J14** `_apply`, `_clear`, `_save`, `_load`, `_chamfer`, `_hard_chamfer`, `_select`, `_set_group`, `_toggle`, group `1-4`, clear groups, legacy aliases `assign_abnormal_group`, `flow_paint`, `create_decal`, etc.
+- [~] *(compatibility aliases are registered and delegate to the full operators; the Flow Paint alias now invokes the modal operator instead of calling a missing EXEC path; modal alias flow still needs a manual check)* `_apply`, `_clear`, `_save`, `_load`, `_chamfer`, `_hard_chamfer`, `_select`, `_set_group`, `_toggle`, group `1-4`, clear groups, legacy aliases `assign_abnormal_group`, `flow_paint`, `create_decal`, etc.
 
 ### SuperArray
 
