@@ -22,6 +22,8 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
+
 LOGGER = logging.getLogger("bcry.importer")
 if not LOGGER.handlers:
     _handler = logging.StreamHandler(sys.stdout)
@@ -1765,26 +1767,79 @@ def _configure_file_logging(cdf_path):
         LOGGER.exception("Could not create import log directory '%s'", log_root)
         return
     log_path = log_root / (cdf_path.name + ".import.log")
+    original_handlers = list(LOGGER.handlers)
     existing_file_handlers = [
         handler
-        for handler in list(LOGGER.handlers)
+        for handler in original_handlers
         if isinstance(handler, logging.FileHandler)
     ]
+    file_handler = None
+
+    def restore_original_handlers():
+        restoration_errors = []
+        if file_handler is not None:
+            _restore_step(
+                "remove created import log handler",
+                lambda: (
+                    LOGGER.removeHandler(file_handler)
+                    if file_handler in LOGGER.handlers
+                    else None
+                ),
+                restoration_errors,
+            )
+            _restore_step(
+                "close created import log handler",
+                lambda: file_handler.close(),
+                restoration_errors,
+            )
+
+        def restore_handler_list():
+            LOGGER.handlers[:] = original_handlers
+
+        _restore_step(
+            "restore original logger handlers", restore_handler_list, restoration_errors
+        )
+        for handler_index, handler in enumerate(existing_file_handlers):
+
+            def reopen_handler(handler=handler):
+                if handler.stream is None or handler.stream.closed:
+                    handler.stream = handler._open()
+
+            _restore_step(
+                f"reopen original log handler {handler_index}",
+                reopen_handler,
+                restoration_errors,
+            )
+        return restoration_errors
+
     try:
         file_handler = logging.FileHandler(str(log_path), mode="a", encoding="utf-8")
-    except OSError:
+    except OSError as original_exception:
+        restoration_errors = restore_original_handlers()
+        _attach_restoration_errors(original_exception, restoration_errors)
         LOGGER.exception("Could not create import log file '%s'", log_path)
         return
+    except BaseException as original_exception:
+        restoration_errors = restore_original_handlers()
+        _attach_restoration_errors(original_exception, restoration_errors)
+        raise
 
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(
-        logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
-    )
-    for handler in existing_file_handlers:
-        LOGGER.removeHandler(handler)
-        handler.close()
-    LOGGER.addHandler(file_handler)
-    LOGGER.info("Detailed import log: %s", log_path)
+    try:
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(
+            logging.Formatter(
+                "%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"
+            )
+        )
+        for handler in existing_file_handlers:
+            LOGGER.removeHandler(handler)
+            handler.close()
+        LOGGER.addHandler(file_handler)
+        LOGGER.info("Detailed import log: %s", log_path)
+    except BaseException as original_exception:
+        restoration_errors = restore_original_handlers()
+        _attach_restoration_errors(original_exception, restoration_errors)
+        raise
 
 
 def import_cdf(cdf_file, asset_root=None, chr_path_override=None):

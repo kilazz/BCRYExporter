@@ -2396,6 +2396,97 @@ class AuditFixTests(unittest.TestCase):
                 logger.handlers[:] = initial_handlers
                 original_handler.close()
 
+    def test_h15_file_logging_restores_handlers_when_add_fails(self):
+        import logging
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_handler = logging.FileHandler(
+                Path(temp_dir) / "original.log", mode="a", encoding="utf-8"
+            )
+            logger = cryengine_import.LOGGER
+            initial_handlers = list(logger.handlers)
+            logger.handlers.append(original_handler)
+            original_handler_list = list(logger.handlers)
+            original_propagate = logger.propagate
+            injected = RuntimeError("injected handler registration failure")
+            try:
+                with (
+                    mock.patch.object(
+                        cryengine_import.bpy.utils,
+                        "user_resource",
+                        return_value=temp_dir,
+                    ),
+                    mock.patch.object(logger, "addHandler", side_effect=injected),
+                    self.assertRaises(RuntimeError) as caught,
+                ):
+                    cryengine_import._configure_file_logging(Path("X.cdf"))
+
+                self.assertIs(caught.exception, injected)
+                self.assertEqual(list(logger.handlers), original_handler_list)
+                self.assertFalse(
+                    original_handler.stream.closed if original_handler.stream else True
+                )
+                self.assertEqual(logger.handlers.count(original_handler), 1)
+                self.assertEqual(logger.propagate, original_propagate)
+                self.assertEqual(getattr(injected, "__notes__", []), [])
+            finally:
+                logger.handlers[:] = initial_handlers
+                original_handler.close()
+
+    def test_h15_file_logging_restoration_errors_are_attached_to_original(self):
+        import logging
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_handler = logging.FileHandler(
+                Path(temp_dir) / "original.log", mode="a", encoding="utf-8"
+            )
+            logger = cryengine_import.LOGGER
+            initial_handlers = list(logger.handlers)
+            logger.handlers.append(original_handler)
+            injected = ValueError("original log failure")
+            restoration_error = OSError("injected restoration failure")
+
+            real_restore_step = cryengine_import._restore_step
+
+            def restore_step(label, restoration, errors):
+                if label.startswith("reopen original log handler"):
+                    errors.append((label, restoration_error))
+                    return False
+                return real_restore_step(label, restoration, errors)
+
+            try:
+                with (
+                    mock.patch.object(
+                        cryengine_import.bpy.utils,
+                        "user_resource",
+                        return_value=temp_dir,
+                    ),
+                    mock.patch.object(logger, "info", side_effect=injected),
+                    mock.patch.object(
+                        cryengine_import, "_restore_step", side_effect=restore_step
+                    ),
+                    self.assertRaises(ValueError) as caught,
+                ):
+                    cryengine_import._configure_file_logging(Path("X.cdf"))
+
+                self.assertIs(caught.exception, injected)
+                notes = list(getattr(injected, "__notes__", []))
+                self.assertTrue(
+                    any("reopen original log handler" in note for note in notes)
+                )
+                self.assertTrue(
+                    any("injected restoration failure" in note for note in notes)
+                )
+            finally:
+                logger.handlers[:] = initial_handlers
+                original_handler.close()
+
     def test_b41_dae_converter_exception_restores_dae_lyr_and_rcdone(self):
         import tempfile
         from xml.dom.minidom import Document
