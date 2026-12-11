@@ -631,11 +631,46 @@ class _TIFConverter:
         self.__prepared_files.clear()
 
 
-def _wait_for_rc(process, filepath):
-    """Wait for RC and turn a non-zero exit status into a BCryException."""
+RC_TIMEOUT_SECONDS = 600
 
-    if process is None or process.wait() != 0:
-        raise exceptions.BCryException(f"Resource Compiler failed for {filepath!r}.")
+
+def _wait_for_rc(process, filepath, timeout=None):
+    """Wait for RC, kill it on timeout and report a non-zero exit status."""
+    if process is None:
+        raise exceptions.BCryException(
+            f"Resource Compiler did not start for {filepath!r}."
+        )
+    timeout = RC_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        return_code = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        process.kill()
+        try:
+            process.wait()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        raise exceptions.BCryException(
+            f"Resource Compiler timed out after {timeout}s for {filepath!r}."
+        ) from error
+    except OSError as error:
+        raise exceptions.BCryException(
+            f"Cannot wait for Resource Compiler for {filepath!r}: {error}"
+        ) from error
+    finally:
+        for stream in (
+            getattr(process, "stdout", None),
+            getattr(process, "stderr", None),
+        ):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+
+    if return_code != 0:
+        raise exceptions.BCryException(
+            f"Resource Compiler failed with exit code {return_code} for {filepath!r}."
+        )
 
 
 def run_rc(rc_path, files_to_process, params=None):

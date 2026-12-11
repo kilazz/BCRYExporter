@@ -5701,6 +5701,109 @@ class AuditFixTests(unittest.TestCase):
             self.assertTrue(keep.is_file())
             self.assertEqual(unrelated.read_text(encoding="utf-8"), "changed")
 
+    def test_j01_geom_decal_restores_projector_and_cleans_outputs(self):
+        from io_bcry_exporter.operators.max_plugin_tools import geom_decal
+
+        target = self._mesh("Target")
+        projector = self._mesh("Projector", size=0.5)
+        projector.hide_viewport = False
+        projector.hide_render = False
+        bpy.ops.object.select_all(action="DESELECT")
+        target.select_set(True)
+        projector.select_set(True)
+        bpy.context.view_layer.objects.active = projector
+
+        result = bpy.ops.bcry.geom_decal(
+            "EXEC_DEFAULT", uv_reproject=False, node_pool_from_selection=False
+        )
+        self.assertIn("FINISHED", result)
+        self.assertFalse(projector.hide_viewport)
+        self.assertFalse(projector.hide_render)
+        output = bpy.data.objects.get("GeomDecal")
+        self.assertIsNotNone(output)
+
+        bpy.data.objects.remove(output, do_unlink=True)
+        bpy.ops.object.select_all(action="DESELECT")
+        target.select_set(True)
+        projector.select_set(True)
+        bpy.context.view_layer.objects.active = projector
+        with (
+            mock.patch.object(
+                geom_decal,
+                "_filter_by_angle",
+                side_effect=RuntimeError("injected decal failure"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            bpy.ops.bcry.geom_decal(
+                "EXEC_DEFAULT", uv_reproject=False, node_pool_from_selection=False
+            )
+        self.assertIsNone(bpy.data.objects.get("GeomDecal"))
+        self.assertFalse(projector.hide_viewport)
+        self.assertFalse(projector.hide_render)
+        self.assertTrue(projector.select_get())
+        self.assertIs(bpy.context.view_layer.objects.active, projector)
+
+    def test_g05_wait_for_rc_handles_exit_timeout_and_none(self):
+        import subprocess
+
+        from io_bcry_exporter.engine.compiler import _wait_for_rc
+
+        class FakeProcess:
+            def __init__(self, code=0, timed_out=False):
+                self.code = code
+                self.timed_out = timed_out
+                self.killed = False
+                self.stdout = mock.Mock()
+                self.stderr = None
+
+            def wait(self, timeout=None):
+                if self.timed_out:
+                    raise subprocess.TimeoutExpired("rc", timeout)
+                return self.code
+
+            def kill(self):
+                self.killed = True
+
+        process = FakeProcess()
+        _wait_for_rc(process, "X.dae")
+        process.stdout.close.assert_called_once()
+
+        with self.assertRaises(BCryException) as context:
+            _wait_for_rc(FakeProcess(code=3), "X.dae")
+        self.assertIn("exit code 3", str(context.exception))
+
+        process = FakeProcess(timed_out=True)
+        with self.assertRaises(BCryException) as context:
+            _wait_for_rc(process, "X.dae", timeout=1)
+        self.assertTrue(process.killed)
+        self.assertIn("timed out", str(context.exception))
+
+        with self.assertRaises(BCryException):
+            _wait_for_rc(None, "X.dae")
+
+    def test_h04_resolve_asset_rejects_empty_and_truncates_checked(self):
+        import tempfile
+
+        from io_bcry_exporter.importer.cryengine_import import _resolve_asset
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with self.assertRaises(FileNotFoundError) as context:
+                _resolve_asset("", root, None)
+            self.assertIn("empty", str(context.exception))
+
+            with self.assertRaises(FileNotFoundError) as context:
+                _resolve_asset("bad\x00name.chr", root, None)
+            self.assertIn("control", str(context.exception))
+
+            with self.assertRaises(FileNotFoundError) as context:
+                _resolve_asset("Missing.chr", root, None)
+            message = str(context.exception)
+            self.assertIn("Missing.chr", message)
+            self.assertIn("Checked", message)
+            self.assertIn("(+", message)
+
     def test_h03_skin_import_drops_or_rejects_missing_weighted_bones(self):
         from io_bcry_exporter.importer import cryengine_import
 

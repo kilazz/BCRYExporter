@@ -196,6 +196,9 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
             temp_projector = _create_temp_projector(projector, self.projection_size)
             projection_obj = temp_projector
 
+        original_hide = (projector.hide_viewport, projector.hide_render)
+        original_selected = list(context.selected_objects)
+        original_active = context.view_layer.objects.active
         outputs = []
         try:
             projector.hide_viewport = True
@@ -258,7 +261,23 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
                         self.uv_offset,
                     )
                 output_mesh.update()
+        except BaseException:
+            for output_obj in outputs:
+                output_mesh = output_obj.data
+                bpy.data.objects.remove(output_obj, do_unlink=True)
+                if output_mesh.users == 0:
+                    bpy.data.meshes.remove(output_mesh)
+            projector.hide_viewport, projector.hide_render = original_hide
+            for selected in context.selected_objects:
+                selected.select_set(False)
+            for selected in original_selected:
+                if selected.name in bpy.data.objects:
+                    selected.select_set(True)
+            if original_active is not None:
+                context.view_layer.objects.active = original_active
+            raise
         finally:
+            projector.hide_viewport, projector.hide_render = original_hide
             if temp_projector is not None:
                 temp_mesh = temp_projector.data
                 bpy.data.objects.remove(temp_projector, do_unlink=True)

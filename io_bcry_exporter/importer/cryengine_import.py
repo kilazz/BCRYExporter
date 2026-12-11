@@ -2695,6 +2695,12 @@ def _read_bones(path):
 
 
 def _resolve_asset(reference, cdf_dir, asset_root):
+    if not isinstance(reference, str) or not reference.strip():
+        raise FileNotFoundError(f"CDF reference is empty (in '{cdf_dir}').")
+    if any(ord(character) < 32 for character in reference):
+        raise FileNotFoundError(
+            f"CDF reference contains control characters (in '{cdf_dir}')."
+        )
     reference_path = Path(reference.replace("\\", "/")).expanduser()
     current_dir = Path.cwd()
     roots = [cdf_dir]
@@ -2727,9 +2733,13 @@ def _resolve_asset(reference, cdf_dir, asset_root):
             resolved = candidate.resolve()
             LOGGER.info("Resolved '%s' to '%s'", reference, resolved)
             return resolved
-    checked = ", ".join(str(candidate) for candidate in candidates)
+    unique_candidates = list(dict.fromkeys(str(candidate) for candidate in candidates))
+    shown = ", ".join(unique_candidates[:10])
+    if len(unique_candidates) > 10:
+        shown += f", ... (+{len(unique_candidates) - 10} more)"
     raise FileNotFoundError(
-        f"CDF reference '{reference}' was not found. Checked: {checked}"
+        f"CDF reference '{reference}' was not found from root '{cdf_dir}'. "
+        f"Checked {len(unique_candidates)} path(s): {shown}"
     )
 
 
