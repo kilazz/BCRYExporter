@@ -52,12 +52,21 @@ def _unique_quick_export_output(output_dir, stem):
         ".cdf",
         ".chrparams",
     )
+    try:
+        existing_names = {name.lower() for name in os.listdir(output_dir)}
+    except OSError:
+        existing_names = set()
+
+    def has_collision(candidate_stem):
+        return any(
+            (candidate_stem + extension).lower() in existing_names
+            or os.path.exists(os.path.join(output_dir, candidate_stem + extension))
+            for extension in generated_extensions
+        )
+
     candidate = stem
     counter = 1
-    while any(
-        os.path.exists(os.path.join(output_dir, candidate + extension))
-        for extension in generated_extensions
-    ):
+    while has_collision(candidate):
         candidate = f"{stem}_{counter}"
         counter += 1
     return os.path.join(output_dir, candidate + ".dae")

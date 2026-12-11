@@ -4565,6 +4565,15 @@ class AuditFixTests(unittest.TestCase):
             self.assertNotEqual(chosen, output)
             self.assertNotEqual(chosen.name, ".dae")
 
+    def test_quick_export_name_collisions_include_case_and_sidecars(self):
+        with __import__("tempfile").TemporaryDirectory() as temp_dir:
+            (Path(temp_dir) / "Scene.cryasset").write_text("", encoding="utf-8")
+            chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
+            self.assertEqual(chosen.name, "scene_1.dae")
+            (Path(temp_dir) / "SCENE_1.mtl").write_text("", encoding="utf-8")
+            chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
+            self.assertEqual(chosen.name, "scene_2.dae")
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)
