@@ -32,7 +32,7 @@ Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` laye
 - No bit-exact parity with 3ds Max results: chamfer, SuperArray random streams and FlowPaint falloff only approximate the original Max plugin.
 - FlowPaint paints the active corner color layer; it has no UV-seam-aware projection painting and no smooth-subdivision stroke interpolation.
 - GeomDecal uses Blender's EXACT Boolean and a temporary projector cube; it does not copy Max sub-object conversion details.
-- SuperArray creates real geometry and stops at 100 copies; it does not create instances or particle-like arrays.
+- SuperArray creates real geometry and stops at 100 copies; it does not create instances or particle-like arrays. Pool copies are packed in the first selected object's space, so other pool objects' locations and rotations are not kept.
 - CDF import does not simulate physics or cloth, and does not animate `CA_FACE` projections.
 - Export always writes the active UV map and active color attribute; other layers are not exported.
 
