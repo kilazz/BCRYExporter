@@ -5782,6 +5782,44 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_h14_chunk_parser_rejects_malformed_files(self):
+        import struct
+        import tempfile
+
+        from io_bcry_exporter.importer.cryengine_import import _parse_chunks
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            truncated = root / "truncated.cgf"
+            truncated.write_bytes(b"CrCh")
+            with self.assertRaises(RuntimeError) as context:
+                _parse_chunks(truncated)
+            self.assertIn("Truncated", str(context.exception))
+
+            bad_version = root / "version.cgf"
+            bad_version.write_bytes(
+                b"CrCh" + struct.pack("<III", 0x999, 0, 16) + b"\0" * 16
+            )
+            with self.assertRaises(RuntimeError) as context:
+                _parse_chunks(bad_version)
+            self.assertIn("Unsupported", str(context.exception))
+
+            bad_count = root / "count.cgf"
+            bad_count.write_bytes(
+                b"CrCh" + struct.pack("<III", 0x746, 1000001, 16) + b"\0" * 16
+            )
+            with self.assertRaises(RuntimeError) as context:
+                _parse_chunks(bad_count)
+            self.assertIn("Invalid chunk table", str(context.exception))
+
+            out_of_bounds = root / "bounds.cgf"
+            header = b"CrCh" + struct.pack("<III", 0x746, 1, 16)
+            entry = struct.pack("<HHIII", 1, 0, 0, 100, 36)
+            out_of_bounds.write_bytes(header + entry)
+            with self.assertRaises(RuntimeError) as context:
+                _parse_chunks(out_of_bounds)
+            self.assertIn("out of bounds", str(context.exception))
+
     def test_i09_tessfaces_are_grouped_per_face(self):
         from io_bcry_exporter.utils.mesh import (
             clear_bmesh,
