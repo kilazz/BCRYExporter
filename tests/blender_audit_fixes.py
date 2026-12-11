@@ -5782,6 +5782,33 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j10_abnormals_round_trip_point_and_corner_colors(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        for domain, color_type, expected in (
+            ("POINT", "FLOAT_COLOR", 0.2),
+            ("CORNER", "BYTE_COLOR", 0.2),
+        ):
+            obj = self._mesh(f"Abnormal{domain}")
+            mesh = obj.data
+            for existing in list(mesh.color_attributes):
+                mesh.color_attributes.remove(existing)
+            mesh.color_attributes.new(
+                name=abnormals.ABNORMALS_LAYER, type=color_type, domain=domain
+            )
+            attr = mesh.color_attributes.get(abnormals.ABNORMALS_LAYER)
+            for poly in mesh.polygons:
+                abnormals._write_group_value(
+                    mesh, poly, "VERTEX_COLOR", 0.2, uv_channel=3
+                )
+            first_poly = mesh.polygons[0]
+            value = abnormals._read_group_value(
+                mesh, first_poly, "VERTEX_COLOR", uv_channel=3
+            )
+            self.assertAlmostEqual(value, expected, places=2)
+            self.assertEqual(attr.domain, domain)
+            self.assertEqual(attr.data_type, color_type)
+
     def test_j18_super_array_keeps_outward_winding_on_flips(self):
         def signed_volume(mesh):
             mesh.calc_loop_triangles()

@@ -152,10 +152,15 @@ def _get_uv_layer(mesh, channel, create=False, name="AbnormalsUV"):
     if not create:
         return None
     layer = None
-    while len(mesh.uv_layers) < index + 1:
+    attempts = 0
+    while len(mesh.uv_layers) < index + 1 and attempts <= index + 1:
+        attempts += 1
+        before = len(mesh.uv_layers)
         created = mesh.uv_layers.new(
             name=name if len(mesh.uv_layers) == 0 else name + str(len(mesh.uv_layers))
         )
+        if created is None and len(mesh.uv_layers) == before:
+            break
         if len(mesh.uv_layers) == index + 1:
             layer = created
     return mesh.uv_layers[index] if index < len(mesh.uv_layers) else layer
@@ -164,6 +169,13 @@ def _get_uv_layer(mesh, channel, create=False, name="AbnormalsUV"):
 def _read_color_value(attr, index):
     color = attr.data[index].color
     return sum(color[:3]) / 3.0
+
+
+def _color_data_index(mesh, attr, loop_index):
+    """Map a corner loop index to the attribute index for its domain."""
+    if getattr(attr, "domain", "CORNER") == "POINT":
+        return mesh.loops[loop_index].vertex_index
+    return loop_index
 
 
 def _read_group_value(mesh, poly, channel, uv_channel=3):
@@ -179,9 +191,12 @@ def _read_group_value(mesh, poly, channel, uv_channel=3):
         attr = get_color_attribute(mesh, ALPHA_LAYER)
     else:
         attr = get_color_attribute(mesh, ABNORMALS_LAYER)
-    if attr is None or first_loop >= len(attr.data):
+    if attr is None:
         return 1.0
-    return _read_color_value(attr, first_loop)
+    data_index = _color_data_index(mesh, attr, first_loop)
+    if data_index >= len(attr.data):
+        return 1.0
+    return _read_color_value(attr, data_index)
 
 
 def _write_group_value(mesh, poly, channel, value, uv_channel=3):
@@ -204,14 +219,15 @@ def _write_group_value(mesh, poly, channel, value, uv_channel=3):
     attr = get_color_attribute(mesh, layer_name, create=True)
     if attr is None:
         return
-    if channel == "VERTEX_ALPHA":
-        # BCRYExporter's `Alpha` convention derives output alpha from RGB.
-        color = (value, value, value, 1.0)
-    else:
-        color = (value, value, value, 1.0)
+    # BCRYExporter's `Alpha` convention also derives output alpha from RGB.
+    color = (value, value, value, 1.0)
+    written = set()
     for loop_index in poly.loop_indices:
-        if loop_index < len(attr.data):
-            attr.data[loop_index].color = color
+        data_index = _color_data_index(mesh, attr, loop_index)
+        if data_index >= len(attr.data) or data_index in written:
+            continue
+        attr.data[data_index].color = color
+        written.add(data_index)
     set_active_color(mesh, attr)
 
 
