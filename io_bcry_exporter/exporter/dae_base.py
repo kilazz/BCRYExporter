@@ -34,7 +34,7 @@ class CrytekDaeExporterBase:
 
         author_tool = self._doc.createElement("authoring_tool")
         author_name_text = self._doc.createTextNode(
-            f"BCry v{self._config.bcry_version}"
+            f"BCry v{getattr(self._config, 'bcry_version', '')}"
         )
         author_tool.appendChild(author_name_text)
         contributor.appendChild(author_tool)
@@ -249,7 +249,9 @@ class CrytekDaeExporterBase:
         xsi_parameter = self._doc.createElement("XSI_Parameter")
         xsi_parameter.setAttribute("id", "MergeObjects")
         xsi_parameter.setAttribute("type", "Boolean")
-        xsi_parameter.setAttribute("value", str(int(self._config.merge_all_nodes)))
+        xsi_parameter.setAttribute(
+            "value", str(int(getattr(self._config, "merge_all_nodes", False)))
+        )
         xsi_custom_p_set.appendChild(xsi_parameter)
 
         technique_xsi.appendChild(xsi_custom_p_set)

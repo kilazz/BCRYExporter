@@ -27,7 +27,7 @@ class CrytekMaterialExporter:
         self._config = config
         self._doc = Document()
         self._materials = get_materials(
-            config.export_selected_nodes,
+            getattr(config, "export_selected_nodes", False),
             include_textures=getattr(config, "include_material_textures", True),
         )
 

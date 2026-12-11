@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **58** `[x]`, **89** `[~]`, **6** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **58** `[x]`, **90** `[~]`, **5** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 229 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 230 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -157,7 +157,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [ ] **F10** Animation output test `.i_caf`, `.anm`, `.caf`, `.cryasset`, `.chrparams`, `.cdf`, CryEngine RC + actual animation playback + reimport + curve duration + keys.
 - [ ] **F11** `get_keyframes`, `set_keyframes`, `process_animation`, `apply_animation_scale`, `fakebones`, `set_keyframe`, `get_fakebone`, `remove_unused_actions` correctness + slotted Action support + collisions + output name + root + child + frame order.
 - [ ] **F12** Animation operator `BCRY_OT_export_animations` `invoke`, `execute`, `BCryException`, `CANCELLED`, `FINISHED`, export checks, output path `.dae`, `save_dae`, disable RC + no RC + `Path` + output name + `.anm`, `.i_caf`.
-- [ ] **F13** `CrytekDaeAnimationExporter`, `dae_base`, `materials` construction missing fields as F01.
+- [~] **F13** All exporters tolerate a minimal config: `CrytekMaterialExporter.__init__` reads `export_selected_nodes` via getattr (was a hard AttributeError on missing field), and `dae_base` header/`merge_all_nodes` paths use getattr defaults, so `CrytekDaeExporterBase`, `CrytekDaeExporter` and `CrytekDaeAnimationExporter` construct and write the file header without optional config fields. *(regression-tested: empty and partial configs for all four exporter classes, header contains BCry version string)*
 - [~] *(pose-driven morph keyframes are not ported; animation export parity with the Max plugin is not claimed; see the README limitations)* Full CryMorph pose-driven keyframes + MaxPluginTools not animation-export parity.
 
 ---

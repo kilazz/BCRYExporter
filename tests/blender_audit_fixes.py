@@ -6480,6 +6480,41 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(_collada_interpolation("QUAD"), "LINEAR")
         self.assertEqual(_collada_interpolation(None), "LINEAR")
 
+    def test_f13_exporter_constructors_tolerate_minimal_config(self):
+        from io_bcry_exporter.exporter import (
+            dae_animation,
+            dae_base,
+            dae_geometry,
+            materials,
+        )
+
+        # Minimal config (like the F01 geometry path): no optional fields.
+        # Constructors must not raise AttributeError on missing fields and
+        # the shared file header must still be writable.
+        empty = SimpleNamespace()
+        for cls in (
+            materials.CrytekMaterialExporter,
+            dae_base.CrytekDaeExporterBase,
+            dae_geometry.CrytekDaeExporter,
+            dae_animation.CrytekDaeAnimationExporter,
+        ):
+            with self.subTest(cls=cls.__name__):
+                exporter = cls(empty)
+                self.assertIsNotNone(exporter._doc)
+                if hasattr(exporter, "_create_file_header"):
+                    root = exporter._doc.createElement("collada")
+                    exporter._create_file_header(root)
+                    asset_text = root.toxml()
+                    self.assertIn("BCry v", asset_text)
+                    self.assertIn("Blender User", asset_text)
+
+        # Partial config: only the fields the header actually needs.
+        partial = SimpleNamespace(bcry_version="TEST", merge_all_nodes=True)
+        exporter = dae_animation.CrytekDaeAnimationExporter(partial)
+        root = exporter._doc.createElement("collada")
+        exporter._create_file_header(root)
+        self.assertIn("BCry vTEST", root.toxml())
+
     def test_f09_animation_selected_nodes_scope_and_prepare(self):
         from io_bcry_exporter import utils
         from io_bcry_exporter.exporter.dae_animation import (
