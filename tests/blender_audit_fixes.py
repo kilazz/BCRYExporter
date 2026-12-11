@@ -5782,6 +5782,33 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j19_super_array_uses_evaluated_mesh(self):
+        source = self._mesh("SuperModifierSource")
+        modifier = source.modifiers.new(name="Dup", type="ARRAY")
+        modifier.count = 2
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        created = None
+        try:
+            result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="COUNT",
+                copy_count=1,
+                output_name="SuperEvaluated",
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+            )
+            self.assertIn("FINISHED", result)
+            created = bpy.context.active_object
+            self.assertEqual(len(created.data.vertices), 16)
+        finally:
+            if created is not None:
+                mesh = created.data
+                bpy.data.objects.remove(created, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
     def test_j07_flow_paint_reuses_corner_layer_and_restores_colors(self):
         from io_bcry_exporter.operators.max_plugin_tools import flow_paint
 

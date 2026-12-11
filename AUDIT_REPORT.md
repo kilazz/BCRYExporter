@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **55** `[x]`, **44** `[~]`, **54** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **55** `[x]`, **45** `[~]`, **53** `[ ]`, **5** `[!]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 193 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 194 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -254,7 +254,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] *(output keeps the source world transform and an end-to-end regression covers it; multi-mesh pools with different transforms, colors and material edge cases still pending)* Pool mesh transforms `matrix_world`, pivot, origin + scale + rotation + translation + local rest; output `matrix_world=source0`; pool output space; source color + UV + material + per-corner + point + `BYTE_COLOR`; output name collisions + output collection + exception.
 - [~] *(regression checks exact distance span and count copies; spacing, pivot, output span parity with the original tool still pending)* `copy_type`, `copy_distance`, `copy_distance_exact`, `copy_distance`, `spacing_bounds`, `spacing_pivot`, `spacing`, `count`, output span; original SuperArray semantic verification.
 - [x] *(random scale ignores NaN/inf bounds and non-positive distributions and swaps inverted ranges; regressions check a 90° base rotation, the scale guard, and outward winding across 24 flip seeds)* `_apply_rotation`, `base_rotation`, `incremental_rotation`, random rotation XYZ + order + `flip_x`, `flip_y`, `flip_z`, negative determinant + face reversal + `flip`, random `scale_min`, `scale_max`, `scale`, output mesh `update`, custom data; max cap.
-- [ ] **J19** `_source...`, source mesh rest + evaluated + shape + generated + output; original MaxPluginTools parity + CryEngine output tests + reproducible screenshot tests.
+- [~] *(pool sources with modifiers or shape keys now use the evaluated mesh; regression checks an Array modifier source; visual parity with Max and screenshot tests still pending)* `_source...`, source mesh rest + evaluated + shape + generated + output; original MaxPluginTools parity + CryEngine output tests + reproducible screenshot tests.
 
 ---
 

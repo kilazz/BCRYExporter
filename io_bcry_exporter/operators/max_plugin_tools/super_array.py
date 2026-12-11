@@ -271,10 +271,16 @@ class BCRY_OT_super_array(bpy.types.Operator):
         if not self.node_pool_from_selection:
             selected_pool = [selected_pool[0]]
 
+        depsgraph = context.evaluated_depsgraph_get()
         pool_meshes = []
         for source in selected_pool:
             source.data.update()
-            pool_meshes.append(source.data)
+            mesh_data = source.data
+            if source.modifiers or (mesh_data.shape_keys is not None):
+                evaluated = source.evaluated_get(depsgraph)
+                if evaluated is not None and evaluated.type == "MESH":
+                    mesh_data = evaluated.data
+            pool_meshes.append(mesh_data)
         source0 = selected_pool[0]
 
         master_random = random.Random(int(self.master_seed))
