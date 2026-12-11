@@ -10990,6 +10990,45 @@ class AuditFixTests(unittest.TestCase):
         animation_config = export_ops.BCRY_OT_export_animations.Config(config=minimal)
         self.assertFalse(animation_config.export_check)
 
+    def test_extension_manifest_matches_bl_info(self):
+        import tomllib
+
+        info = io_bcry_exporter.bl_info
+        self.assertEqual(info["name"], "BCRY Exporter")
+
+        manifest_path = Path(io_bcry_exporter.__file__).parent / "blender_manifest.toml"
+        self.assertTrue(manifest_path.is_file())
+        with manifest_path.open("rb") as handle:
+            manifest = tomllib.load(handle)
+
+        self.assertEqual(manifest["schema_version"], "1.0.0")
+        self.assertEqual(manifest["id"], "io_bcry_exporter")
+        self.assertEqual(manifest["type"], "add-on")
+        self.assertEqual(manifest["name"], info["name"])
+        self.assertEqual(manifest["maintainer"], info["author"])
+        self.assertEqual(
+            manifest["version"],
+            ".".join(str(part) for part in info["version"]),
+        )
+        self.assertEqual(
+            manifest["blender_version_min"],
+            ".".join(str(part) for part in info["blender"]),
+        )
+        self.assertEqual(manifest["website"], info["wiki_url"])
+        self.assertIn(info["category"], manifest["tags"])
+        self.assertEqual(
+            manifest["license"],
+            ["SPDX:GPL-2.0-or-later"],
+        )
+        self.assertLessEqual(len(manifest["tagline"]), 64)
+        self.assertFalse(manifest["tagline"].endswith("."))
+        self.assertIn("files", manifest["permissions"])
+        for value in manifest.values():
+            if isinstance(value, str):
+                self.assertTrue(value.strip())
+            elif isinstance(value, list):
+                self.assertTrue(value)
+
     def test_i06_configuration_rejects_invalid_types_and_saves(self):
         import json
         import tempfile

@@ -8,7 +8,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 Counts after the latest audit pass: **58** `[x]`, **95** `[~]`, **0** `[ ]`, **5** `[!]` The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 240 tests). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, and the Blender 5.2 headless suites in `tests/` (the audit suite runs 241 tests). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -262,7 +262,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 
 - [x] **K01** Document actual implemented vs original unimplemented features; don't claim “all” while partial. *(README now has a "Not implemented or limited" list and states which checks need game files)*
 - [~] **K02** *(README now lists the audit test suite and `ruff format --check`; Wine and `.cga` usage still undocumented)* README tests, Blender 5.2, `ruff check`, `ruff format`, `compileall`, `git diff`, install + reload + CryEngine + Wine + `.cga`, `.anm`, `.i_caf`, `.chr`, `.skin`, `.cdf`, `.cgf`, morph + batch + rigging usage + safety + logs.
-- [x] **K03** *(`bl_info` authors, GPLv2+ license section and importer provenance warning verified; version `1.3.0` matches `VERSION`)* `bl_info`, version, license header `Mikołaj`, `Özkan`, source license, importer provenance `README` license warning; package name; CryEngine target + Blender target.
+- [x] **K03** *(`bl_info` authors, GPLv2+ license section and importer provenance warning verified; version `1.3.0` matches `VERSION`; since Blender 5.2 the package also ships `blender_manifest.toml` as an Extension (id `io_bcry_exporter`, same version `1.3.0`, `blender_version_min` `5.2.0`, SPDX GPL-2.0-or-later, `files` permission), while `bl_info` stays for legacy installs; manifest fields are regression-tested against `bl_info` and validated with `blender --command extension validate`)* `bl_info`, version, license header `Mikołaj`, `Özkan`, source license, importer provenance `README` license warning; package name; CryEngine target + Blender target.
 - [x] **K04** `.gitignore`, generated `.import.log`, `.blend1`, `.dae`, `.rcdone`, `.lyr`, `.tif`, `.caf`, `.anm`, `.cryasset`, `__pycache__`, ruff cache, temp; don't commit test artifacts; don't touch `Player_SDK_Test.blend`.
 - [x] **K05** `AUDIT_REPORT.md` maintain accurate statuses + verified vs suspected + external blockers + test evidence + no false completion. *(status summary with counts, test commands and blocked items; partial notes state what remains)*
 

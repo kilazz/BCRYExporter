@@ -43,9 +43,21 @@ Blender uses named `Abnormals`, `VertexIllumination`, `Alpha`, `Col`, `UV*` laye
 
 ## Installation
 
-1. Download repository ZIP.
-2. Blender: **Edit → Preferences → Add-ons → Install…**, select ZIP, enable **Import-Export: BCRY Exporter**.
-3. Or copy `io_bcry_exporter/` to `<BLENDER PATH>/scripts/addons/` (example: `C:\Users\<USER>\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons`).
+The package ships as a Blender **Extension** (`blender_manifest.toml`, id `io_bcry_exporter`). The legacy `bl_info` in `__init__.py` is kept only so the same folder still installs as a legacy add-on.
+
+Build the extension ZIP:
+
+```sh
+cd io_bcry_exporter
+blender --command extension build
+```
+
+This writes `io_bcry_exporter-1.3.0.zip`. Validate the source folder with `blender --command extension validate --source-dir io_bcry_exporter`, or a built package with `blender --command extension validate io_bcry_exporter-1.3.0.zip`.
+
+1. Download the repository ZIP or the built extension ZIP.
+2. Blender: **Edit → Preferences → Extensions → Install from Disk…**, select the extension ZIP, enable **BCRY Exporter**.
+3. Legacy install: **Edit → Preferences → Add-ons → Install…**, select ZIP, enable **Import-Export: BCRY Exporter**.
+4. Or copy `io_bcry_exporter/` to `<BLENDER PATH>/scripts/addons/` (example: `C:\Users\<USER>\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons`).
 
 Panel: **View3D → Sidebar → BCry Exporter**.
 
@@ -83,6 +95,7 @@ blender -b --factory-startup --python tests/blender_cryengine_rc.py
 python -m ruff check .
 python -m ruff format --check .
 python -m compileall io_bcry_exporter tests
+blender --command extension validate --source-dir io_bcry_exporter
 ```
 
 The audit suite covers the fixed findings. Real CryEngine resource compilation, importing production CGF/SKIN/CDF assets and visual 3ds Max parity are not part of automated tests and need manual checks with game files.
