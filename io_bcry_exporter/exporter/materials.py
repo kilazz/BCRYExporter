@@ -671,9 +671,20 @@ def get_material_parts(node, material):
     return group, index, name, physics
 
 
+def _match_full_bcry_name(material_name):
+    pattern = "(.+)__([0-9]+)__(.*)__(phys[A-Za-z0-9]+)"
+    match = re.fullmatch(pattern, material_name)
+    if match:
+        return match
+    without_numeric_suffix = re.sub(r"\.[0-9]+$", "", material_name)
+    if without_numeric_suffix == material_name:
+        return None
+    return re.fullmatch(pattern, without_numeric_suffix)
+
+
 def extract_bcry_properties(material_name):
     """Regex parser to extract property indices from naming strings."""
-    full_match = re.fullmatch("(.+)__([0-9]+)__(.*)__(phys[A-Za-z0-9]+)", material_name)
+    full_match = _match_full_bcry_name(material_name)
     if full_match:
         return {
             "ExportNode": full_match[1],
@@ -686,7 +697,12 @@ def extract_bcry_properties(material_name):
     if number_match:
         return {"Number": int(number_match[1]), "Name": number_match[2]}
 
-    phys_match = re.fullmatch("(.*)__(phys[A-Za-z0-9]+)", material_name)
+    phys_pattern = "(.*)__(phys[A-Za-z0-9]+)"
+    phys_match = re.fullmatch(phys_pattern, material_name)
+    if phys_match is None:
+        without_numeric_suffix = re.sub(r"\.[0-9]+$", "", material_name)
+        if without_numeric_suffix != material_name:
+            phys_match = re.fullmatch(phys_pattern, without_numeric_suffix)
     if phys_match:
         return {"Name": phys_match[1], "Physics": phys_match[2]}
 
@@ -703,7 +719,7 @@ def remove_bcry_properties(material_name):
 
 def is_bcry_material(material_name):
     """Checks if naming layout contains export groups, indices, and active physics suffixes."""
-    return bool(re.fullmatch(".+__[0-9]+__.*__phys[A-Za-z0-9]+", material_name))
+    return _match_full_bcry_name(material_name) is not None
 
 
 def is_bcry_material_with_numbers(material_name):

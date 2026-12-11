@@ -1841,8 +1841,11 @@ class AuditFixTests(unittest.TestCase):
 
         valid_transforms = {
             "X__01__X__physDefault": "X",
+            "X__01__X__physDefault.001": "X",
+            "X__01__X__physDefault.002": "X",
             "01__X": "X",
             "X__physDefault": "X",
+            "X__physDefault.001": "X",
             "X__01__Name__WithSeparators__physDefault": "Name__WithSeparators",
         }
         unchanged_names = [
