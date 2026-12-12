@@ -14312,6 +14312,54 @@ class AuditFixTests(unittest.TestCase):
             for obj in created:
                 bpy.data.objects.remove(obj, do_unlink=True)
 
+    def test_b33_fix_wheel_transforms_parented_preserves_world(self):
+        from mathutils import Vector
+
+        from io_bcry_exporter.operators.proxy_ops import BCRY_OT_fix_wheel_transforms
+
+        parent = bpy.data.objects.new("WheelParentB33", None)
+        bpy.context.scene.collection.objects.link(parent)
+        parent.location = (5, -2, 3)
+        parent.rotation_euler = (0, 0, 0.7)
+        parent.scale = (1.5, 0.8, 2.0)
+
+        mesh = bpy.data.meshes.new("WheelMeshB33")
+        mesh.from_pydata([(1, 2, 3), (3, 4, 5), (5, 6, 7), (2, 5, 4)], [], [])
+        mesh.update()
+        obj = bpy.data.objects.new("ParentedWheel", mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.parent = parent
+        obj.location = (1, 0.5, -1)
+        obj.rotation_euler = (0.2, -0.3, 0.4)
+        obj.scale = (1.2, 0.8, 1.5)
+        bpy.context.view_layer.update()
+        self.addCleanup(bpy.data.objects.remove, obj, do_unlink=True)
+        self.addCleanup(bpy.data.objects.remove, parent, do_unlink=True)
+
+        original_matrix_world = obj.matrix_world.copy()
+        original_world = [original_matrix_world @ vertex.co for vertex in mesh.vertices]
+        coords = [vertex.co.copy() for vertex in mesh.vertices]
+        minimum = [min(co[axis] for co in coords) for axis in range(3)]
+        maximum = [max(co[axis] for co in coords) for axis in range(3)]
+        local_center = Vector(
+            (minimum[axis] + maximum[axis]) * 0.5 for axis in range(3)
+        )
+        expected_origin = original_matrix_world @ local_center
+        parent_location = parent.location.copy()
+
+        context = SimpleNamespace(active_object=obj)
+        operator = SimpleNamespace(report=lambda *_args: None)
+        result = BCRY_OT_fix_wheel_transforms.execute(operator, context)
+        self.assertEqual(result, {"FINISHED"})
+
+        bpy.context.view_layer.update()
+        self.assertLess((obj.matrix_world.translation - expected_origin).length, 1e-5)
+        for original_vertex, vertex in zip(original_world, mesh.vertices):
+            restored = obj.matrix_world @ vertex.co
+            self.assertLess((restored - original_vertex).length, 1e-5)
+        # The parent transform is not touched.
+        self.assertEqual(parent.location, parent_location)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
