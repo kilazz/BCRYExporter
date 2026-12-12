@@ -520,9 +520,16 @@ def _check_materials(obj, issues):
             )
 
 
-def _check_shape_keys(obj, issues):
+def _check_shape_keys(obj, issues, group=None):
+    """Check shape keys against what the geometry exporter writes.
+
+    `.chr`/`.skin` meshes export every non-basis key as a morph target,
+    so the nonzero-influence warning only applies to static geometry,
+    whose shape keys never reach the COLLADA document.
+    """
     if not obj.data.shape_keys:
         return
+    is_character = group is not None and utils.get_node_type(group) in ("chr", "skin")
     blocks = list(obj.data.shape_keys.key_blocks)
     basis = None
     for block in blocks:
@@ -575,13 +582,14 @@ def _check_shape_keys(obj, issues):
                 blocking=True,
             )
         )
-    if nonzero:
+    if nonzero and not is_character:
         issues.append(
             ValidationIssue(
                 "Morph",
                 obj.name,
-                "non-zero shape keys are not exported by the DAE exporter; "
-                "bake them with Morph Tools first: " + ", ".join(nonzero[:10]),
+                "non-zero shape keys are not exported for static geometry; "
+                "export as .chr/.skin or bake them with Morph Tools first: "
+                + ", ".join(nonzero[:10]),
             )
         )
 
@@ -1433,7 +1441,7 @@ def validate_scene(
             if check_game_profile:
                 _check_skin_influences(obj, issues, target_profile)
             if check_shape_keys:
-                _check_shape_keys(obj, issues)
+                _check_shape_keys(obj, issues, group)
             if check_color_layers:
                 _check_color_layers(obj, issues)
             if check_vertices:

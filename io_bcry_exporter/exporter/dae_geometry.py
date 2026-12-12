@@ -72,6 +72,9 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         # The `.anm` pass runs in its own document: RC rejects two export nodes
         # that animate nodes with the same id inside one COLLADA file.
         self._node_types = node_types or ("cgf", "cga", "chr", "skin")
+        # Shape-key target geometries written by `_export_library_geometries`,
+        # keyed by (export node, mesh object name); `_process_bones` reads it.
+        self._morph_targets = {}
 
     def _export_nodes(self):
         """Return export nodes that this pass writes."""
@@ -187,9 +190,17 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
     # ------------------------------------------------------------------------------
 
     def _export_library_geometries(self, parent_element):
-        """Assembles the primary geometric meshes library, building normal/UV streams."""
+        """Assembles the primary geometric meshes library, building normal/UV streams.
+
+        Skinned meshes with shape keys also get one target geometry per
+        non-basis key, right after the base geometry. The Resource
+        Compiler reads the target positions from those geometries and
+        names each morph after the geometry `name` attribute, so the
+        target name is the sanitized shape key name.
+        """
         libgeo = self._doc.createElement("library_geometries")
         parent_element.appendChild(libgeo)
+        self._morph_targets = {}
 
         for collection in self._export_nodes():
             for object_ in collection.objects:
@@ -240,12 +251,126 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                     mesh_node.appendChild(extra)
                     geometry_node.appendChild(mesh_node)
                     libgeo.appendChild(geometry_node)
+
+                    targets = self._morph_target_geometries(
+                        libgeo, collection, object_, bmesh_
+                    )
+                    if targets:
+                        self._morph_targets[(id(collection), object_.name)] = targets
                 finally:
                     if bmesh_ is not None:
                         utils.clear_bmesh(object_, bmesh_)
                 bcPrint(
                     f'"{object_.name}" object complete for node "{collection.name}".'
                 )
+
+    def _morph_keys(self, object_):
+        """Return the exportable (non-basis) shape keys of a skinned mesh.
+
+        RC only writes morph targets for characters, so static geometry
+        keeps its shape keys out of the COLLADA document. The basis key
+        is found by its relative-key links, the same rule the Morph
+        Tools use, so a renamed "Basis" still counts as the basis.
+        """
+        shape_keys = getattr(getattr(object_, "data", None), "shape_keys", None)
+        if shape_keys is None:
+            return []
+        blocks = list(shape_keys.key_blocks)
+        if len(blocks) < 2:
+            return []
+        basis = None
+        for block in blocks:
+            if any(other != block and other.relative_key == block for other in blocks):
+                basis = block
+                break
+        if basis is None:
+            for block in blocks:
+                if block.relative_key == block:
+                    basis = block
+                    break
+        if basis is None and blocks[0].name == "Basis":
+            basis = blocks[0]
+        if basis is None:
+            bcPrint(
+                f"Mesh {object_.name!r} has shape keys but no basis key; "
+                "morph targets are skipped.",
+                "warning",
+            )
+            return []
+        if len(basis.data) != len(object_.data.vertices):
+            bcPrint(
+                f"Mesh {object_.name!r} shape key {basis.name!r} does not "
+                "match the vertex count; morph targets are skipped.",
+                "warning",
+            )
+            return []
+        keys = []
+        for block in blocks:
+            if block == basis:
+                continue
+            if len(block.data) != len(object_.data.vertices):
+                bcPrint(
+                    f"Mesh {object_.name!r} shape key {block.name!r} does not "
+                    "match the vertex count; morph target is skipped.",
+                    "warning",
+                )
+                continue
+            if not utils.replace_invalid_rc_characters(block.name):
+                bcPrint(
+                    f"Mesh {object_.name!r} shape key {block.name!r} has no "
+                    "usable name; morph target is skipped.",
+                    "warning",
+                )
+                continue
+            keys.append(block)
+        return keys
+
+    def _morph_target_geometries(self, libgeo, collection, object_, bmesh_):
+        """Write one target geometry per shape key; return their names.
+
+        Only positions differ from the base geometry: RC reads the
+        target vertex positions and diffs them against the base, so
+        normals, UVs and faces are copied from the base stream layout.
+        """
+        if utils.get_node_type(collection) not in ("chr", "skin"):
+            return []
+        if utils.is_bone_geometry(object_) or utils.is_fakebone(object_):
+            return []
+        keys = self._morph_keys(object_)
+        if not keys:
+            return []
+
+        base_name = utils.get_geometry_name(collection, object_)
+        targets = []
+        for key in keys:
+            morph_name = utils.replace_invalid_rc_characters(key.name)
+            target_name = f"{base_name}_morph_{morph_name}"
+            float_positions = []
+            for point in key.data:
+                float_positions.extend(point.co)
+            if len(float_positions) != 3 * len(bmesh_.verts):
+                bcPrint(
+                    f"Mesh {object_.name!r} shape key {key.name!r} does not "
+                    "match the exported vertex count; morph target is skipped.",
+                    "warning",
+                )
+                continue
+            geometry_node = self._doc.createElement("geometry")
+            geometry_node.setAttribute("id", target_name)
+            geometry_node.setAttribute("name", morph_name)
+            mesh_node = self._doc.createElement("mesh")
+            source = utils.write_source(
+                f"{target_name}-pos", "float", float_positions, "XYZ"
+            )
+            mesh_node.appendChild(source)
+            self._write_vertices(mesh_node, target_name)
+            self._write_triangle_list(object_, bmesh_, mesh_node, target_name)
+            extra = self._create_double_sided_extra("MAYA")
+            mesh_node.appendChild(extra)
+            geometry_node.appendChild(mesh_node)
+            libgeo.appendChild(geometry_node)
+            targets.append(target_name)
+        return targets
 
     def _write_positions(self, bmesh_, mesh_node, geometry_name):
         """Extracts and writes absolute vertex coordinates."""
@@ -465,15 +590,42 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         parent_element.appendChild(library_node)
 
     def _process_bones(self, parent_node, group, object_, armature):
-        """Binds a mesh object with its tracking armature skeletal layout."""
+        """Binds a mesh object with its tracking armature skeletal layout.
+
+        When the mesh carries shape keys, a morph controller over the
+        same base geometry is written first and the skin references
+        that controller: RC copies the morph targets into the skin
+        controller, which is how a `.chr`/`.skin` gains its morphs.
+        """
         id_ = f"{armature.name}_{object_.name}"
+        skin_source = utils.get_geometry_name(group, object_)
+        targets = getattr(self, "_morph_targets", {}).get((id(group), object_.name), [])
+        if targets:
+            morph_id = f"{id_}_morph"
+            morph_controller = self._doc.createElement("controller")
+            morph_controller.setAttribute("id", morph_id)
+            morph_node = self._doc.createElement("morph")
+            morph_node.setAttribute("source", f"#{skin_source}")
+            targets_node = self._doc.createElement("targets")
+            input_node = utils.write_input(morph_id, None, "targets", "MORPH_TARGET")
+            # `write_input` builds `#{morph_id}-targets`; the accessor
+            # below is stored under that id, so the reference matches.
+            targets_node.appendChild(input_node)
+            morph_node.appendChild(targets_node)
+            morph_controller.appendChild(morph_node)
+            morph_source = utils.write_source(
+                f"{morph_id}-targets", "IDREF", list(targets), []
+            )
+            morph_controller.appendChild(morph_source)
+            parent_node.appendChild(morph_controller)
+            skin_source = morph_id
 
         controller_node = self._doc.createElement("controller")
         parent_node.appendChild(controller_node)
         controller_node.setAttribute("id", id_)
 
         skin_node = self._doc.createElement("skin")
-        skin_node.setAttribute("source", f"#{utils.get_geometry_name(group, object_)}")
+        skin_node.setAttribute("source", f"#{skin_source}")
         controller_node.appendChild(skin_node)
 
         bind_shape_matrix = self._doc.createElement("bind_shape_matrix")
