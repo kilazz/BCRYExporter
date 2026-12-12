@@ -8190,6 +8190,53 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_b04_operators_with_empty_scene_do_not_crash(self):
+        import io_bcry_exporter.operators  # noqa: F401 - ensure registration
+
+        skip = {
+            "bcry.batch_export",
+            "bcry.config_save",
+            "bcry.display_error",
+            "bcry.export_animations",
+            "bcry.export_check",
+            "bcry.export_to_game",
+            "bcry.export_to_game_quick",
+            "bcry.find_rc",
+            "bcry.find_rc_for_texture_conversion",
+            "bcry.flow_paint",
+            "bcry.flow_paint_full",
+            "bcry.flow_paint_options",
+            "bcry.import_cryengine_asset",
+            "bcry.inspect_rc_output",
+            "bcry.restore_last_export_settings",
+            "bcry.select_game_dir",
+        }
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+        failures = []
+        for name in dir(bpy.ops.bcry):
+            identifier = f"bcry.{name}"
+            if identifier in skip:
+                continue
+            if not hasattr(bpy.ops.bcry, name):
+                continue
+            objects_before = set(bpy.data.objects.keys())
+            try:
+                bpy.ops.bcry.__getattribute__(name)("EXEC_DEFAULT")
+            except RuntimeError:
+                pass
+            except BaseException as exc:  # noqa: BLE001 - report the operator
+                failures.append(f"{identifier}: {type(exc).__name__}: {exc}")
+            created = set(bpy.data.objects.keys()) - objects_before
+            if created:
+                failures.append(f"{identifier} created objects: {sorted(created)}")
+            for created_name in created:
+                created_obj = bpy.data.objects.get(created_name)
+                if created_obj is not None:
+                    bpy.data.objects.remove(created_obj, do_unlink=True)
+        self.assertEqual(failures, [])
+
     def test_i04_material_image_cache_tracks_file_changes(self):
         import os
         import tempfile
