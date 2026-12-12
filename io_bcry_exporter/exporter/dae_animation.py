@@ -158,6 +158,42 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         """Sanitizes names prior to animation tracks evaluation."""
         utils.clean_file(getattr(self._config, "export_selected_nodes", False))
 
+    def _export_library_visual_scenes(self, parent_element):
+        """Write the skeleton into the visual scene.
+
+        RC resolves every `<channel target>` by node id inside the visual
+        scene. A document without those nodes drops every track, so the
+        animation DAE carries the same bone nodes that the `.chr` export
+        writes.
+        """
+        current_element = self._doc.createElement("library_visual_scenes")
+        visual_scene = self._doc.createElement("visual_scene")
+        visual_scene.setAttribute("id", "scene")
+        visual_scene.setAttribute("name", "scene")
+        current_element.appendChild(visual_scene)
+        parent_element.appendChild(current_element)
+
+        utils.add_fakebones()
+        try:
+            for group in utils.get_animation_export_nodes(
+                getattr(self._config, "export_selected_nodes", False)
+            ):
+                node = self._doc.createElement("node")
+                node.setAttribute("id", f"CryExportNode_{utils.get_node_name(group)}")
+                node.setIdAttribute("id")
+
+                armature = utils.get_armature_from_node(group)
+                if armature is not None:
+                    self._write_transforms(armature, node)
+                    self._write_bone_list(
+                        utils.get_root_bones(armature), armature, node, group
+                    )
+
+                node.appendChild(self._create_cryengine_extra(group))
+                visual_scene.appendChild(node)
+        finally:
+            utils.remove_fakebones()
+
     # ------------------------------------------------------------------------------
     # Library Animations & Clips
     # ------------------------------------------------------------------------------

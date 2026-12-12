@@ -52,6 +52,7 @@ import io_bcry_exporter
 
 io_bcry_exporter.register()
 
+from io_bcry_exporter.exporter.dae_animation import save as save_animation
 from io_bcry_exporter.exporter.dae_geometry import save
 
 
@@ -205,6 +206,85 @@ class CryEngineRCTests(unittest.TestCase):
                 bpy.data.collections.remove(group)
             bpy.ops.object.select_all(action="DESELECT")
             bpy.data.objects.remove(mesh_object, do_unlink=True)
+
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_icaf_node_compiles_to_intermediate_caf(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("Walk.i_caf")
+            export_collection.children.link(group)
+
+            armature_data = bpy.data.armatures.new("WalkBip01")
+            armature = bpy.data.objects.new("WalkBip01", armature_data)
+            bpy.context.scene.collection.objects.link(armature)
+            group.objects.link(armature)
+            bpy.context.view_layer.objects.active = armature
+            bpy.ops.object.mode_set(mode="EDIT")
+            pelvis = armature_data.edit_bones.new("Bip01 Pelvis")
+            pelvis.head = (0.0, 0.0, 0.0)
+            pelvis.tail = (0.0, 0.0, 0.2)
+            spine = armature_data.edit_bones.new("Bip01 Spine")
+            spine.head = (0.0, 0.0, 0.2)
+            spine.tail = (0.0, 0.0, 0.4)
+            spine.parent = pelvis
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+            scene = bpy.context.scene
+            scene.frame_start = 1
+            scene.frame_end = 11
+            pose_bone = armature.pose.bones["Bip01 Spine"]
+            pose_bone.rotation_mode = "XYZ"
+            for frame, angle in ((1, 0.0), (11, 0.5)):
+                scene.frame_set(frame)
+                pose_bone.rotation_euler = (angle, 0.0, 0.0)
+                pose_bone.keyframe_insert("rotation_euler", frame=frame)
+            scene.frame_set(1)
+
+            config = SimpleNamespace(
+                filepath=str(root / "Walk.dae"),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=False,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=False,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=True,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(root),
+            )
+            save_animation(config)
+
+            icaf = root / "Walk.i_caf"
+            self.assertTrue(icaf.is_file())
+            self.assertGreater(icaf.stat().st_size, 0)
+
+            # Leave the scene clean for the tests that follow.
+            for group_to_remove in (group, export_collection):
+                bpy.data.collections.remove(group_to_remove)
+            bpy.data.objects.remove(armature, do_unlink=True)
 
 
 class CryEngineRCRoundTripTests(unittest.TestCase):

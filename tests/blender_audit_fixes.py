@@ -10441,6 +10441,88 @@ class AuditFixTests(unittest.TestCase):
         finally:
             bpy.data.collections.remove(root)
 
+    def test_animation_dae_writes_a_node_for_every_channel_target(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import dae_animation
+
+        for collection in list(bpy.data.collections):
+            bpy.data.collections.remove(collection)
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        group = bpy.data.collections.new("TrackWalk.i_caf")
+        root.children.link(group)
+
+        armature_data = bpy.data.armatures.new("TrackBip01")
+        armature = bpy.data.objects.new("TrackBip01", armature_data)
+        bpy.context.scene.collection.objects.link(armature)
+        group.objects.link(armature)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = armature_data.edit_bones.new("Bip01 Pelvis")
+        bone.head = (0.0, 0.0, 0.0)
+        bone.tail = (0.0, 0.0, 0.2)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 5
+        pose_bone = armature.pose.bones["Bip01 Pelvis"]
+        pose_bone.rotation_mode = "XYZ"
+        for frame, angle in ((1, 0.0), (5, 0.4)):
+            scene.frame_set(frame)
+            pose_bone.rotation_euler = (angle, 0.0, 0.0)
+            pose_bone.keyframe_insert("rotation_euler", frame=frame)
+
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                config = SimpleNamespace(
+                    filepath=str(Path(temp_dir) / "TrackWalk.dae"),
+                    apply_modifiers=False,
+                    merge_all_nodes=False,
+                    export_selected_nodes=False,
+                    custom_normals=False,
+                    use_f32_vertex_format=False,
+                    eight_weights_per_vertex=False,
+                    vcloth_pre_process=False,
+                    fix_weights=False,
+                    export_for_lumberyard=False,
+                    legacy_rc=False,
+                    make_layer=False,
+                    make_chrparams=False,
+                    make_cdf=False,
+                    convert_textures=False,
+                    generate_materials=False,
+                    include_material_textures=False,
+                    save_dae=True,
+                    disable_rc=True,
+                    save_tiffs=False,
+                    run_in_profiler=False,
+                    is_animation_process=True,
+                    bcry_version="test",
+                    rc_path="",
+                )
+                dae_animation.save(config)
+
+                from xml.dom import minidom
+
+                document = minidom.parse(str(Path(temp_dir) / "TrackWalk.dae"))
+                node_ids = {
+                    node.getAttribute("id")
+                    for node in document.getElementsByTagName("node")
+                    if node.getAttribute("id")
+                }
+                targets = {
+                    channel.getAttribute("target").rsplit("/", 1)[0]
+                    for channel in document.getElementsByTagName("channel")
+                }
+                self.assertTrue(targets)
+                for target in targets:
+                    self.assertIn(target, node_ids)
+        finally:
+            bpy.data.collections.remove(root)
+            bpy.data.objects.remove(armature, do_unlink=True)
+
     def test_b02_animation_export_requires_output_for_every_node(self):
         import tempfile
 
