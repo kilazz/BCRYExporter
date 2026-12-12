@@ -11608,6 +11608,47 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(ratios, [0.5, 0.25, 0.125])
         self.assertNotIn("X_LOD1.001", bpy.data.objects)
 
+    def test_generate_lods_keep_uv_colors_groups_and_materials(self):
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8)
+        source = bpy.context.active_object
+        for existing in list(source.users_collection):
+            existing.objects.unlink(source)
+        node.objects.link(source)
+        source.name = "X"
+        source.data.name = "X"
+        source.data.materials.append(bpy.data.materials.new("XMat"))
+        if not source.data.color_attributes:
+            source.data.color_attributes.new(
+                name="Col", type="FLOAT_COLOR", domain="POINT"
+            )
+        group = source.vertex_groups.new(name="Weights")
+        group.add([vertex.index for vertex in source.data.vertices], 0.5, "REPLACE")
+        source_uvs = [layer.name for layer in source.data.uv_layers]
+        source_colors = [item.name for item in source.data.color_attributes]
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+
+        result = bpy.ops.bcry.generate_lod_meshes(
+            "EXEC_DEFAULT", lod_count=2, decimate_ratio=0.5
+        )
+        self.assertIn("FINISHED", result)
+        for index in (1, 2):
+            lod = bpy.data.objects[f"X_LOD{index}"]
+            self.assertEqual([layer.name for layer in lod.data.uv_layers], source_uvs)
+            self.assertEqual(
+                [attribute.name for attribute in lod.data.color_attributes],
+                source_colors,
+            )
+            self.assertEqual(
+                [slot.material.name for slot in lod.material_slots], ["XMat"]
+            )
+            self.assertEqual([item.name for item in lod.vertex_groups], ["Weights"])
+
     def test_generate_lods_actual_face_counts_decrease_per_level(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
