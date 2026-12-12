@@ -204,11 +204,14 @@ class CryToolsTests(unittest.TestCase):
             coll.objects.unlink(mesh)
         node.objects.link(mesh)
         try:
-            with self.assertRaises(RuntimeError) as context:
-                bpy.ops.bcry.export_animations(
-                    "EXEC_DEFAULT", filepath="//still.dae", disable_rc=True
-                )
-            self.assertIn("has no animated objects", str(context.exception))
+            with tempfile.TemporaryDirectory() as temp_dir:
+                target = str(Path(temp_dir) / "still.dae")
+                with self.assertRaises(RuntimeError) as context:
+                    bpy.ops.bcry.export_animations(
+                        "EXEC_DEFAULT", filepath=target, disable_rc=True
+                    )
+                self.assertIn("has no animated objects", str(context.exception))
+                self.assertFalse(Path(target).exists())
         finally:
             bpy.data.collections.remove(root)
 
