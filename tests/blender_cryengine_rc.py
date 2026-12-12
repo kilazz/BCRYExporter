@@ -7,6 +7,7 @@ Run:
 from __future__ import annotations
 
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -55,7 +56,106 @@ io_bcry_exporter.register()
 from io_bcry_exporter.exporter.dae_animation import save as save_animation
 from io_bcry_exporter.exporter.dae_geometry import save
 from io_bcry_exporter.exporter.rc_inspect import inspect_rc_output
+from io_bcry_exporter.importer.chunk_reader import parse_chunks
 from io_bcry_exporter.importer.cryengine_import import import_cgf
+
+
+def _mesh_tangent_bases(cgf_path):
+    """Return decoded (tangent, bitangent, normal) bases from a CGF.
+
+    The exporter writes no TANGENT/BINORMAL semantics into the DAE; the
+    RC builds the tangent space itself (MeshCompiler
+    ``CTangentSpaceCalculation``) and stores ``SMeshTangents`` records:
+    two ``Vec4sf`` (4 x int16) per vertex -- tangent and bitangent packed
+    as signed normals (value / 32767), the w component carrying the
+    handedness sign (+1 / -1). The normal stream (type 1, float3) gives
+    the matching normal. The basis must be orthonormal.
+    """
+    chunk_file = parse_chunks(str(cgf_path))
+    for entry in chunk_file.entries(0x1000):
+        if entry.version not in (0x0800, 0x0801):
+            continue
+        values = struct.unpack_from(entry.endian + "7i16i", entry.data)
+        vertex_count = values[2]
+        stream_ids = values[7:23]
+        tangent_chunk_id = stream_ids[6]  # CGF_STREAM_TANGENTS
+        normals_chunk_id = stream_ids[1]
+        if tangent_chunk_id <= 0 or normals_chunk_id <= 0:
+            continue
+        streams_ = {item.chunk_id: item for item in chunk_file.entries(0x1016)}
+
+        def read_stream(chunk_id, streams_by_id=streams_):
+            stream_entry = streams_by_id[chunk_id]
+            payload, endian = stream_entry.data, stream_entry.endian
+            _kind, _type, count, element_size, _a, _b = struct.unpack_from(
+                endian + "6i", payload
+            )
+            return (
+                payload[24:],
+                endian,
+                count,
+                element_size,
+            )
+
+        tangent_data, tangent_endian, tangent_count, tangent_size = read_stream(
+            tangent_chunk_id
+        )
+        normals_data, normals_endian, normals_count, normals_size = read_stream(
+            normals_chunk_id
+        )
+        if (
+            tangent_count != vertex_count
+            or tangent_size != 16
+            or normals_count != vertex_count
+            or normals_size != 12
+        ):
+            raise AssertionError(
+                f"tangent stream mismatch: {tangent_count}x{tangent_size}, "
+                f"normals {normals_count}x{normals_size}, vertices {vertex_count}"
+            )
+        bases = []
+        for index in range(vertex_count):
+            packed = struct.unpack_from(
+                tangent_endian + "8h", tangent_data, index * tangent_size
+            )
+            tangent = tuple(value / 32767.0 for value in packed[:3])
+            bitangent = tuple(value / 32767.0 for value in packed[4:7])
+            handedness = packed[3]
+            normal = struct.unpack_from(
+                normals_endian + "3f", normals_data, index * normals_size
+            )
+            bases.append((tangent, bitangent, normal, handedness))
+        return bases
+    raise AssertionError(f"No tangent stream found in {cgf_path}")
+
+
+def _assert_orthonormal_tangent_basis(test_case, bases):
+    def length(vector):
+        return sum(component * component for component in vector) ** 0.5
+
+    def dot(left, right):
+        return sum(a * b for a, b in zip(left, right))
+
+    def cross(left, right):
+        return (
+            left[1] * right[2] - left[2] * right[1],
+            left[2] * right[0] - left[0] * right[2],
+            left[0] * right[1] - left[1] * right[0],
+        )
+
+    test_case.assertTrue(bases, "no tangent bases decoded")
+    for tangent, bitangent, normal, handedness in bases:
+        test_case.assertAlmostEqual(length(tangent), 1.0, delta=0.01)
+        test_case.assertAlmostEqual(length(bitangent), 1.0, delta=0.01)
+        test_case.assertAlmostEqual(length(normal), 1.0, delta=0.01)
+        test_case.assertAlmostEqual(dot(tangent, bitangent), 0.0, delta=0.01)
+        test_case.assertAlmostEqual(dot(tangent, normal), 0.0, delta=0.01)
+        test_case.assertAlmostEqual(dot(bitangent, normal), 0.0, delta=0.01)
+        test_case.assertIn(handedness, (32767, -32767))
+        sign = 1.0 if handedness > 0 else -1.0
+        expected = tuple(sign * value for value in cross(tangent, bitangent))
+        for actual, wanted in zip(normal, expected):
+            test_case.assertAlmostEqual(actual, wanted, delta=0.01)
 
 
 class CryEngineRCTests(unittest.TestCase):
@@ -145,6 +245,13 @@ class CryEngineRCTests(unittest.TestCase):
             nodes = inspect_rc_output(str(output / "X.cgf"))["nodes"]
             self.assertIn("X", nodes)
             self.assertIn("$lod1_X", nodes)
+
+            # The exporter writes no tangent semantics; RC recomputes the
+            # tangent basis (MeshCompiler) and stores it as a TANGENTS
+            # stream (type 6). Bases must be orthonormal (B26).
+            _assert_orthonormal_tangent_basis(
+                self, _mesh_tangent_bases(output / "X.cgf")
+            )
 
             # Import keeps the LOD as an editable `X_LOD1` object.
             imported = import_cgf(str(output / "X.cgf"))
