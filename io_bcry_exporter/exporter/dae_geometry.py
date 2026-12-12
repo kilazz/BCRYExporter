@@ -165,14 +165,21 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         config = self._config
         filepath = utils.strip_extension_from_path(config.filepath)
 
+        model_name = ""
+        for group in self._export_nodes():
+            if utils.get_node_type(group) in ("chr", "skin"):
+                model_name = utils.get_node_name(group)
+                break
+        folder = os.path.basename(os.path.dirname(os.path.abspath(config.filepath)))
+
         if config.make_chrparams:
             chrparams_path = f"{filepath}.chrparams"
-            chr_contents = utils.generate_file_contents("chrparams")
+            chr_contents = utils.generate_file_contents("chrparams", folder=folder)
             utils.generate_file(chrparams_path, chr_contents, overwrite=True)
 
         if config.make_cdf:
             cdf_path = f"{filepath}.cdf"
-            cdf_contents = utils.generate_file_contents("cdf")
+            cdf_contents = utils.generate_file_contents("cdf", name=model_name)
             utils.generate_file(cdf_path, cdf_contents, overwrite=True)
 
     # ------------------------------------------------------------------------------

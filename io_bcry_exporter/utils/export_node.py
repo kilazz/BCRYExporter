@@ -754,25 +754,31 @@ def _random_hex_sector(length):
 # ------------------------------------------------------------------------------
 
 
-def generate_file_contents(type_):
-    """Returns baseline XML layouts for CryEngine CDF/CHRPARAMS definitions."""
+def generate_file_contents(type_, name="", folder="."):
+    """Returns a valid starter layout for a CryEngine sidecar file.
+
+    CryEngine resolves every entry by name, so the exporter never writes a
+    placeholder such as `???`. A `.chrparams` points at the export folder and
+    its `.caf` files, the way the shipped Crysis animation folders do. A `.cdf`
+    names the exported `.chr` and starts with an empty attachment list.
+    """
+    folder = (folder or ".").replace("\\", "/")
     if type_ == "chrparams":
         return (
             "<Params>\n"
-            "<AnimationList>\n"
-            '<Animation name="???" path="???.caf"/>\n'
-            "</AnimationList>\n"
+            "\t<AnimationList>\n"
+            f'\t\t<Animation name="#filepath" path="{folder}"/>\n'
+            '\t\t<Animation name="*" path="*/*.caf"/>\n'
+            "\t</AnimationList>\n"
             "</Params>"
         )
     elif type_ == "cdf":
+        model = name or ""
         return (
             "<CharacterDefinition>\n"
-            '<Model File="???.chr" Material="???"/>\n'
-            "<AttachmentList>\n"
-            '<Attachment Type="CA_BONE" AName="???" Rotation="1,0,0,0" Position="0,0,0" BoneName="???" Flags="0"/>\n'
-            '<Attachment Type="CA_SKIN" AName="???" Binding="???.skin" Flags="0"/>\n'
-            "</AttachmentList>\n"
-            '<ShapeDeformation COL0="0" COL1="0" COL2="0" COL3="0" COL4="0" COL5="0" COL6="0" COL7="0"/>\n'
+            f'\t<Model File="{model}.chr" Material="{model}"/>\n'
+            "\t<AttachmentList>\n"
+            "\t</AttachmentList>\n"
             "</CharacterDefinition>"
         )
 

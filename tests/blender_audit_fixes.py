@@ -10444,6 +10444,68 @@ class AuditFixTests(unittest.TestCase):
         finally:
             bpy.data.collections.remove(root)
 
+    def test_chrparams_and_cdf_name_real_targets(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import dae_geometry
+
+        for collection in list(bpy.data.collections):
+            bpy.data.collections.remove(collection)
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        group = bpy.data.collections.new("Body.chr")
+        root.children.link(group)
+
+        mesh = self._mesh("BodyMesh")
+        for collection in list(mesh.users_collection):
+            collection.objects.unlink(mesh)
+        group.objects.link(mesh)
+        mesh.data.materials.append(bpy.data.materials.new("BodyMesh"))
+
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                config = SimpleNamespace(
+                    filepath=str(Path(temp_dir) / "hero.dae"),
+                    apply_modifiers=False,
+                    merge_all_nodes=False,
+                    export_selected_nodes=False,
+                    custom_normals=False,
+                    use_f32_vertex_format=False,
+                    eight_weights_per_vertex=False,
+                    vcloth_pre_process=False,
+                    fix_weights=False,
+                    export_for_lumberyard=False,
+                    legacy_rc=False,
+                    make_layer=False,
+                    make_chrparams=True,
+                    make_cdf=True,
+                    convert_textures=False,
+                    generate_materials=False,
+                    include_material_textures=False,
+                    save_dae=True,
+                    disable_rc=True,
+                    save_tiffs=False,
+                    run_in_profiler=False,
+                    is_animation_process=False,
+                    bcry_version="test",
+                    rc_path="",
+                )
+                dae_geometry.save(config)
+
+                chrparams = (Path(temp_dir) / "hero.chrparams").read_text(
+                    encoding="utf-8"
+                )
+                cdf = (Path(temp_dir) / "hero.cdf").read_text(encoding="utf-8")
+
+                # Names must resolve in the engine; `???` is not a file name.
+                self.assertNotIn("???", chrparams)
+                self.assertNotIn("???", cdf)
+                self.assertIn('name="#filepath"', chrparams)
+                self.assertIn('path="*/*.caf"', chrparams)
+                self.assertIn('<Model File="Body.chr" Material="Body"/>', cdf)
+        finally:
+            bpy.data.collections.remove(root)
+
     def test_cga_clip_is_written_only_when_the_node_is_animated(self):
         import tempfile
 
