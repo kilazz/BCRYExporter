@@ -8177,6 +8177,19 @@ class AuditFixTests(unittest.TestCase):
                 self.fail(f"{identifier}.poll raised {exc!r}")
             self.assertIsInstance(allowed, bool, identifier)
 
+    def test_i11_ui_buttons_point_to_registered_operators(self):
+        import re
+
+        ui_root = Path(io_bcry_exporter.__file__).parent / "ui"
+        references = set()
+        for name in ("panels.py", "menus.py"):
+            source = (ui_root / name).read_text(encoding="utf-8")
+            references.update(re.findall(r'"(bcry\.[a-z_]+)"', source))
+        self.assertTrue(references)
+        for identifier in sorted(references):
+            suffix = identifier.split(".", 1)[1]
+            self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
+
     def test_i04_material_image_cache_tracks_file_changes(self):
         import os
         import tempfile
