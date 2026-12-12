@@ -301,14 +301,7 @@ class BCRY_OT_feet_on_floor(bpy.types.Operator):
                         restore_object,
                         restoration_errors,
                     )
-                for label, restoration_error in restoration_errors:
-                    try:
-                        original_exception.add_note(
-                            f"Restoration failed for {label}: "
-                            f"{type(restoration_error).__name__}: {restoration_error}"
-                        )
-                    except Exception:  # noqa: BLE001,S110 - preserve original
-                        pass
+                _attach_restoration_errors(original_exception, restoration_errors)
                 raise
             finally:
                 cursor.location = original_cursor_location
@@ -475,14 +468,7 @@ class BCRY_OT_generate_lods(bpy.types.Operator):
                 ),
                 restoration_errors,
             )
-            for label, restoration_error in restoration_errors:
-                try:
-                    original_exception.add_note(
-                        f"Restoration failed for {label}: "
-                        f"{type(restoration_error).__name__}: {restoration_error}"
-                    )
-                except Exception:  # noqa: BLE001,S110 - preserve original
-                    pass
+            _attach_restoration_errors(original_exception, restoration_errors)
             return _report_operator_cancelled(self, original_exception)
 
         _restore_object_selection(context, original_selected, original_active)
@@ -888,14 +874,7 @@ class BCRY_OT_find_weightless(bpy.types.Operator):
                     ),
                     restoration_errors,
                 )
-            for label, restoration_error in restoration_errors:
-                try:
-                    exception.add_note(
-                        f"Restoration failed for {label}: "
-                        f"{type(restoration_error).__name__}: {restoration_error}"
-                    )
-                except Exception:  # noqa: BLE001,S110 - preserve original
-                    pass
+            _attach_restoration_errors(exception, restoration_errors)
             return _report_operator_cancelled(self, exception)
 
         restoration_errors = []
@@ -1022,14 +1001,7 @@ class BCRY_OT_remove_all_weight(bpy.types.Operator):
                     lambda: bmesh.update_edit_mesh(object_.data),
                     restoration_errors,
                 )
-                for label, restoration_error in restoration_errors:
-                    try:
-                        original_exception.add_note(
-                            f"Restoration failed for {label}: "
-                            f"{type(restoration_error).__name__}: {restoration_error}"
-                        )
-                    except Exception:  # noqa: BLE001,S110 - preserve original
-                        pass
+                _attach_restoration_errors(original_exception, restoration_errors)
                 raise
 
             self.report(
@@ -1305,14 +1277,7 @@ class BCRY_OT_remove_unused_vertex_groups(bpy.types.Operator):
                     lambda: bpy.ops.object.mode_set(mode=old_mode),
                     restoration_errors,
                 )
-            for label, restoration_error in restoration_errors:
-                try:
-                    exception.add_note(
-                        f"Restoration failed for {label}: "
-                        f"{type(restoration_error).__name__}: {restoration_error}"
-                    )
-                except Exception:  # noqa: BLE001,S110 - preserve original
-                    pass
+            _attach_restoration_errors(exception, restoration_errors)
             return _report_operator_cancelled(self, exception)
         else:
             _restore_object_selection(context, original_selected, original_active)

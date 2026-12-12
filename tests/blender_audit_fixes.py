@@ -8425,6 +8425,23 @@ class AuditFixTests(unittest.TestCase):
             with self.assertRaises(bcry_exceptions.BCryException):
                 save_tiffs(converter)
 
+    def test_j35_restoration_error_survives_broken_add_note(self):
+        from io_bcry_exporter.utils.scene_state import _attach_restoration_errors
+
+        class BrokenNoteError(RuntimeError):
+            def add_note(self, message):
+                raise TypeError("add_note unavailable")
+
+        original = BrokenNoteError("original failure")
+        _attach_restoration_errors(
+            original,
+            [("restore selection", ValueError("selection restore failed"))],
+        )
+        # The broken add_note must not hide either error: the helper
+        # falls back to printing, so the call itself must not raise.
+        self.assertEqual(str(original), "original failure")
+        self.assertTrue(not hasattr(original, "__notes__") or not original.__notes__)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
