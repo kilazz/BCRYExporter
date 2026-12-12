@@ -8585,6 +8585,76 @@ class AuditFixTests(unittest.TestCase):
                 self.assertTrue((Path(temp_dir) / name).exists(), name)
             self.assertEqual(output.read_bytes(), b"original")
 
+    def test_b27_collada_source_triangle_counts_and_strides(self):
+        from xml.dom import minidom
+
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        obj = self._mesh("X", collection=node)
+        obj.data.materials.append(bpy.data.materials.new("X__physNone"))
+        obj.data.edges[0].use_edge_sharp = True
+        color_attr = obj.data.color_attributes.new(
+            name="CornerColor", type="BYTE_COLOR", domain="CORNER"
+        )
+        for item in color_attr.data:
+            item.color = (0.25, 0.5, 0.75, 1.0)
+        color_attr.name = color_attr.name  # refresh Blender attribute state
+        obj.data.color_attributes.active_color = color_attr
+        obj.data.update()
+
+        exporter = CrytekDaeExporter(
+            SimpleNamespace(
+                export_selected_nodes=False,
+                export_for_lumberyard=False,
+                custom_normals=False,
+                apply_modifiers=False,
+                include_material_textures=False,
+            )
+        )
+        document = minidom.Document()
+        root = document.createElement("library_geometries")
+        document.appendChild(root)
+        exporter._doc = document
+        exporter._export_library_geometries(root)
+
+        mesh_node = document.getElementsByTagName("mesh")[0]
+        sources = {
+            source.getAttribute("id"): source
+            for source in mesh_node.getElementsByTagName("source")
+        }
+        self.assertTrue(sources)
+        for source in sources.values():
+            float_array = source.getElementsByTagName("float_array")[0]
+            accessor = source.getElementsByTagName("accessor")[0]
+            array_count = int(float_array.getAttribute("count"))
+            stride = int(accessor.getAttribute("stride"))
+            accessor_count = int(accessor.getAttribute("count"))
+            raw_values = float_array.firstChild
+            values = raw_values.data.strip().split() if raw_values else []
+            self.assertEqual(len(values), array_count)
+            self.assertEqual(array_count, accessor_count * stride)
+            self.assertEqual(
+                len(accessor.getElementsByTagName("param")),
+                stride,
+                source.getAttribute("id"),
+            )
+
+        triangles = mesh_node.getElementsByTagName("triangles")
+        self.assertEqual(len(triangles), 1)
+        triangle_list = triangles[0]
+        triangle_count = int(triangle_list.getAttribute("count"))
+        inputs = triangle_list.getElementsByTagName("input")
+        stride = max(int(input_.getAttribute("offset")) for input_ in inputs) + 1
+        p_node = triangle_list.getElementsByTagName("p")[0]
+        p_tokens = p_node.firstChild.data.strip().split()
+        self.assertEqual(len(p_tokens), triangle_count * 3 * stride)
+        self.assertEqual(mesh_node.getElementsByTagName("vcount"), [])
+        self.assertIn("COLOR", {input_.getAttribute("semantic") for input_ in inputs})
+
     def test_b26_animation_visual_scene_is_not_nested(self):
         from io_bcry_exporter.exporter.dae_animation import CrytekDaeAnimationExporter
 
