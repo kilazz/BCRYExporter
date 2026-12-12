@@ -1685,6 +1685,8 @@ class BCRY_OT_prepare_biped_skeleton(bpy.types.Operator):
             )
             return {"CANCELLED"}
 
+        if obj is not context.active_object:
+            self.report({"INFO"}, f"Using armature '{obj.name}' from the scene.")
         bcPrint(f"Targeting Armature for cleanup: {obj.name}")
 
         candidates = [

@@ -8226,6 +8226,59 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_b32_operators_report_error_for_wrong_object_type(self):
+        import io_bcry_exporter.operators  # noqa: F401 - ensure registration
+
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        cube = bpy.context.active_object
+        cube.name = "Body"
+        armature_data = bpy.data.armatures.new("Rig")
+        armature = bpy.data.objects.new("Rig", armature_data)
+        bpy.context.scene.collection.objects.link(armature)
+
+        mesh_operators = (
+            "create_decal",
+            "fix_wheel_transforms",
+            "generate_lod_meshes",
+            "remove_unused_vertex_groups",
+            "super_array",
+        )
+        armature_operators = (
+            "add_locator_locomotion",
+            "add_root_bone",
+            "clear_skeleton_physics",
+            "comment_out_nub_bones",
+            "fix_bone_orientations",
+            "physicalize_skeleton",
+            "remove_unwanted_bones",
+            "reparent_twist_bones",
+        )
+        failures = []
+        original_names = {obj.name for obj in bpy.data.objects}
+        try:
+            for name, active in (
+                *[(name, armature) for name in mesh_operators],
+                *[(name, cube) for name in armature_operators],
+            ):
+                bpy.ops.object.select_all(action="DESELECT")
+                active.select_set(True)
+                bpy.context.view_layer.objects.active = active
+                try:
+                    result = bpy.ops.bcry.__getattribute__(name)("EXEC_DEFAULT")
+                except RuntimeError:
+                    continue
+                except BaseException as exc:  # noqa: BLE001 - report the operator
+                    failures.append(f"bcry.{name}: {type(exc).__name__}: {exc}")
+                    continue
+                failures.append(
+                    f"bcry.{name}: returned {sorted(result)} without an error"
+                )
+        finally:
+            for obj in list(bpy.data.objects):
+                if obj.name not in original_names:
+                    bpy.data.objects.remove(obj, do_unlink=True)
+        self.assertEqual(failures, [])
+
     def test_b04_mesh_operators_handle_empty_mesh(self):
         import io_bcry_exporter.operators  # noqa: F401 - ensure registration
 
