@@ -437,6 +437,20 @@ def test_skin_influence_count():
     assert game_profiles.check_skin_influences([[0.2] * 6], "crysis3_ce3") == (6, [])
 
 
+def test_skin_influence_count_treats_non_finite_values_as_influences():
+    for invalid in (float("nan"), float("inf"), float("-inf"), None, "bad"):
+        assert game_profiles.count_vertex_influences([invalid]) == 1
+    worst, over = game_profiles.check_skin_influences(
+        [[float("nan")], [0.0], [float("inf")]], "crysis1_ce2"
+    )
+    assert worst == 1
+    assert over == []  # limit is 5; invalid values count but do not hide valid ones
+    over = game_profiles.check_skin_influences(
+        [[float("nan"), 0.2, 0.2, 0.2, 0.2, 0.2]], "crysis1_ce2"
+    )[1]
+    assert over == [0]
+
+
 # --------------------------------------------------------------------------
 # export_metadata
 

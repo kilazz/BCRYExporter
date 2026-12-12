@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -123,10 +124,10 @@ def count_vertex_influences(group_weights):
     for weight in group_weights:
         try:
             value = float(weight)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             count += 1
             continue
-        if value > 1e-6:
+        if not math.isfinite(value) or value > 1e-6:
             count += 1
     return count
 
