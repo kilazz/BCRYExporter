@@ -8390,6 +8390,21 @@ class AuditFixTests(unittest.TestCase):
             expected = 0.2 if index in face_vertices else 0.0
             self.assertAlmostEqual(data.color[0], expected, places=5)
 
+    def test_j33_physic_proxy_for_bone_without_key_returns_none(self):
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        armature = self._armature("PhysProxyRig")
+        bone = armature.data.bones["Root"]
+        exporter = object.__new__(CrytekDaeExporter)
+        from xml.dom import minidom
+
+        exporter._doc = minidom.Document()
+        self.assertIsNone(exporter._create_physic_proxy_for_bone(armature, bone))
+        armature.pose.bones["Root"]["phys_proxy"] = "physProxyNoDraw"
+        extra = exporter._create_physic_proxy_for_bone(armature, bone)
+        self.assertIsNotNone(extra)
+        self.assertIn("phys_proxy=physProxyNoDraw", extra.toxml())
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

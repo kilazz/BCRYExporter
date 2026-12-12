@@ -1149,23 +1149,21 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
     def _create_physic_proxy_for_bone(self, object_, bone):
         """Creates standard profiles mapping joint limits parameters."""
-        extra = None
-        try:
-            bone_phys = object_.pose.bones[bone.name]["phys_proxy"]
-            bcPrint(f"Bone proxy configured: {bone.name} -> {bone_phys}")
+        pose_bone = object_.pose.bones.get(bone.name)
+        if pose_bone is None or "phys_proxy" not in pose_bone:
+            return None
+        bone_phys = pose_bone["phys_proxy"]
+        bcPrint(f"Bone proxy configured: {bone.name} -> {bone_phys}")
 
-            extra = self._doc.createElement("extra")
-            techcry = self._doc.createElement("technique")
-            techcry.setAttribute("profile", "CryEngine")
-            prop2 = self._doc.createElement("properties")
+        extra = self._doc.createElement("extra")
+        techcry = self._doc.createElement("technique")
+        techcry.setAttribute("profile", "CryEngine")
+        prop2 = self._doc.createElement("properties")
 
-            cryprops = self._doc.createTextNode(f"phys_proxy={bone_phys}")
-            prop2.appendChild(cryprops)
-            techcry.appendChild(prop2)
-            extra.appendChild(techcry)
-        except KeyError:
-            pass
-
+        cryprops = self._doc.createTextNode(f"phys_proxy={bone_phys}")
+        prop2.appendChild(cryprops)
+        techcry.appendChild(prop2)
+        extra.appendChild(techcry)
         return extra
 
     def _create_instance(self, group, object_):
