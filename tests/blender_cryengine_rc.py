@@ -266,6 +266,98 @@ class CryEngineRCTests(unittest.TestCase):
             bpy.data.objects.remove(mesh_object, do_unlink=True)
 
     @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_generated_mtl_compiles_with_rc(self):
+        # The generated .mtl (Illum shader, GenMask/StringGenMask,
+        # PublicParams) must compile with a real RC run together with
+        # the DAE (G14). RC only reads the material when the file sits
+        # next to the DAE; the compiled output is the proof.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+            output.mkdir()
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("Y.cgf")
+            export_collection.children.link(group)
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+            mesh_object = bpy.context.active_object
+            mesh_object.name = "Y"
+            group.objects.link(mesh_object)
+            for collection in list(mesh_object.users_collection):
+                if collection != group:
+                    collection.objects.unlink(mesh_object)
+
+            material = bpy.data.materials.new("Y__1__Body__physDefault")
+            material.use_nodes = True
+            bsdf = next(
+                node
+                for node in material.node_tree.nodes
+                if node.type == "BSDF_PRINCIPLED"
+            )
+            bsdf.inputs["Base Color"].default_value = (1.0, 0.0, 0.0, 1.0)
+            bsdf.inputs["Roughness"].default_value = 0.25
+            mesh_object.data.materials.append(material)
+
+            dae = source / "Y.dae"
+            config = SimpleNamespace(
+                filepath=str(dae),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=True,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=True,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=False,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(output),
+            )
+            save(config)
+            self.assertTrue((source / "Y.mtl").is_file())
+            self.assertTrue(dae.is_file())
+
+            result = subprocess.run(
+                [
+                    str(RC_PATH),
+                    "Y.dae",
+                    f"/targetroot={output}",
+                    f"/sourceroot={source}",
+                    "/platform=pc",
+                    "/refresh",
+                ],
+                cwd=source,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((output / "Y.cgf").is_file())
+
+            bpy.data.objects.remove(mesh_object, do_unlink=True)
+            bpy.data.collections.remove(group)
+            bpy.data.collections.remove(export_collection)
+
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
     def test_anm_node_compiles_to_animation_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
