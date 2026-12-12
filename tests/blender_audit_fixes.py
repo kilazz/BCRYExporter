@@ -16481,6 +16481,117 @@ class AuditFixTests(unittest.TestCase):
         bpy.data.materials.remove(used_material)
         bpy.data.materials.remove(other_material)
 
+    def test_t08_cdf_import_resolves_skin_material_slots_by_name(self):
+        """CDF path must use the same chunk->MTL name remap as import_skin.
+
+        Regression: body/leg/head got leg/collar/body materials because
+        import_cdf fed raw chunk subset ids (which index the compiled
+        MTL-name chunk order, shifted by the extra arm_tp entry) into
+        the .mtl-ordered material list.
+        """
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        calls = []
+
+        def fake_create_skin_mesh(
+            path,
+            attachment_name,
+            armature,
+            bone_names,
+            collection,
+            skin_data,
+            materials=(),
+            missing_bone_policy=None,
+        ):
+            calls.append((attachment_name, skin_data[5], [m.name for m in materials]))
+            return object()
+
+        original_mesh = importer._create_skin_mesh
+        original_remap = importer._remap_skin_face_ids_by_name
+        importer._create_skin_mesh = fake_create_skin_mesh
+
+        # Thin recorder around the real remap.
+        def recording_remap(skin_data, chunks, materials, skin_path):
+            result = original_remap(skin_data, chunks, materials, skin_path)
+            calls.append(("REMAPPED", list(result[5])))
+            return result
+
+        importer._remap_skin_face_ids_by_name = recording_remap
+        try:
+            skin_data = (
+                [(0.0, 0.0, 0.0)],
+                [(0, 0, 0)],
+                [[]],
+                [],
+                None,
+                [5, 6, 3],
+                "nanosuit_v2",
+                None,
+            )
+            materials = [
+                type("FakeMat", (), {"name": n})()
+                for n in (
+                    "hands_fp",
+                    "arm_fp",
+                    "helmet",
+                    "glass",
+                    "body",
+                    "leg",
+                    "collar",
+                    "glow",
+                )
+            ]
+            chunks = {
+                importer.CHUNK_MTL_NAME: [
+                    (
+                        b"nanosuit_v2\x00".ljust(8, b"\x00")[:8]
+                        + b"nanosuit_v2\x00".ljust(128, b"\x00")
+                        + (
+                            (4096).to_bytes(4, "little", signed=True)
+                            + (9).to_bytes(4, "little", signed=True)
+                            + b"".join(
+                                (i).to_bytes(4, "little", signed=True)
+                                for i in (6, 7, 8, 9, 10, 11, 12, 13, 14)
+                            )
+                        ),
+                        "<",
+                        5,
+                        0x0800,
+                    )
+                ]
+            }
+            names_by_chunk = [
+                "hands_fp",
+                "arm_fp",
+                "arm_tp",
+                "helmet",
+                "glass",
+                "body",
+                "leg",
+                "Material #3216",
+                "Material #3219",
+            ]
+            for offset, sub_name in enumerate(names_by_chunk):
+                chunk_id = 6 + offset
+                payload = (
+                    b"\x00" * 8
+                    + sub_name.encode().ljust(128, b"\x00")
+                    + (4096).to_bytes(4, "little", signed=True)
+                    + (0).to_bytes(4, "little", signed=True)
+                )
+                chunks[importer.CHUNK_MTL_NAME].append((payload, "<", chunk_id, 0x0800))
+            remapped = importer._remap_skin_face_ids_by_name(
+                skin_data, chunks, materials, Path("nanosuit_v2_body.skin")
+            )
+        finally:
+            importer._create_skin_mesh = original_mesh
+            importer._remap_skin_face_ids_by_name = original_remap
+        # chunk ids: body=5 -> mtl idx 4; leg=6 -> 5; helmet=3 -> 2
+        self.assertEqual(list(remapped[5]), [4, 5, 2])
+        self.assertEqual(materials[remapped[5][0]].name, "body")
+        self.assertEqual(materials[remapped[5][1]].name, "leg")
+        self.assertEqual(materials[remapped[5][2]].name, "helmet")
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)

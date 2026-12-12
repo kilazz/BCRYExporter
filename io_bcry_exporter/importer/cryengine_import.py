@@ -2415,6 +2415,13 @@ def import_cdf(
             skin_materials = _attachment_materials(
                 record, search_roots, fallback_materials
             )
+            if skin_materials:
+                skin_data = _remap_skin_face_ids_by_name(
+                    skin_data,
+                    _chunk_dict(skin_path),
+                    skin_materials,
+                    skin_path,
+                )
             output = _create_skin_mesh(
                 skin_path,
                 attachment_name,
