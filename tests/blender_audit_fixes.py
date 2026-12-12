@@ -3524,6 +3524,42 @@ class AuditFixTests(unittest.TestCase):
                 f"{nodraw_issues}",
             )
 
+    def test_a04_export_name_snapshot_restores_collisions(self):
+        from io_bcry_exporter.exporter.dae_geometry import (
+            _restore_export_names,
+            _snapshot_export_names,
+        )
+        from io_bcry_exporter.utils.export_node import replace_invalid_rc_characters
+
+        self.assertEqual(replace_invalid_rc_characters("Hero^"), "Hero")
+        self.assertEqual(replace_invalid_rc_characters("Hero $"), "Hero__$")
+        self.assertEqual(replace_invalid_rc_characters("CON"), "_CON")
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("Hero.cgf")
+        root.children.link(node)
+        first = self._mesh("Hero", collection=node)
+        second = self._mesh("Hero.001", collection=node)
+        third = self._mesh("Héro", collection=node)
+        original_names = [first.name, second.name, third.name]
+        snapshot = _snapshot_export_names()
+
+        first.name = "__bcry_tmp_first"
+        second.name = "Hero"
+        third.name = "__bcry_tmp_third"
+        self.assertEqual(
+            [first.name, second.name, third.name],
+            [
+                "__bcry_tmp_first",
+                "Hero",
+                "__bcry_tmp_third",
+            ],
+        )
+
+        _restore_export_names(snapshot)
+        self.assertEqual([first.name, second.name, third.name], original_names)
+
     def test_b16_unused_material_slot_is_validated(self):
         from io_bcry_exporter.exporter.validation import _check_materials
 
