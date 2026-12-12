@@ -3,6 +3,7 @@
 # Purpose:     Armature transformations, fakebones, animation baking, and bone helpers
 # ------------------------------------------------------------------------------
 
+import json
 import sys
 
 import bpy
@@ -431,7 +432,9 @@ def add_fakebones(group=None):
             target_collection.objects.link(fakebone)
 
         if group and group.name.split(".")[-1] == "i_caf":
-            process_animation(armature, skeleton)
+            process_animation(
+                armature, skeleton, forward_bones=_forward_bones_for_group(group)
+            )
     except BaseException as original_exception:
         if _FAKEBONES_STATE_STACK and _FAKEBONES_STATE_STACK[-1] is state:
             _FAKEBONES_STATE_STACK.pop()
@@ -451,13 +454,95 @@ def remove_fakebones():
     _report_restoration_errors(original_exception, restoration_errors)
 
 
-def process_animation(armature, skeleton):
+def _forward_bones_for_group(group=None):
+    """Bone names whose travelling translation is removed for this bake.
+
+    Reads the pending forward-motion setting stored on the export
+    group collection by the animation exporter (`bcry_forward_bones`,
+    JSON list). Without it, no bones are pinned and the bake is
+    unchanged.
+    """
+    if group is None:
+        return []
+    try:
+        raw = group.get("bcry_forward_bones")
+    except (AttributeError, TypeError, RuntimeError, ValueError) as error:
+        bcPrint(
+            f"Could not read bcry_forward_bones from {group!r}: {error}",
+            "warning",
+        )
+        return []
+    if not raw:
+        return []
+    try:
+        names = json.loads(str(raw))
+    except (TypeError, ValueError) as error:
+        bcPrint(
+            f"Ignoring broken bcry_forward_bones on {group!r}: {error}",
+            "warning",
+        )
+        return []
+    return [str(name) for name in names if str(name).strip()]
+
+
+def process_animation(armature, skeleton, forward_bones=()):
     """Processes skeletal pose parameters and triggers keyframe generation."""
     skeleton.pose_position = "POSE"
     bpy.context.view_layer.update()
 
     location_list, rotation_list = get_keyframes(armature)
+    if forward_bones:
+        _remove_forward_motion_from_locations(location_list, forward_bones)
     set_keyframes(armature, location_list, rotation_list)
+
+
+def _remove_forward_motion_from_locations(locations, bone_names):
+    """Zero the travelling part of chosen bones in baked locations.
+
+    `locations` is the per-frame list of {bone: Vector} dicts from
+    `get_keyframes`. For every name in `bone_names` that any frame
+    has, the translation becomes the first frame value, so the bone
+    keeps its start offset and stops travelling. Rotations are
+    untouched. Names no frame has are reported and skipped.
+    """
+    if not locations:
+        return
+    for bone_name in bone_names or ():
+        present = [frame.get(bone_name) for frame in locations]
+        if all(value is None for value in present):
+            bcPrint(
+                f"Forward-motion removal: bone {bone_name!r} not in baked keyframes; skipped",
+                "warning",
+            )
+            continue
+        base = present[0]
+        if base is None:
+            continue
+        for frame in locations:
+            if frame.get(bone_name) is not None:
+                frame[bone_name] = base.copy()
+    return locations
+
+
+def remove_forward_motion_bones(config=None):
+    """Return bone names whose travelling translation is removed on export.
+
+    Honors the `remove_forward_motion` export setting plus explicit
+    bone names in `forward_motion_bones` (multiline string). Without
+    the setting the list is empty and animation exports unchanged.
+    """
+    names = []
+    if config is not None and getattr(config, "remove_forward_motion", False):
+        names.extend(["root", "pelvis", "hips", "hip"])
+    extra = ""
+    if config is not None:
+        extra = str(getattr(config, "forward_motion_bones", "") or "")
+    names.extend(line.strip() for line in extra.splitlines() if line.strip())
+    seen = []
+    for name in names:
+        if name not in seen:
+            seen.append(name)
+    return seen
 
 
 def get_keyframes(armature):

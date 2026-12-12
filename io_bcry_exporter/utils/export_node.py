@@ -1051,8 +1051,247 @@ def generate_cdf_contents(
     return "\n".join(lines) + "\n"
 
 
+def _chrparams_escape(value):
+    """Escape one XML attribute value for the .chrparams writer."""
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def chrparams_entries(value):
+    """Split a multi-line setting into non-empty, stripped entries."""
+    return [line.strip() for line in str(value or "").splitlines() if line.strip()]
+
+
+def generate_chrparams_contents(
+    folder=".",
+    joint_levels=(),
+    limb_ik=(),
+    adik_targets=(),
+    includes=(),
+    anim_events="",
+    tracks_databases=(),
+):
+    """Build a complete .chrparams document.
+
+    Sections follow the shipped C3 layout: IK_Definition (Limb IK with
+    2BIK plus Animation Driven IK targets), Lod JointLists per level,
+    and the AnimationList with the base folder, the optional
+    $AnimEventDatabase / $TracksDatabase / $Include directives and the
+    wildcard caf mapping. Empty directives are omitted entirely.
+    """
+    folder = (folder or ".").replace("\\", "/")
+    lines = ["<Params>"]
+
+    limb_ik = [entry for entry in limb_ik if entry]
+    adik_targets = [entry for entry in adik_targets if entry]
+    if limb_ik or adik_targets:
+        lines.append("	<IK_Definition>")
+        if limb_ik:
+            lines.append("		<LimbIK_Definition>")
+            for entry in limb_ik:
+                lines.append(
+                    '			<IK EndEffector="{EndEffector}" Handle="{Handle}" '
+                    'Root="{Root}" Solver="{Solver}"/>'.format(
+                        EndEffector=_chrparams_escape(entry.get("EndEffector", "")),
+                        Handle=_chrparams_escape(entry.get("Handle", "")),
+                        Root=_chrparams_escape(entry.get("Root", "")),
+                        Solver=_chrparams_escape(entry.get("Solver", "2BIK")),
+                    )
+                )
+            lines.append("		</LimbIK_Definition>")
+        if adik_targets:
+            lines.append("		<Animation_Driven_IK_Targets>")
+            for entry in adik_targets:
+                lines.append(
+                    '			<ADIKTarget Handle="{Handle}" Target="{Target}" '
+                    'Weight="{Weight}"/>'.format(
+                        Handle=_chrparams_escape(entry.get("Handle", "")),
+                        Target=_chrparams_escape(entry.get("Target", "")),
+                        Weight=_chrparams_escape(entry.get("Weight", "")),
+                    )
+                )
+            lines.append("		</Animation_Driven_IK_Targets>")
+        lines.append("	</IK_Definition>")
+
+    joint_levels = [
+        (int(level), [str(name) for name in names if str(name).strip()])
+        for level, names in joint_levels
+    ]
+    joint_levels = [(level, names) for level, names in joint_levels if names]
+    if joint_levels:
+        lines.append("	<Lod>")
+        for level, names in joint_levels:
+            lines.append(f'		<JointList level="{level}">')
+            for name in names:
+                lines.append(f'			<Joint name="{_chrparams_escape(name)}"/>')
+            lines.append("		</JointList>")
+        lines.append("	</Lod>")
+
+    lines.append("	<AnimationList>")
+    for include in includes or ():
+        lines.append(
+            f'		<Animation name="$Include" path="{_chrparams_escape(str(include).replace(chr(92), "/"))}"/>'
+        )
+    events = str(anim_events or "").strip()
+    if events:
+        lines.append(
+            f'		<Animation name="$AnimEventDatabase" path="{_chrparams_escape(events.replace(chr(92), "/"))}"/>'
+        )
+    for database in tracks_databases or ():
+        lines.append(
+            f'		<Animation name="$TracksDatabase" path="{_chrparams_escape(str(database).replace(chr(92), "/"))}"/>'
+        )
+    lines.append(
+        f'		<Animation name="#filepath" path="{_chrparams_escape(folder)}"/>'
+    )
+    lines.append('\t\t<Animation name="*" path="*/*.caf"/>')
+    lines.append("	</AnimationList>")
+    lines.append("</Params>")
+    return "\n".join(lines)
+
+
+def chrparams_limb_ik_for_armature(armature):
+    """Build Limb IK entries for every hand/foot chain of an armature.
+
+    The root of a 2BIK chain is the bone two parents above the
+    end effector (shoulder/hip), falling back to the direct parent
+    for short rigs. A bone qualifies as an arm end when its name
+    contains "hand" and as a leg end when it contains "foot"
+    (case-insensitive); chains without a root are skipped.
+    """
+    if armature is None:
+        return []
+    bones = list(getattr(armature.data, "bones", ()))
+
+    def _is_side(name, tokens):
+        lowered = name.casefold()
+        return any(token in lowered for token in tokens)
+
+    entries = []
+    for bone in bones:
+        lowered = bone.name.casefold()
+        if "hand" in lowered:
+            kind = "Arm"
+        elif "foot" in lowered:
+            kind = "Leg"
+        else:
+            continue
+        root = getattr(bone.parent, "parent", None) or bone.parent
+        if root is None:
+            continue
+        side = "Lft" if _is_side(bone.name, (" l ", "_l_", ".l.", "left")) else "Rgt"
+        entries.append(
+            {
+                "EndEffector": bone.name,
+                "Handle": f"{side}{kind}01",
+                "Root": root.name,
+                "Solver": "2BIK",
+            }
+        )
+    return entries
+
+
+def chrparams_joint_levels_for_armature(armature):
+    """Return Lod JointLists for an armature: level 0 plus mesh LODs.
+
+    Level 0 lists every bone. Each `Mesh_LODn` object contributes one
+    level whose joints are the vertex groups used by that mesh,
+    restricted to bones of this armature; a level identical to the
+    previous one is dropped. Levels come back as (level, [names]).
+    """
+    if armature is None:
+        return []
+    bone_names = [bone.name for bone in armature.data.bones]
+    levels = [(0, list(bone_names))]
+    bone_set = set(bone_names)
+    by_level = {}
+    for obj in bpy.data.objects:
+        match = _lod_match(obj.name)
+        if match is None:
+            continue
+        index = int(match.group("index"))
+        groups = set()
+        for group in getattr(obj, "vertex_groups", ()):
+            if group.name in bone_set:
+                groups.add(group.name)
+        by_level.setdefault(index, set()).update(groups)
+    previous = list(bone_names)
+    for index in sorted(by_level):
+        names = [name for name in bone_names if name in by_level[index]]
+        if not names or names == previous:
+            continue
+        levels.append((index, names))
+        previous = names
+    return levels
+
+
+def chrparams_adik_targets_for_armature(armature):
+    """Build Animation Driven IK targets for a hand/foot skeleton.
+
+    Each hand/foot end effector gets an ADIKTarget whose Target and
+    Weight bones are the conventional `Hand2Weapon_IKTarget` /
+    `Hand2Weapon_IKBlend` helpers. Bones that do not exist are not
+    invented: a target is emitted only when both helper bones exist
+    in the armature and a Limb IK entry handles the same effector.
+    """
+    if armature is None:
+        return []
+    bone_names = {bone.name for bone in armature.data.bones}
+    handles = {
+        entry["EndEffector"]: entry["Handle"]
+        for entry in chrparams_limb_ik_for_armature(armature)
+    }
+    targets = []
+    for end_effector, handle in handles.items():
+        lowered = end_effector.casefold()
+        if "hand" in lowered:
+            suffix = "Hand"
+        elif "foot" in lowered:
+            suffix = "Foot"
+        else:
+            continue
+        target_bone = _find_bone_name(
+            bone_names, suffix, ("Weapon_IKTarget", "IKTarget", "2IKTarget")
+        )
+        weight_bone = _find_bone_name(
+            bone_names, suffix, ("Weapon_IKBlend", "IKBlend", "2IKBlend")
+        )
+        if target_bone is None or weight_bone is None:
+            continue
+        targets.append({"Handle": handle, "Target": target_bone, "Weight": weight_bone})
+    return targets
+
+
+def _find_bone_name(bone_names, suffix, endings):
+    """Find a bone name containing `suffix` and ending with one of `endings`."""
+    for name in sorted(bone_names):
+        if suffix.casefold() not in name.casefold():
+            continue
+        for ending in endings:
+            if name.endswith(ending):
+                return name
+    return None
+
+
 def generate_file_contents(
-    type_, name="", folder=".", attachments=None, skin_files=(), game_dir=""
+    type_,
+    name="",
+    folder=".",
+    attachments=None,
+    skin_files=(),
+    game_dir="",
+    joint_levels=(),
+    limb_ik=(),
+    adik_targets=(),
+    includes=(),
+    anim_events="",
+    tracks_databases=(),
 ):
     """Returns a valid starter layout for a CryEngine sidecar file.
 
@@ -1064,13 +1303,14 @@ def generate_file_contents(
     """
     folder = (folder or ".").replace("\\", "/")
     if type_ == "chrparams":
-        return (
-            "<Params>\n"
-            "\t<AnimationList>\n"
-            f'\t\t<Animation name="#filepath" path="{folder}"/>\n'
-            '\t\t<Animation name="*" path="*/*.caf"/>\n'
-            "\t</AnimationList>\n"
-            "</Params>"
+        return generate_chrparams_contents(
+            folder=folder,
+            joint_levels=joint_levels,
+            limb_ik=limb_ik,
+            adik_targets=adik_targets,
+            includes=includes,
+            anim_events=anim_events,
+            tracks_databases=tracks_databases,
         )
     elif type_ == "cdf":
         return generate_cdf_contents(

@@ -139,6 +139,60 @@ def _sampled_rotation_animation(
     return id_prefix, sources, target
 
 
+def _resolve_forward_bones(config, armature):
+    """Resolve forward-motion bone names against a real armature.
+
+    Config token names (root/pelvis/hips/hip plus explicit
+    `forward_motion_bones` lines) match armature bones
+    case-insensitively by token; unmatched tokens log a warning
+    and are skipped. Returns [] when the setting is off.
+    """
+    tokens = utils.remove_forward_motion_bones(config)
+    if not tokens:
+        return []
+    bone_names = [bone.name for bone in armature.data.bones]
+    resolved = []
+    for token in tokens:
+        needle = token.casefold()
+        match = next((name for name in bone_names if needle in name.casefold()), None)
+        if match is None:
+            bcPrint(
+                f"Forward-motion removal: no bone matches {token!r} in "
+                f"{armature.name!r}; skipped",
+                "warning",
+            )
+            continue
+        if match not in resolved:
+            resolved.append(match)
+    return resolved
+
+
+def _stamp_forward_bones_for_group(group, config):
+    """Store the resolved forward-motion bones on the export group.
+
+    `add_fakebones` reads the JSON list back (`bcry_forward_bones`)
+    so the bake pins those bones; the stamp is cleared after the
+    bake to leave the scene as it was.
+    """
+    import json as _json
+
+    tokens = utils.remove_forward_motion_bones(config)
+    if not tokens:
+        if "bcry_forward_bones" in group:
+            del group["bcry_forward_bones"]
+        return
+    try:
+        armature = utils.get_armature_from_node(group)
+    except RuntimeError as error:
+        bcPrint(
+            f"Forward-motion removal skipped for {group.name!r}: {error}",
+            "warning",
+        )
+        return
+    resolved = _resolve_forward_bones(config, armature)
+    group["bcry_forward_bones"] = _json.dumps(resolved)
+
+
 class CrytekDaeAnimationExporter(CrytekDaeExporter):
     """COLLADA Exporter class specializing in skeletal joint keyframe animation tracks."""
 
@@ -197,6 +251,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     bcPrint(f"Export frame range: [{frame_start} - {frame_end}]")
 
                     if node_type == "i_caf":
+                        _stamp_forward_bones_for_group(group, self._config)
                         utils.add_fakebones(group)
                     try:
                         self._export_library_animation_clips_and_animations(

@@ -3445,6 +3445,107 @@ def build_bone_orientations(bones):
     return orientation_data
 
 
+def _read_chrparams_metadata(chrparams_path):
+    """Parse IK (LimbIK + ADIK), Lod JointLists and AnimationList directives.
+
+    Returns a dict with `limb_ik`, `adik_targets`, `joint_levels`,
+    `includes`, `anim_events` and `tracks_databases`. A missing or
+    broken file yields the empty dict: chrparams is metadata, the
+    skeleton itself never depends on it.
+    """
+    result = {
+        "limb_ik": [],
+        "adik_targets": [],
+        "joint_levels": [],
+        "includes": [],
+        "anim_events": "",
+        "tracks_databases": [],
+    }
+    if not chrparams_path:
+        return result
+    try:
+        root = ET.parse(str(chrparams_path)).getroot()
+    except (ET.ParseError, OSError) as error:
+        LOGGER.warning(
+            "Could not parse chrparams %s: %s; importing without IK/LOD metadata",
+            chrparams_path,
+            error,
+        )
+        return result
+
+    for entry in root.iter("IK"):
+        end_effector = (entry.get("EndEffector") or "").strip()
+        handle = (entry.get("Handle") or "").strip()
+        ik_root = (entry.get("Root") or "").strip()
+        solver = (entry.get("Solver") or "2BIK").strip() or "2BIK"
+        if end_effector and handle and ik_root:
+            result["limb_ik"].append(
+                {
+                    "EndEffector": end_effector,
+                    "Handle": handle,
+                    "Root": ik_root,
+                    "Solver": solver,
+                }
+            )
+
+    for entry in root.iter("ADIKTarget"):
+        handle = (entry.get("Handle") or "").strip()
+        target = (entry.get("Target") or "").strip()
+        weight = (entry.get("Weight") or "").strip()
+        if handle and target and weight:
+            result["adik_targets"].append(
+                {"Handle": handle, "Target": target, "Weight": weight}
+            )
+
+    for joint_list in root.iter("JointList"):
+        try:
+            level = int(joint_list.get("level") or 0)
+        except (TypeError, ValueError):
+            continue
+        names = []
+        for joint in joint_list.findall("Joint"):
+            name = (joint.get("name") or "").strip()
+            if name:
+                names.append(name)
+        if names:
+            result["joint_levels"].append((level, names))
+
+    for anim in root.iter("Animation"):
+        name = (anim.get("name") or "").strip()
+        path = (anim.get("path") or "").strip()
+        if not path:
+            continue
+        if name == "$Include":
+            result["includes"].append(path)
+        elif name == "$AnimEventDatabase":
+            result["anim_events"] = path
+        elif name == "$TracksDatabase":
+            result["tracks_databases"].append(path)
+
+    LOGGER.info(
+        "chrparams %s: %d limb IK, %d ADIK targets, %d lod joint lists",
+        chrparams_path,
+        len(result["limb_ik"]),
+        len(result["adik_targets"]),
+        len(result["joint_levels"]),
+    )
+    return result
+
+
+def _apply_chrparams_metadata(armature, chrparams_path):
+    """Stash parsed chrparams sections on the armature for re-export."""
+    metadata = _read_chrparams_metadata(chrparams_path)
+    if not any(metadata.values()):
+        return metadata
+    try:
+        armature["bcry_chrparams_json"] = json.dumps(metadata)
+    except (TypeError, ValueError) as error:
+        LOGGER.warning(
+            "Could not stash chrparams metadata on %s: %s", armature.name, error
+        )
+    return metadata
+
+
 def _create_armature(chr_path, bones, collection):
     LOGGER.info(
         "Creating Blender armature '%s' (%d bones)",
@@ -3485,6 +3586,7 @@ def _create_armature(chr_path, bones, collection):
     armature.select_set(False)
     armature["bcry_bone_orientations"] = json.dumps(orientation_data)
     armature["bcry_source_chr"] = str(chr_path)
+    _apply_chrparams_metadata(armature, chr_path.with_suffix(".chrparams"))
     return armature, [bone["name"] for bone in bones]
 
 

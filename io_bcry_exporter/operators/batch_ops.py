@@ -104,6 +104,12 @@ def _export_config(filepath, output_dir, run_rc):
         legacy_rc=Configuration.legacy_rc,
         make_layer=Configuration.make_layer,
         make_chrparams=Configuration.make_chrparams,
+        chrparams_include=getattr(Configuration, "chrparams_include", ""),
+        chrparams_anim_events=getattr(Configuration, "chrparams_anim_events", ""),
+        chrparams_tracks_databases=getattr(
+            Configuration, "chrparams_tracks_databases", ""
+        ),
+        remove_forward_motion=getattr(Configuration, "remove_forward_motion", False),
         make_cdf=Configuration.make_cdf,
         convert_textures=Configuration.convert_textures,
         generate_materials=Configuration.generate_materials,

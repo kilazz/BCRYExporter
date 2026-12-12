@@ -22,6 +22,60 @@ from .materials import (
 )
 
 
+def _merge_chrparams_directives(primary, stored_values):
+    """Merge export-setting directives with imported ones.
+
+    Primary (user) entries come first and win; stored entries are
+    appended when non-empty and not already present. Empty values
+    are dropped.
+    """
+    merged = [entry.strip() for entry in (primary or ()) if str(entry).strip()]
+    for entry in stored_values or ():
+        value = str(entry).strip()
+        if value and value not in merged:
+            merged.append(value)
+    return merged
+
+
+def _chrparams_stored_metadata(armature):
+    """Return chrparams sections stashed by the importer, or {}.
+
+    The importer stores limb IK, ADIK targets, Lod joint lists and
+    AnimationList directives as JSON on the armature
+    (`bcry_chrparams_json`); broken JSON logs a warning and is
+    ignored so the auto-built sections still export.
+    """
+    if armature is None:
+        return {}
+    try:
+        raw = armature.get("bcry_chrparams_json")
+    except (AttributeError, TypeError, RuntimeError, ValueError) as error:
+        bcPrint(
+            f"Could not read chrparams metadata from {armature!r}: {error}",
+            "warning",
+        )
+        return {}
+    if not raw:
+        return {}
+    import json as _json
+
+    try:
+        data = _json.loads(str(raw))
+    except (TypeError, ValueError) as error:
+        bcPrint(
+            f"Ignoring broken chrparams metadata on {armature.name!r}: {error}",
+            "warning",
+        )
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _first_chrparams_entry(value):
+    """Return the first non-empty line of a multi-line chrparams setting."""
+    entries = utils.chrparams_entries(value)
+    return entries[0] if entries else ""
+
+
 def output_directory_glob(directory, filename):
     """Yield paths in `directory` whose name matches `filename` case-insensitively."""
     import glob as _glob
@@ -256,7 +310,86 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
         if config.make_chrparams:
             chrparams_path = f"{filepath}.chrparams"
-            chr_contents = utils.generate_file_contents("chrparams", folder=folder)
+            armature = None
+            for group in self._export_nodes():
+                if utils.get_node_type(group) != "chr":
+                    continue
+                try:
+                    armature = utils.get_armature_from_node(group)
+                except RuntimeError as error:
+                    bcPrint(
+                        f"Cannot build chrparams sections for {group.name!r}: {error}",
+                        "warning",
+                    )
+                    continue
+                break
+            if armature is None and self._export_nodes():
+                for group in self._export_nodes():
+                    if utils.get_node_type(group) != "skin":
+                        continue
+                    try:
+                        armature = utils.get_armature_from_node(group)
+                    except RuntimeError as error:
+                        bcPrint(
+                            f"Cannot build chrparams sections for {group.name!r}: {error}",
+                            "warning",
+                        )
+                        continue
+                    break
+            joint_levels = (
+                utils.chrparams_joint_levels_for_armature(armature)
+                if armature is not None
+                else ()
+            )
+            limb_ik = (
+                utils.chrparams_limb_ik_for_armature(armature)
+                if armature is not None
+                else ()
+            )
+            adik_targets = utils.chrparams_adik_targets_for_armature(armature)
+            stored = _chrparams_stored_metadata(armature)
+            if stored:
+                # Imported chrparams win over the auto-built sections:
+                # handles and joint lists survive the round trip.
+                if stored.get("limb_ik"):
+                    limb_ik = stored["limb_ik"]
+                if stored.get("adik_targets"):
+                    adik_targets = stored["adik_targets"]
+                if stored.get("joint_levels"):
+                    joint_levels = [
+                        (int(level), list(names))
+                        for level, names in stored["joint_levels"]
+                    ]
+            # AnimationList directives: export settings first, then
+            # ones stashed by the importer; stored values only fill
+            # fields the user left empty.
+            includes = _merge_chrparams_directives(
+                utils.chrparams_entries(getattr(config, "chrparams_include", "")),
+                stored.get("includes") if stored else None,
+            )
+            anim_events = _merge_chrparams_directives(
+                [_first_chrparams_entry(getattr(config, "chrparams_anim_events", ""))],
+                [stored.get("anim_events")]
+                if stored and stored.get("anim_events")
+                else None,
+            )
+            anim_events = anim_events[0] if anim_events else ""
+            tracks_databases = _merge_chrparams_directives(
+                utils.chrparams_entries(
+                    getattr(config, "chrparams_tracks_databases", "")
+                ),
+                stored.get("tracks_databases") if stored else None,
+            )
+            chr_contents = utils.generate_file_contents(
+                "chrparams",
+                folder=folder,
+                joint_levels=joint_levels,
+                limb_ik=limb_ik,
+                adik_targets=adik_targets,
+                includes=includes,
+                anim_events=anim_events,
+                tracks_databases=tracks_databases,
+            )
             utils.generate_file(chrparams_path, chr_contents, overwrite=True)
 
         if config.make_cdf:

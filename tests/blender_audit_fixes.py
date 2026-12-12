@@ -2166,6 +2166,10 @@ class AuditFixTests(unittest.TestCase):
                 "include_material_textures",
                 "convert_textures",
                 "make_chrparams",
+                "chrparams_include",
+                "chrparams_anim_events",
+                "chrparams_tracks_databases",
+                "remove_forward_motion",
                 "make_cdf",
                 "fix_weights",
                 "export_for_lumberyard",
@@ -7076,6 +7080,10 @@ class AuditFixTests(unittest.TestCase):
                 include_material_textures=True,
                 convert_textures=False,
                 make_chrparams=False,
+                chrparams_include="",
+                chrparams_anim_events="",
+                chrparams_tracks_databases="",
+                remove_forward_motion=False,
                 make_cdf=False,
                 fix_weights=False,
                 export_for_lumberyard=False,
@@ -11673,6 +11681,10 @@ class AuditFixTests(unittest.TestCase):
                     legacy_rc=False,
                     make_layer=False,
                     make_chrparams=False,
+                    chrparams_include="",
+                    chrparams_anim_events="",
+                    chrparams_tracks_databases="",
+                    remove_forward_motion=False,
                     make_cdf=False,
                     convert_textures=False,
                     generate_materials=False,
@@ -11816,6 +11828,10 @@ class AuditFixTests(unittest.TestCase):
                     legacy_rc=False,
                     make_layer=False,
                     make_chrparams=False,
+                    chrparams_include="",
+                    chrparams_anim_events="",
+                    chrparams_tracks_databases="",
+                    remove_forward_motion=False,
                     make_cdf=False,
                     convert_textures=False,
                     generate_materials=False,
@@ -11912,6 +11928,10 @@ class AuditFixTests(unittest.TestCase):
                     legacy_rc=False,
                     make_layer=False,
                     make_chrparams=False,
+                    chrparams_include="",
+                    chrparams_anim_events="",
+                    chrparams_tracks_databases="",
+                    remove_forward_motion=False,
                     make_cdf=False,
                     convert_textures=False,
                     generate_materials=False,
@@ -15021,6 +15041,10 @@ class AuditFixTests(unittest.TestCase):
             "include_material_textures",
             "convert_textures",
             "make_chrparams",
+            "chrparams_include",
+            "chrparams_anim_events",
+            "chrparams_tracks_databases",
+            "remove_forward_motion",
             "make_cdf",
             "fix_weights",
             "export_for_lumberyard",
@@ -15368,6 +15392,10 @@ class AuditFixTests(unittest.TestCase):
                 include_material_textures=False,
                 convert_textures=False,
                 make_chrparams=False,
+                chrparams_include="",
+                chrparams_anim_events="",
+                chrparams_tracks_databases="",
+                remove_forward_motion=False,
                 make_cdf=False,
                 fix_weights=False,
                 export_for_lumberyard=False,
@@ -17167,6 +17195,203 @@ class AuditFixTests(unittest.TestCase):
                 bpy.data.images.remove(image)
         for material in materials:
             bpy.data.materials.remove(material)
+
+    def test_chrparams_writes_lod_jointlists_and_databases(self):
+        """t17: full chrparams: Lod JointList, Limb IK, directives."""
+        import tempfile
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        group = bpy.data.collections.new("Hero17.chr")
+        root.children.link(group)
+
+        data = bpy.data.armatures.new("Hero17Rig")
+        armature = bpy.data.objects.new("Hero17Rig", data)
+        group.objects.link(armature)
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        chain = [
+            ("Root", (0, 0, 0), (0, 1, 0)),
+            ("spine", (0, 1, 0), (0, 2, 0)),
+            ("R_UpperArm", (1, 2, 0), (1.6, 2, 0)),
+            ("R_Forearm", (1.6, 2, 0), (2.2, 2, 0)),
+            ("R_Hand", (2.2, 2, 0), (2.7, 2, 0)),
+        ]
+        edit_bones = {}
+        for name, head, tail in chain:
+            bone = data.edit_bones.new(name)
+            bone.head = head
+            bone.tail = tail
+            edit_bones[name] = bone
+        edit_bones["spine"].parent = edit_bones["Root"]
+        for name in ("R_UpperArm",):
+            edit_bones[name].parent = edit_bones["spine"]
+        edit_bones["R_Forearm"].parent = edit_bones["R_UpperArm"]
+        edit_bones["R_Hand"].parent = edit_bones["R_Forearm"]
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        mesh = self._mesh("Hero17Mesh", collection=group)
+        mesh.data.materials.append(bpy.data.materials.new("Hero17Mesh"))
+        lod_mesh = self._mesh("Hero17Mesh_LOD1", collection=group)
+        lod_mesh.data.materials.append(bpy.data.materials.new("Hero17LOD"))
+        lod_mesh.vertex_groups.new(name="Root")
+        lod_mesh.vertex_groups.new(name="R_Hand")
+
+        try:
+            import tempfile
+
+            from io_bcry_exporter.exporter import dae_geometry
+
+            with tempfile.TemporaryDirectory() as temp_dir:
+                config = SimpleNamespace(
+                    filepath=str(Path(temp_dir) / "hero17.dae"),
+                    apply_modifiers=False,
+                    merge_all_nodes=False,
+                    export_selected_nodes=False,
+                    custom_normals=False,
+                    use_f32_vertex_format=False,
+                    eight_weights_per_vertex=False,
+                    vcloth_pre_process=False,
+                    fix_weights=False,
+                    export_for_lumberyard=False,
+                    legacy_rc=False,
+                    make_layer=False,
+                    make_chrparams=True,
+                    chrparams_include="animations\\shared.chrparams",
+                    chrparams_anim_events="animations\\hero\\events.animevents",
+                    chrparams_tracks_databases="animations\\hero\\hits.dba\nanimations\\hero\\locomotion.dba",
+                    make_cdf=False,
+                    convert_textures=False,
+                    generate_materials=False,
+                    include_material_textures=False,
+                    save_dae=True,
+                    disable_rc=True,
+                    save_tiffs=False,
+                    run_in_profiler=False,
+                    is_animation_process=False,
+                    bcry_version="test",
+                    rc_path="",
+                )
+                dae_geometry.save(config)
+                chrparams = (Path(temp_dir) / "hero17.chrparams").read_text(
+                    encoding="utf-8"
+                )
+        finally:
+            bpy.data.collections.remove(root)
+
+        self.assertIn("<Lod>", chrparams)
+        self.assertIn('<JointList level="0">', chrparams)
+        self.assertIn('<Joint name="Root"/>', chrparams)
+        self.assertIn('<JointList level="1">', chrparams)
+        self.assertIn('<Joint name="R_Hand"/>', chrparams)
+        self.assertIn("<LimbIK_Definition>", chrparams)
+        self.assertIn('EndEffector="R_Hand"', chrparams)
+        self.assertIn('Handle="RgtArm01"', chrparams)
+        self.assertIn(
+            '<Animation name="$Include" path="animations/shared.chrparams"/>', chrparams
+        )
+        self.assertIn(
+            '$AnimEventDatabase" path="animations/hero/events.animevents"', chrparams
+        )
+        self.assertIn('$TracksDatabase" path="animations/hero/hits.dba"', chrparams)
+        self.assertIn(
+            '$TracksDatabase" path="animations/hero/locomotion.dba"', chrparams
+        )
+
+    def test_chrparams_import_roundtrips_ik_and_jointlists(self):
+        """t17b: import stores IK/JointLists; re-export writes them back."""
+        import json as _json
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            chrparams_path = Path(temp_dir) / "hero17.chrparams"
+            chrparams_path.write_text(
+                "<Params>"
+                "<IK_Definition>"
+                "<LimbIK_Definition>"
+                '<IK EndEffector="R_Hand" Handle="RgtArm01" Root="R_UpperArm" Solver="2BIK"/>'
+                "</LimbIK_Definition>"
+                "<Animation_Driven_IK_Targets>"
+                '<ADIKTarget Handle="RgtArm01" Target="R_Hand2Weapon_IKTarget" Weight="R_Hand2Weapon_IKBlend"/>'
+                "</Animation_Driven_IK_Targets>"
+                "</IK_Definition>"
+                "<Lod>"
+                '<JointList level="1"><Joint name="Root"/><Joint name="R_Hand"/></JointList>'
+                "</Lod>"
+                "<AnimationList>"
+                '<Animation name="$Include" path="shared.chrparams"/>'
+                '<Animation name="$AnimEventDatabase" path="ev.animevents"/>'
+                '<Animation name="$TracksDatabase" path="hits.dba"/>'
+                "</AnimationList>"
+                "</Params>",
+                encoding="utf-8",
+            )
+            metadata = importer._read_chrparams_metadata(chrparams_path)
+            self.assertEqual(len(metadata["limb_ik"]), 1)
+            self.assertEqual(metadata["limb_ik"][0]["Handle"], "RgtArm01")
+            self.assertEqual(metadata["joint_levels"], [(1, ["Root", "R_Hand"])])
+            self.assertEqual(metadata["includes"], ["shared.chrparams"])
+            self.assertEqual(metadata["anim_events"], "ev.animevents")
+            self.assertEqual(metadata["tracks_databases"], ["hits.dba"])
+            self.assertEqual(len(metadata["adik_targets"]), 1)
+
+            # A broken file never blocks the import.
+            broken = Path(temp_dir) / "broken.chrparams"
+            broken.write_text("<Params><IK>", encoding="utf-8")
+            empty = importer._read_chrparams_metadata(broken)
+            self.assertFalse(empty["limb_ik"])
+
+            # Round trip through the stored JSON on an armature.
+            data = bpy.data.armatures.new("t17b_rig")
+            armature = bpy.data.objects.new("t17b_rig", data)
+            bpy.context.scene.collection.objects.link(armature)
+            try:
+                importer._apply_chrparams_metadata(armature, chrparams_path)
+                stored = _json.loads(armature["bcry_chrparams_json"])
+                self.assertEqual(stored["limb_ik"][0]["Root"], "R_UpperArm")
+                self.assertEqual(stored["joint_levels"], [[1, ["Root", "R_Hand"]]])
+            finally:
+                bpy.data.objects.remove(armature)
+                bpy.data.armatures.remove(data)
+
+    def test_remove_forward_motion_pins_root_translation(self):
+        """t18: bake pins listed bones at frame-1 translation; rotations stay."""
+        from mathutils import Vector
+
+        from io_bcry_exporter.utils.armature import (
+            _remove_forward_motion_from_locations,
+        )
+
+        locations = [
+            {"root": Vector((0.0, 0.0, 0.0)), "hand": Vector((1.0, 1.0, 1.0))},
+            {"root": Vector((0.0, 3.0, 0.0)), "hand": Vector((2.0, 1.0, 1.0))},
+            {"root": Vector((0.0, 9.0, 0.0)), "hand": Vector((3.0, 1.0, 1.0))},
+        ]
+        _remove_forward_motion_from_locations(locations, ["root", "missing_bone"])
+        for frame in locations:
+            self.assertEqual(tuple(frame["root"]), (0.0, 0.0, 0.0))
+        # Unlisted bones keep travelling.
+        self.assertEqual(tuple(locations[-1]["hand"]), (3.0, 1.0, 1.0))
+
+    def test_remove_forward_motion_off_keeps_animation(self):
+        """t18b: without the setting the bake is unchanged."""
+        from types import SimpleNamespace as _NS
+
+        from io_bcry_exporter.utils.armature import remove_forward_motion_bones
+
+        off = _NS(remove_forward_motion=False, forward_motion_bones="")
+        self.assertEqual(remove_forward_motion_bones(off), [])
+        on = _NS(
+            remove_forward_motion=True,
+            forward_motion_bones="custom_root\nroot",
+        )
+        names = remove_forward_motion_bones(on)
+        self.assertIn("custom_root", names)
+        self.assertIn("root", names)
+        self.assertEqual(names.count("root"), 1)
 
 
 def main():

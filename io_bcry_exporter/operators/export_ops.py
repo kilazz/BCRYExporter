@@ -650,6 +650,26 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         description="Create a base CHRPARAMS file for character animations.",
         default=False,
     )
+    chrparams_include: StringProperty(
+        name="CHRPARAMS Include",
+        description="Extra .chrparams files included via $Include, one per line.",
+        default="",
+    )
+    chrparams_anim_events: StringProperty(
+        name="CHRPARAMS Anim Events",
+        description="Animation events database (.animevents) for $AnimEventDatabase.",
+        default="",
+    )
+    chrparams_tracks_databases: StringProperty(
+        name="CHRPARAMS Tracks Databases",
+        description="Tracks database files (.dba) for $TracksDatabase, one per line.",
+        default="",
+    )
+    remove_forward_motion: BoolProperty(
+        name="Remove Forward Motion",
+        description="Pin root/pelvis bones in place so animations do not travel forward.",
+        default=False,
+    )
     make_cdf: BoolProperty(
         name="Make CDF File",
         description="Create a base CDF file for character attachments.",
@@ -721,6 +741,10 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
                 "include_material_textures",
                 "convert_textures",
                 "make_chrparams",
+                "chrparams_include",
+                "chrparams_anim_events",
+                "chrparams_tracks_databases",
+                "remove_forward_motion",
                 "make_cdf",
                 "fix_weights",
                 "export_for_lumberyard",
@@ -784,6 +808,10 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
             Configuration.include_material_textures = self.include_material_textures
             Configuration.convert_textures = self.convert_textures
             Configuration.make_chrparams = self.make_chrparams
+            Configuration.chrparams_include = self.chrparams_include
+            Configuration.chrparams_anim_events = self.chrparams_anim_events
+            Configuration.chrparams_tracks_databases = self.chrparams_tracks_databases
+            Configuration.remove_forward_motion = self.remove_forward_motion
             Configuration.make_cdf = self.make_cdf
             Configuration.fix_weights = self.fix_weights
             Configuration.export_for_lumberyard = self.export_for_lumberyard
@@ -845,6 +873,14 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         )
         self.convert_textures = Configuration.convert_textures
         self.make_chrparams = Configuration.make_chrparams
+        self.chrparams_include = getattr(Configuration, "chrparams_include", "")
+        self.chrparams_anim_events = getattr(Configuration, "chrparams_anim_events", "")
+        self.chrparams_tracks_databases = getattr(
+            Configuration, "chrparams_tracks_databases", ""
+        )
+        self.remove_forward_motion = getattr(
+            Configuration, "remove_forward_motion", False
+        )
         self.make_cdf = Configuration.make_cdf
         self.fix_weights = Configuration.fix_weights
         self.export_for_lumberyard = Configuration.export_for_lumberyard
@@ -888,7 +924,11 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="Character", icon="ARMATURE_DATA")
         box.prop(self, "make_chrparams")
+        box.prop(self, "chrparams_include")
+        box.prop(self, "chrparams_anim_events")
+        box.prop(self, "chrparams_tracks_databases")
         box.prop(self, "make_cdf")
+        box.prop(self, "remove_forward_motion")
 
         box = col.box()
         box.label(text="Corrective", icon="BRUSH_DATA")
@@ -983,6 +1023,10 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 "save_tiffs",
                 "legacy_rc",
                 "make_chrparams",
+                "chrparams_include",
+                "chrparams_anim_events",
+                "chrparams_tracks_databases",
+                "remove_forward_motion",
                 "make_cdf",
             )
             for attribute in attributes:
@@ -1157,6 +1201,26 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         description="Create a base CHRPARAMS file for character animations.",
         default=False,
     )
+    chrparams_include: StringProperty(
+        name="CHRPARAMS Include",
+        description="Extra .chrparams files included via $Include, one per line.",
+        default="",
+    )
+    chrparams_anim_events: StringProperty(
+        name="CHRPARAMS Anim Events",
+        description="Animation events database (.animevents) for $AnimEventDatabase.",
+        default="",
+    )
+    chrparams_tracks_databases: StringProperty(
+        name="CHRPARAMS Tracks Databases",
+        description="Tracks database files (.dba) for $TracksDatabase, one per line.",
+        default="",
+    )
+    remove_forward_motion: BoolProperty(
+        name="Remove Forward Motion",
+        description="Pin root/pelvis bones in place so animations do not travel forward.",
+        default=False,
+    )
     make_cdf: BoolProperty(
         name="Make CDF File",
         description="Create a base CDF file for character attachments.",
@@ -1221,6 +1285,10 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
                 "include_material_textures",
                 "convert_textures",
                 "make_chrparams",
+                "chrparams_include",
+                "chrparams_anim_events",
+                "chrparams_tracks_databases",
+                "remove_forward_motion",
                 "make_cdf",
                 "fix_weights",
                 "export_for_lumberyard",
@@ -1276,6 +1344,10 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
             Configuration.include_material_textures = self.include_material_textures
             Configuration.convert_textures = self.convert_textures
             Configuration.make_chrparams = self.make_chrparams
+            Configuration.chrparams_include = self.chrparams_include
+            Configuration.chrparams_anim_events = self.chrparams_anim_events
+            Configuration.chrparams_tracks_databases = self.chrparams_tracks_databases
+            Configuration.remove_forward_motion = self.remove_forward_motion
             Configuration.make_cdf = self.make_cdf
             Configuration.fix_weights = self.fix_weights
             Configuration.export_for_lumberyard = self.export_for_lumberyard
@@ -1333,6 +1405,14 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         )
         self.convert_textures = Configuration.convert_textures
         self.make_chrparams = Configuration.make_chrparams
+        self.chrparams_include = getattr(Configuration, "chrparams_include", "")
+        self.chrparams_anim_events = getattr(Configuration, "chrparams_anim_events", "")
+        self.chrparams_tracks_databases = getattr(
+            Configuration, "chrparams_tracks_databases", ""
+        )
+        self.remove_forward_motion = getattr(
+            Configuration, "remove_forward_motion", False
+        )
         self.make_cdf = Configuration.make_cdf
         self.fix_weights = Configuration.fix_weights
         self.export_for_lumberyard = Configuration.export_for_lumberyard
@@ -1369,7 +1449,11 @@ class BCRY_OT_quick_export(bpy.types.Operator, ExportHelper):
         box = col.box()
         box.label(text="Character", icon="ARMATURE_DATA")
         box.prop(self, "make_chrparams")
+        box.prop(self, "chrparams_include")
+        box.prop(self, "chrparams_anim_events")
+        box.prop(self, "chrparams_tracks_databases")
         box.prop(self, "make_cdf")
+        box.prop(self, "remove_forward_motion")
 
         box = col.box()
         box.label(text="Corrective", icon="BRUSH_DATA")
