@@ -137,7 +137,7 @@ class CryToolsTests(unittest.TestCase):
 
             def shape_key_add(self, name, from_mix=False):
                 key = real_shape_key_add(name=name, from_mix=from_mix)
-                if name == source.name:
+                if name == source2.name:
                     raise injected
                 return key
 
@@ -147,7 +147,7 @@ class CryToolsTests(unittest.TestCase):
         base_proxy = BaseProxy(base)
 
         class FakeOperator:
-            remove_source = False
+            remove_source = True
 
             def report(self, level, message):
                 pass
@@ -168,6 +168,8 @@ class CryToolsTests(unittest.TestCase):
             self.assertIsNotNone(key)
             for key_vertex, original in zip(key.data, original_coordinates):
                 self.assertEqual(key_vertex.co, original)
+        self.assertIn(source.name, bpy.data.objects)
+        self.assertIn(source2.name, bpy.data.objects)
         self.assertEqual(getattr(injected, "__notes__", []), [])
 
     def test_bake_morphs_exception_removes_created_data_only(self):

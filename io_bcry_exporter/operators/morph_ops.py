@@ -342,6 +342,7 @@ class BCRY_OT_extract_morph(bpy.types.Operator):
             inverse = base.matrix_world.inverted_safe()
             depsgraph = context.evaluated_depsgraph_get()
             added = 0
+            sources_to_remove = []
             for source in sources:
                 source_data = source.data
                 if source.modifiers or source_data.shape_keys is not None:
@@ -366,7 +367,9 @@ class BCRY_OT_extract_morph(bpy.types.Operator):
                 existing_names.add(key.name)
                 added += 1
                 if self.remove_source:
-                    bpy.data.objects.remove(source, do_unlink=True)
+                    sources_to_remove.append(source)
+            for source in sources_to_remove:
+                bpy.data.objects.remove(source, do_unlink=True)
         except BaseException as exception:  # noqa: BLE001 - preserve original
             restoration_errors = []
             current_keys = base.data.shape_keys
