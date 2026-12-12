@@ -713,9 +713,11 @@ def _find_linked_texture(material, channel):
             if source.type == "TEX_IMAGE" and is_valid_image(source.image):
                 return source.image
             # Imported CryEngine specular maps reach Roughness through
-            # RGBToBW -> Invert -> Math; walk that chain back to the image.
+            # RGBToBW -> Math...; detail-gloss also feeds Roughness (via
+            # SeparateColor), so prefer a chain through RGBToBW. Walk
+            # that chain back to the image.
             if channel == "specular" and input_socket.name == "Roughness":
-                image = _trace_specular_image(source)
+                image = _trace_specular_image(source, prefer_rgbtobw=True)
                 if image is not None:
                     return image
             if source.type == "NORMAL_MAP" and source.inputs.get("Color"):
@@ -727,9 +729,18 @@ def _find_linked_texture(material, channel):
     return None
 
 
-def _trace_specular_image(node, _depth=0):
-    """Walk a Roughness driver chain back to its source image, if any."""
-    if _depth > 8 or node is None:
+def _trace_specular_image(node, _depth=0, prefer_rgbtobw=False):
+    """Walk a Roughness driver chain back to its source image, if any.
+
+    With prefer_rgbtobw, only chains passing an RGBToBW node count as
+    specular (the importer feeds the specular map that way, while the
+    detail-gloss term feeds Roughness through a SeparateColor node
+    that sits nearer the output). Without it, the first image found
+    walking the chain wins.
+    """
+    if prefer_rgbtobw:
+        return _trace_image_via_rgbtobw(node)
+    if _depth > 10 or node is None:
         return None
     node_type = getattr(node, "type", "")
     if node_type == "TEX_IMAGE":
@@ -742,6 +753,36 @@ def _trace_specular_image(node, _depth=0):
         links = getattr(socket, "links", None)
         if links:
             image = _trace_specular_image(links[0].from_node, _depth + 1)
+            if image is not None:
+                return image
+    return None
+
+
+def _trace_image_via_rgbtobw(node, _depth=0):
+    """Find an image reached through an RGBToBW node in this chain."""
+    if _depth > 12 or node is None:
+        return None
+    node_type = getattr(node, "type", "")
+    if node_type == "TEX_IMAGE":
+        image = getattr(node, "image", None)
+        return image if is_valid_image(image) else None
+    if node_type == "SEPARATE_COLOR":
+        # Detail terms enter via SeparateColor; never specular.
+        return None
+    inputs = getattr(node, "inputs", None)
+    if inputs is None:
+        return None
+    for socket in inputs:
+        links = getattr(socket, "links", None)
+        if not links:
+            continue
+        source = links[0].from_node
+        if source.type == "RGBTOBW":
+            image = _trace_specular_image(source)
+            if image is not None:
+                return image
+        else:
+            image = _trace_image_via_rgbtobw(source, _depth + 1)
             if image is not None:
                 return image
     return None

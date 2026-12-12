@@ -279,7 +279,14 @@ def _create_blender_material(definition, mtl_path, search_roots):
     node_tree.links.new(shader.outputs["BSDF"], output.inputs["Surface"])
     _set_node_input(shader, ("Base Color",), (*definition["diffuse"], 1.0))
     _set_node_input(shader, ("Alpha",), definition["opacity"])
-    roughness = math.sqrt(2.0 / (max(definition["shininess"], 0.0) + 2.0))
+    # CryEngine Shininess IS smoothness on a 0..255 scale
+    # (MaterialHelpers -> m_Smoothness -> MatSpecColor.w, and
+    # GlossToSpecExp255 = gloss * 255 in the shader). Principled
+    # Roughness is its inverse: 1 - Shininess/255. The old
+    # sqrt(2/(n+2)) Phong heuristic made Shininess 160 read as
+    # Roughness 0.11 instead of 0.37.
+    smoothness = min(max(definition["shininess"], 0.0), 255.0) / 255.0
+    roughness = 1.0 - smoothness
     _set_node_input(shader, ("Roughness",), min(max(roughness, 0.0), 1.0))
     _set_node_input(
         shader, ("Emission Color", "Emission"), (*definition["emissive"], 1.0)
@@ -298,9 +305,29 @@ def _create_blender_material(definition, mtl_path, search_roots):
         emissive_color = tuple(definition["diffuse"])
     if has_emissive_texture or any(emissive_color):
         _set_node_input(shader, ("Emission Color", "Emission"), (*emissive_color, 1.0))
-    if has_emissive_texture or any(emissive_color) or glow_amount > 0.0:
-        strength = glow_amount if glow_amount > 0.0 else 1.0
-        if has_emissive_texture and glow_amount <= 0.0:
+    # Only emit when there is something to emit: a visible emissive
+    # color, an emissive texture, or glow with a diffuse tint to use.
+    # (glass has GlowAmount=1 but an essentially black Emissive color;
+    # the old code computed strength 32 with a black color.)
+    can_emit = (
+        has_emissive_texture
+        or any(component > 1e-4 for component in emissive_color)
+        or (
+            glow_amount > 0.0
+            and any(component > 1e-4 for component in definition["diffuse"])
+        )
+    )
+    if can_emit:
+        if glow_amount > 0.0 and (
+            has_emissive_texture
+            or any(component > 1e-4 for component in emissive_color)
+        ):
+            # CryEngine 5.7 migrates legacy GlowAmount to Emittance with
+            # a = pow(glow * 2, 2) * 10 (MaterialHelpers.cpp). Principled
+            # Emission Strength is linear, so apply the same scale
+            # (with a sane clamp) instead of the raw glow value.
+            strength = min(max((glow_amount * 2.0) ** 2 * 10.0, 0.0), 32.0)
+        else:
             strength = 1.0
         _set_node_input(shader, ("Emission Strength",), strength)
     if definition["opacity"] < 1.0 or any(
@@ -401,10 +428,17 @@ def _create_blender_material(definition, mtl_path, search_roots):
             if emission_socket is not None:
                 node_tree.links.new(color_output, emission_socket)
         elif normalized_map in ("heightmap", "height"):
-            bump_node = node_tree.nodes.new("ShaderNodeBump")
-            bump_node.location = (-150, 300 - index * 130)
-            node_tree.links.new(color_output, bump_node.inputs["Height"])
-            height_bump_nodes.append(bump_node)
+            # CryEngine Illum uses Heightmap only for parallax (POM/SPM/
+            # OBM UV offsets), never as a normal perturbation. Blender
+            # Principled has no POM, so keep the texture as a labelled
+            # node instead of faking it with a Bump in the normal chain
+            # (which double-lit the surface). A Displacement node is
+            # added below, unconnected, for users who want real relief.
+            texture_node.label = (
+                f"{map_name} ({texture_path.name})"
+                " [parallax only in CryEngine - not a bump]"
+            )
+            height_bump_nodes.append(texture_node)
         elif normalized_map == "custom" or normalized_map.endswith("custom"):
             custom_texture_nodes.append((map_name, texture_node))
         else:
@@ -503,26 +537,61 @@ def _create_blender_material(definition, mtl_path, search_roots):
         node_tree.links.new(detail_color, bump.inputs["Height"])
         detail_normal_nodes.append(bump)
 
-    # Specular (gloss) map: bright areas are glossier (lower roughness)
-    # and reflect stronger. Drive Roughness by inverting the map around
-    # the material base roughness, and feed Specular IOR Level with the
-    # grayscale spec value scaled by the CryEngine Specular tint.
+    # Specular map: CryEngine multiplies BOTH the reflectance color
+    # and the smoothness by the specular texture
+    # (cSpecularMap = MatSpecColor * specTex; smoothness *= specTex.alpha,
+    # and spec maps are effectively grayscale). So:
+    #   Specular IOR Level = tint_gray * spec_gray
+    #   Roughness = 1 - base_smoothness * spec_gray
+    # (the old code used Roughness = base_rough * (1 - spec), which
+    # matches neither: dark areas must go fully rough, bright areas
+    # keep the base roughness.)
     if specular_nodes:
-        base_rough = min(max(roughness, 0.0), 1.0)
+        base_smooth = min(max(1.0 - roughness, 0.0), 1.0)
         spec_color, _spec_node = specular_nodes[0]
         gray = node_tree.nodes.new("ShaderNodeRGBToBW")
         gray.location = (-300, -700)
         node_tree.links.new(spec_color, gray.inputs["Color"])
-        invert = node_tree.nodes.new("ShaderNodeInvert")
-        invert.location = (-150, -700)
-        node_tree.links.new(gray.outputs["Val"], invert.inputs["Color"])
-        # Roughness = base_rough * inverted_spec (glossy where spec is bright)
-        math_node = node_tree.nodes.new("ShaderNodeMath")
-        math_node.operation = "MULTIPLY"
-        math_node.location = (0, -700)
-        math_node.inputs[0].default_value = base_rough
-        node_tree.links.new(invert.outputs["Color"], math_node.inputs[1])
-        node_tree.links.new(math_node.outputs["Value"], shader.inputs["Roughness"])
+        # smoothness' = base_smooth * spec
+        smooth_mul = node_tree.nodes.new("ShaderNodeMath")
+        smooth_mul.operation = "MULTIPLY"
+        smooth_mul.location = (-150, -700)
+        smooth_mul.inputs[1].default_value = base_smooth
+        node_tree.links.new(gray.outputs["Val"], smooth_mul.inputs[0])
+        rough_sub = node_tree.nodes.new("ShaderNodeMath")
+        rough_sub.operation = "SUBTRACT"
+        rough_sub.location = (0, -700)
+        rough_sub.inputs[0].default_value = 1.0
+        node_tree.links.new(smooth_mul.outputs["Value"], rough_sub.inputs[1])
+        # Detail gloss (if any) already rewired Roughness above; chain
+        # after it instead of replacing: keep the previous driver.
+        if shader.inputs["Roughness"].links:
+            prev = shader.inputs["Roughness"].links[0].from_node
+            prev_factor = node_tree.nodes.new("ShaderNodeMath")
+            prev_factor.operation = "MULTIPLY"
+            prev_factor.location = (-150, -900)
+            node_tree.links.new(prev.outputs[0], prev_factor.inputs[0])
+            # detail factor was (1 - gloss_add); combined roughness is
+            # 1 - smoothness' * detail_factor ... approximated by
+            # multiplying the two roughness drivers is wrong, so instead
+            # apply spec first: Roughness = prev * rough_sub / base_rough
+            # when base_rough > 0. Simpler and safe: if a detail-gloss
+            # driver exists, multiply its output by (rough_sub/base).
+            if roughness > 1e-6:
+                ratio = node_tree.nodes.new("ShaderNodeMath")
+                ratio.operation = "DIVIDE"
+                ratio.location = (-300, -900)
+                ratio.inputs[1].default_value = roughness
+                node_tree.links.new(rough_sub.outputs["Value"], ratio.inputs[0])
+                node_tree.links.new(ratio.outputs["Value"], prev_factor.inputs[1])
+                for link in list(shader.inputs["Roughness"].links):
+                    node_tree.links.remove(link)
+                node_tree.links.new(
+                    prev_factor.outputs["Value"], shader.inputs["Roughness"]
+                )
+            # else: keep the existing detail-gloss driver as-is.
+        else:
+            node_tree.links.new(rough_sub.outputs["Value"], shader.inputs["Roughness"])
         spec_tint = definition.get("specular") or (1.0, 1.0, 1.0)
         tint_gray = max(spec_tint) if spec_tint else 1.0
         scale = node_tree.nodes.new("ShaderNodeMath")
@@ -546,23 +615,39 @@ def _create_blender_material(definition, mtl_path, search_roots):
             " [CryEngine only - not connected in Blender]"
         )
 
-    # Compose normals: base normal map first, then height bump, then
-    # detail bump. Each Bump node takes the previous normal as input, so
-    # no layer overwrites another (the old code linked every source
-    # straight to the shader and the last one silently won).
+    # Compose normals: base normal map first, then the detail bump.
+    # Each Bump node takes the previous normal as input, so no layer
+    # overwrites another (the old code linked every source straight to
+    # the shader and the last one silently won). Heightmap is NOT part
+    # of this chain: CryEngine uses it for parallax only.
     normal_input = None
     if normal_map_nodes:
         normal_input = normal_map_nodes[0].outputs["Normal"]
-    for bump_node in height_bump_nodes:
-        if normal_input is not None:
-            node_tree.links.new(normal_input, bump_node.inputs["Normal"])
-        normal_input = bump_node.outputs["Normal"]
     for bump_node in detail_normal_nodes:
         if normal_input is not None:
             node_tree.links.new(normal_input, bump_node.inputs["Normal"])
         normal_input = bump_node.outputs["Normal"]
     if normal_input is not None:
         node_tree.links.new(normal_input, shader.inputs["Normal"])
+
+    # Optional real relief from the Heightmap: a Displacement node fed
+    # by the height texture, left unconnected (Blender needs an output
+    # Displacement socket + adaptive subdivision to use it). Labelled so
+    # users can wire it themselves; default scale 0 = no-op if wired.
+    for height_node in height_bump_nodes:
+        displacement = node_tree.nodes.new("ShaderNodeDisplacement")
+        displacement.location = (-150, -1350)
+        displacement.label = "Heightmap (optional relief, not connected)"
+        try:
+            displacement.inputs["Scale"].default_value = 0.0
+        except (KeyError, IndexError, AttributeError):
+            LOGGER.debug("Displacement node has no Scale input in this Blender")
+        # The height value lives in the texture alpha (RGB is white in
+        # CryEngine displacement maps); Color would give a flat field.
+        height_socket = height_node.outputs.get("Alpha")
+        if height_socket is None:
+            height_socket = height_node.outputs["Color"]
+        node_tree.links.new(height_socket, displacement.inputs["Height"])
     return material
 
 

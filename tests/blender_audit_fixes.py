@@ -16138,16 +16138,15 @@ class AuditFixTests(unittest.TestCase):
         )
         # Roughness is driven by the specular map chain, not a constant.
         self.assertTrue(shader.inputs["Roughness"].links)
-        # Normal chain composes: shader <- Bump(detail) <- Bump(height) <- NormalMap
+        # Normal chain composes: shader <- Bump(detail) <- NormalMap.
+        # Heightmap is parallax-only in CryEngine and must NOT appear
+        # in the normal chain (see test_t06).
         normal_link = shader.inputs["Normal"].links[0]
         self.assertEqual(normal_link.from_node.type, "BUMP")
         detail_bump = normal_link.from_node
         self.assertTrue(detail_bump.inputs["Normal"].links)
-        height_bump = detail_bump.inputs["Normal"].links[0].from_node
-        self.assertEqual(height_bump.type, "BUMP")
-        self.assertTrue(height_bump.inputs["Normal"].links)
         self.assertEqual(
-            height_bump.inputs["Normal"].links[0].from_node.type, "NORMAL_MAP"
+            detail_bump.inputs["Normal"].links[0].from_node.type, "NORMAL_MAP"
         )
         # Detail bump strength follows DetailBumpScale.
         self.assertAlmostEqual(detail_bump.inputs["Strength"].default_value, 0.8)
@@ -16183,8 +16182,8 @@ class AuditFixTests(unittest.TestCase):
         for node in customs:
             self.assertIn("CryEngine only", node.label)
             self.assertFalse(node.outputs["Color"].links)
-        # Glow without emissive color uses the diffuse tint * GlowAmount.
-        self.assertAlmostEqual(shader.inputs["Emission Strength"].default_value, 0.2)
+        # Glow 0.2 uses the CE migration scale (0.2*2)^2*10 = 1.6.
+        self.assertAlmostEqual(shader.inputs["Emission Strength"].default_value, 1.6)
         # Export finds the specular and normal images through the chains.
         self.assertEqual(get_specular_texture(material).name, "body_spec")
         self.assertEqual(get_normal_texture(material).name, "body_ddna_blender_normal")
@@ -16286,6 +16285,103 @@ class AuditFixTests(unittest.TestCase):
         self.assertFalse(detail_nodes[0].outputs["Color"].links)
         for image in list(bpy.data.images):
             if "_collar" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(material)
+
+    def test_t06_specular_height_glow_and_smoothness_wiring(self):
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        # nanosuit "body" + "glow" + "glass" shapes, combined.
+        definition = {
+            "name": "RestTest",
+            "diffuse": (1.0, 1.0, 1.0),
+            "specular": (0.35, 0.35, 0.35),
+            "emissive": (0.0, 0.0, 0.0),
+            "opacity": 1.0,
+            "shininess": 160.0,
+            "shader": "Illum",
+            "attributes": {"StringGenMask": "%DETAIL_MAPPING%NORMAL_MAP%SPECULAR_MAP%"},
+            "glow_amount": 0.2,
+            "public_params": {
+                "DetailDiffuseScale": "0.2",
+                "DetailBumpScale": "0.8",
+                "DetailGlossScale": "0.2",
+            },
+            "texture_mods": {},
+            "textures": [
+                ("Diffuse", "diff.tif"),
+                ("Bumpmap", "body_ddna.tif"),
+                ("Specular", "body_spec.tif"),
+                ("Detail", "detail.tif"),
+                ("Heightmap", "body_displ.tif"),
+            ],
+        }
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_rest", width=4, height=4, alpha=True
+            )
+
+        def fake_load_normal(texture_path):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_rest_blender_normal",
+                width=4,
+                height=4,
+                alpha=True,
+            )
+
+        original_load = importer._load_material_image
+        original_normal = importer._load_normal_map_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._load_normal_map_image = fake_load_normal
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+        finally:
+            importer._load_material_image = original_load
+            importer._load_normal_map_image = original_normal
+            importer._resolve_material_texture = original_resolve
+
+        shader = next(
+            n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"
+        )
+        # Base smoothness is linear: 1 - 160/255 = 0.373 (not sqrt law).
+        self.assertAlmostEqual(
+            1.0 - shader.inputs["Roughness"].default_value, 160.0 / 255.0, places=3
+        )
+        # Glow 0.2 uses the CE migration scale: (0.2*2)^2*10 = 1.6.
+        self.assertAlmostEqual(
+            shader.inputs["Emission Strength"].default_value, 1.6, places=3
+        )
+        # Heightmap is NOT in the normal chain anymore (parallax only).
+        normal_src = shader.inputs["Normal"].links[0].from_node
+        chain_types = []
+        cur = normal_src
+        while cur is not None:
+            chain_types.append(cur.type)
+            nxt = None
+            sock = cur.inputs.get("Normal") if hasattr(cur.inputs, "get") else None
+            if sock is not None and sock.links:
+                nxt = sock.links[0].from_node
+            cur = nxt
+        self.assertEqual(chain_types[0], "BUMP")  # detail bump on top
+        self.assertIn("NORMAL_MAP", chain_types)
+        # Heightmap feeds an (unconnected) Displacement node, from Alpha.
+        displacements = [
+            n for n in material.node_tree.nodes if n.type == "DISPLACEMENT"
+        ]
+        self.assertEqual(len(displacements), 1)
+        self.assertTrue(displacements[0].inputs["Height"].links)
+        self.assertEqual(
+            displacements[0].inputs["Height"].links[0].from_socket.name, "Alpha"
+        )
+        # Specular drives Specular IOR Level via grayscale * tint.
+        self.assertTrue(shader.inputs["Specular IOR Level"].links)
+        for image in list(bpy.data.images):
+            if "_rest" in image.name:
                 bpy.data.images.remove(image)
         bpy.data.materials.remove(material)
 
