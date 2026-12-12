@@ -572,11 +572,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         )
 
         technique.appendChild(properties)
-
-        if node.name[:6] == "_joint":
-            # Joint helpers can be processed if necessary
-            pass
-
         extra.appendChild(technique)
         extra.appendChild(self._create_xsi_profile(node))
 

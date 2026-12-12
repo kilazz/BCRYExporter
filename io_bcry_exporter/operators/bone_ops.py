@@ -1430,8 +1430,12 @@ def _find_source_chr(armature, explicit_path=""):
 
         if Configuration.game_dir:
             roots.append(Path(Configuration.game_dir).expanduser().resolve())
-    except (ImportError, OSError, ValueError, TypeError):
-        pass
+    except (ImportError, OSError, ValueError, TypeError) as config_error:
+        bcPrint(
+            f"Could not read game directory while searching for {name!r}: "
+            f"{config_error}",
+            "warning",
+        )
 
     for root in roots:
         if not root.is_dir():

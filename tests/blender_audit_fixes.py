@@ -8764,6 +8764,67 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertEqual(calls, ["wait", "kill", "wait"])
 
+    def test_j44_chr_lookup_logs_game_dir_failure(self):
+        from io_bcry_exporter.core import config as _config44
+        from io_bcry_exporter.operators import bone_ops as _bone44
+
+        armature = self._armature("ChrLookup44")
+        messages = []
+        original_print = _bone44.bcPrint
+        _bone44.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        original_game_dir = _config44.Configuration.game_dir
+
+        class ExplodingPath:
+            def __fspath__(self):
+                raise OSError("home unavailable")
+
+        _config44.Configuration.game_dir = ExplodingPath()
+        try:
+            found = _bone44._find_source_chr(armature)
+        finally:
+            _config44.Configuration.game_dir = original_game_dir
+            _bone44.bcPrint = original_print
+        self.assertIsNone(found)
+        self.assertTrue(
+            any("Could not read game directory" in msg for msg, _l in messages),
+            messages,
+        )
+
+    def test_j45_error_popup_failure_is_logged_at_debug(self):
+        from io_bcry_exporter.operators import export_ops as _export45
+
+        class FakeReportOperator:
+            def report(self, types, message):
+                pass
+
+        messages = []
+        original_print = _export45.bcPrint
+        _export45.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+
+        class FailingBcryOps:
+            @staticmethod
+            def display_error(*args, **kwargs):
+                raise RuntimeError("no window")
+
+        real_ops_bcry = _export45.bpy.ops.bcry
+        try:
+            _export45.bpy.ops.bcry = FailingBcryOps  # type: ignore[assignment]
+            _export45._report_operator_error(FakeReportOperator(), "boom")
+        finally:
+            _export45.bpy.ops.bcry = real_ops_bcry  # type: ignore[assignment]
+            _export45.bcPrint = original_print
+        self.assertTrue(
+            any(
+                "Could not show error popup" in msg and level == "debug"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

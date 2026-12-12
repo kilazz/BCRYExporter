@@ -31,8 +31,8 @@ def _report_operator_error(operator, message):
     operator.report({"ERROR"}, message)
     try:
         bpy.ops.bcry.display_error("INVOKE_DEFAULT", message=message)
-    except RuntimeError:
-        pass
+    except RuntimeError as popup_error:
+        bcPrint(f"Could not show error popup: {popup_error}", "debug")
 
 
 def _report_operator_cancelled(operator, message):
