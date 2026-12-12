@@ -8632,6 +8632,22 @@ class AuditFixTests(unittest.TestCase):
                 self.assertTrue((Path(temp_dir) / name).exists(), name)
             self.assertEqual(output.read_bytes(), b"original")
 
+    def test_b27_scene_frame_rate_is_inside_asset_header(self):
+        from io_bcry_exporter.exporter import dae_base
+
+        exporter = dae_base.CrytekDaeExporterBase(
+            SimpleNamespace(bcry_version="test", merge_all_nodes=False)
+        )
+        root = exporter._doc.createElement("collada")
+        exporter._doc.appendChild(root)
+        exporter._create_file_header(root)
+        assets = root.getElementsByTagName("asset")
+        self.assertEqual(len(assets), 1)
+        frame_rates = assets[0].getElementsByTagName("scene_frame_rate")
+        self.assertEqual(len(frame_rates), 1)
+        self.assertIs(frame_rates[0].parentNode, assets[0])
+        self.assertGreater(float(frame_rates[0].getAttribute("samples_per_second")), 0)
+
     def test_b27_collada_source_triangle_counts_and_strides(self):
         from xml.dom import minidom
 
