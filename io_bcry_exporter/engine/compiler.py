@@ -250,8 +250,8 @@ def _rename_pair_with_rollback(
             else:
                 try:
                     add_note(message)
-                except BaseException:  # noqa: BLE001,S110 - preserve original
-                    pass
+                except BaseException:  # noqa: BLE001 - preserve original
+                    bcPrint(message, "warning")
         raise
 
     for backup, _original in backups:

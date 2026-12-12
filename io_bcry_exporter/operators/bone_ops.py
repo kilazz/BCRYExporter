@@ -1363,12 +1363,32 @@ class BCRY_OT_clear_skeleton_physics(bpy.types.Operator):
             if original_mode != "OBJECT" and armature.name in bpy.data.objects:
                 context.view_layer.objects.active = armature
                 armature.select_set(True)
-                try:
-                    bpy.ops.object.mode_set(mode=original_mode)
-                except RuntimeError:
-                    pass
+                _restore_object_mode(original_mode)
                 context.view_layer.objects.active = active_to_restore
         return {"FINISHED"}
+
+
+def _restore_object_mode(mode):
+    """Restore an object mode, logging (not hiding) a failure."""
+    try:
+        bpy.ops.object.mode_set(mode=mode)
+    except RuntimeError as mode_error:
+        bcPrint(f"Could not restore mode {mode!r}: {mode_error}", "warning")
+        return False
+    return True
+
+
+def _align_bone_roll(bone, z_axis):
+    """Align edit-bone roll, logging (not hiding) a failure."""
+    try:
+        bone.align_roll(z_axis.normalized())
+    except (ValueError, TypeError) as align_error:
+        bcPrint(
+            f"Could not align roll for bone {bone.name!r}: {align_error}",
+            "warning",
+        )
+        return False
+    return True
 
 
 def _load_bone_orientations(armature):
@@ -1542,10 +1562,7 @@ def _apply_orientations(armature, orientations, preserve_length=True):
         axis.normalize()
         bone.tail = bone.head + axis * length
         if z_axis.length > 1e-5:
-            try:
-                bone.align_roll(z_axis.normalized())
-            except (ValueError, TypeError):
-                pass
+            _align_bone_roll(bone, z_axis)
         restored += 1
 
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -1575,10 +1592,7 @@ def _apply_topology_orientations(armature):
         z_axis = bone.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
         bone.tail = bone.head + target * length
         if z_axis.length > 1e-5:
-            try:
-                bone.align_roll(z_axis.normalized())
-            except (ValueError, TypeError):
-                pass
+            _align_bone_roll(bone, z_axis)
         changed += 1
 
     bpy.ops.object.mode_set(mode="OBJECT")

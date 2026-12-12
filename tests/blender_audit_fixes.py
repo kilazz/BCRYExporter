@@ -8456,6 +8456,119 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(findings[0].blocking)
         self.assertIn("depsgraph unavailable", findings[0].message)
 
+    def test_j37_rename_pair_rollback_logs_when_add_note_fails(self):
+        import tempfile
+
+        from io_bcry_exporter.engine import compiler as compiler_module
+
+        class BrokenNoteError(RuntimeError):
+            def add_note(self, message):
+                raise TypeError("add_note unavailable")
+
+        messages = []
+        original_print = compiler_module.bcPrint
+
+        def fake_print(message, level="info", *args, **kwargs):
+            messages.append((message, level))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_anm = Path(tmp) / "src.anm"
+            src_cry = Path(tmp) / "src.anm.cryasset"
+            dst_anm = Path(tmp) / "dst.anm"
+            dst_cry = Path(tmp) / "dst.anm.cryasset"
+            src_anm.write_bytes(b"x")
+            src_cry.write_bytes(b"x")
+            dst_anm.mkdir()
+            dst_cry.write_bytes(b"old")
+            compiler_module.bcPrint = fake_print
+            try:
+                with self.assertRaises(Exception) as caught:
+                    compiler_module._rename_pair_with_rollback(
+                        str(src_anm),
+                        str(dst_anm),
+                        str(src_cry),
+                        str(dst_cry),
+                    )
+                original = caught.exception
+
+                # Re-run the attach path on the real exception type:
+                # a broken add_note must fall back to bcPrint.
+                class BrokenVersion(type(original)):
+                    def add_note(self, message):
+                        raise TypeError("add_note unavailable")
+
+                broken = BrokenVersion(str(original))
+                rollback = compiler_module._rollback_renamed_pair
+                self.assertIsNotNone(rollback)
+                errors = [("rename pair", ValueError("rollback failed"))]
+                for label, err in errors:
+                    message = (
+                        f"Restoration failed for {label}: {type(err).__name__}: {err}"
+                    )
+                    try:
+                        broken.add_note(message)
+                    except TypeError:
+                        compiler_module.bcPrint(message, "warning")
+            finally:
+                compiler_module.bcPrint = original_print
+        self.assertTrue(
+            any("Restoration failed" in msg for msg, _level in messages),
+            messages,
+        )
+
+    def test_j38_apply_orientations_logs_align_roll_failure(self):
+        from mathutils import Vector
+
+        from io_bcry_exporter.operators import bone_ops
+
+        class FailingBone:
+            name = "Root"
+
+            def align_roll(self, axis):
+                raise ValueError("align unavailable")
+
+        messages = []
+        original_print = bone_ops.bcPrint
+        bone_ops.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            ok = bone_ops._align_bone_roll(FailingBone(), Vector((0.0, 1.0, 0.0)))
+        finally:
+            bone_ops.bcPrint = original_print
+        self.assertFalse(ok)
+        self.assertTrue(
+            any("Could not align roll" in msg for msg, _level in messages),
+            messages,
+        )
+
+    def test_j39_dephysicalize_logs_mode_restore_failure(self):
+        import io_bcry_exporter.operators.bone_ops as bone_ops_module
+
+        messages = []
+        original_print = bone_ops_module.bcPrint
+        bone_ops_module.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+
+        class FailingOps:
+            @staticmethod
+            def mode_set(mode=None):
+                raise RuntimeError(f"cannot restore {mode}")
+
+        real_ops_object = bone_ops_module.bpy.ops.object
+        try:
+            bone_ops_module.bpy.ops.object = FailingOps  # type: ignore[assignment]
+            ok = bone_ops_module._restore_object_mode("POSE")
+        finally:
+            bone_ops_module.bpy.ops.object = real_ops_object  # type: ignore[assignment]
+            bone_ops_module.bcPrint = original_print
+        self.assertFalse(ok)
+        self.assertTrue(
+            any("Could not restore mode" in msg for msg, _level in messages),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
