@@ -8723,6 +8723,47 @@ class AuditFixTests(unittest.TestCase):
             getattr(original, "__notes__", []),
         )
 
+    def test_j43_rc_timeout_after_kill_failure_is_logged(self):
+        import subprocess as _subprocess43
+
+        from io_bcry_exporter.core import exceptions as _exc43
+        from io_bcry_exporter.engine import compiler as _compiler43
+
+        calls = []
+
+        class FakeProcess:
+            stdout = None
+            stderr = None
+            returncode = None
+
+            def kill(self):
+                calls.append("kill")
+
+            def wait(self, timeout=None):
+                calls.append("wait")
+                if len([c for c in calls if c == "wait"]) == 1:
+                    raise _subprocess43.TimeoutExpired(cmd="rc", timeout=timeout)
+                raise OSError("still running")
+
+        messages = []
+        original_print = _compiler43.bcPrint
+        _compiler43.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            with self.assertRaises(_exc43.BCryException):
+                _compiler43._wait_for_rc(FakeProcess(), "C:/tmp/test.dae", timeout=5)
+        finally:
+            _compiler43.bcPrint = original_print
+        self.assertTrue(
+            any(
+                "Could not confirm Resource Compiler exit" in msg
+                for msg, _l in messages
+            ),
+            messages,
+        )
+        self.assertEqual(calls, ["wait", "kill", "wait"])
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

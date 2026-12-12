@@ -729,8 +729,11 @@ class _TIFConverter:
                 if os.path.exists(tmp_image) and self.__tmp_dir in tmp_image:
                     bcPrint(f"Removing tmp image: {tmp_image!r}", "debug")
                     os.remove(tmp_image)
-            except OSError:
-                pass
+            except OSError as remove_error:
+                bcPrint(
+                    f"Could not remove tmp image {tmp_image!r}: {remove_error}",
+                    "warning",
+                )
 
         # The converter owns this directory, so remove leftovers too.
         shutil.rmtree(self.__tmp_dir, ignore_errors=True)
@@ -815,8 +818,12 @@ def _wait_for_rc(process, filepath, timeout=None):
             process.kill()
             try:
                 process.wait()
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+            except (OSError, subprocess.TimeoutExpired) as wait_error:
+                bcPrint(
+                    f"Could not confirm Resource Compiler exit after kill: "
+                    f"{wait_error}",
+                    "warning",
+                )
             raise exceptions.BCryException(
                 f"Resource Compiler timed out after {timeout}s for {filepath!r}."
             ) from error
@@ -836,8 +843,12 @@ def _wait_for_rc(process, filepath, timeout=None):
                 try:
                     if stream is not None:
                         stream.close()
-                except OSError:
-                    pass
+                except OSError as close_error:
+                    bcPrint(
+                        f"Could not close Resource Compiler output stream: "
+                        f"{close_error}",
+                        "debug",
+                    )
             output_tail = "\n".join(tails)
 
     if return_code != 0:
