@@ -14168,6 +14168,55 @@ class AuditFixTests(unittest.TestCase):
             for obj in created:
                 bpy.data.objects.remove(obj, do_unlink=True)
 
+    def test_bake_morphs_collection_and_no_animation(self):
+        base = self._mesh("Hero_LOD0")
+        base.shape_key_add(name="Basis")
+        key = base.shape_key_add(name="Smile")
+        key.data[0].co.x += 0.5
+        for obj in bpy.context.scene.objects:
+            obj.select_set(False)
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        created_collection = None
+        try:
+            result = bpy.ops.bcry.bake_morphs(
+                morph_filter="Smile", align_to_helpers=False
+            )
+            self.assertEqual(result, {"FINISHED"})
+            output = bpy.data.objects.get("Hero_LOD0_Smile")
+            self.assertIsNotNone(output)
+            # Bake writes a static target mesh: no keyframes are created,
+            # the source keys are untouched, and the m morph collection
+            # follows the documented default name.
+            action = output.animation_data.action if output.animation_data else None
+            self.assertIsNone(action)
+            self.assertEqual(
+                [item.name for item in base.data.shape_keys.key_blocks],
+                ["Basis", "Smile"],
+            )
+            self.assertIn("Morphs_Hero_LOD0", [c.name for c in output.users_collection])
+
+            # An explicit collection name is honored additionally.
+            result = bpy.ops.bcry.bake_morphs(
+                morph_filter="Smile",
+                collection_name="MyMorphs",
+                align_to_helpers=False,
+            )
+            self.assertEqual(result, {"FINISHED"})
+            created_collection = bpy.data.collections.get("MyMorphs")
+            self.assertIsNotNone(created_collection)
+            self.assertIn(output.name, created_collection.objects)
+        finally:
+            morphs_collection = bpy.data.collections.get("Morphs_Hero_LOD0")
+            if morphs_collection is not None:
+                bpy.data.collections.remove(morphs_collection)
+            if created_collection is not None:
+                bpy.data.collections.remove(created_collection)
+            for name in ("Hero_LOD0_Smile", "Hero_LOD0"):
+                obj = bpy.data.objects.get(name)
+                if obj is not None:
+                    bpy.data.objects.remove(obj, do_unlink=True)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
