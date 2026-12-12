@@ -321,36 +321,88 @@ class BCRY_OT_extract_morph(bpy.types.Operator):
         if base is None or base.type != "MESH" or not sources:
             self.report({"ERROR"}, "Select base mesh first, then morph meshes.")
             return {"CANCELLED"}
-        keys = _ensure_shape_keys(base)
-        existing_names = {key.name for key in keys.key_blocks}
-        inverse = base.matrix_world.inverted_safe()
-        depsgraph = context.evaluated_depsgraph_get()
-        added = 0
-        for source in sources:
-            source_data = source.data
-            if source.modifiers or source_data.shape_keys is not None:
-                evaluated = source.evaluated_get(depsgraph)
-                if evaluated is not None and evaluated.type == "MESH":
-                    source_data = evaluated.data
-            if len(source_data.vertices) != len(base.data.vertices):
-                self.report(
-                    {"WARNING"},
-                    f"Skipping '{source.name}': vertex count mismatch.",
-                )
-                continue
-            if source.name in existing_names:
-                self.report(
-                    {"WARNING"},
-                    f"Skipping '{source.name}': shape key already exists.",
-                )
-                continue
-            key = base.shape_key_add(name=source.name, from_mix=False)
-            for index, vertex in enumerate(source_data.vertices):
-                key.data[index].co = inverse @ (source.matrix_world @ vertex.co)
-            existing_names.add(key.name)
-            added += 1
-            if self.remove_source:
-                bpy.data.objects.remove(source, do_unlink=True)
+        original_shape_keys = base.data.shape_keys
+        original_key_names = (
+            {key.name for key in original_shape_keys.key_blocks}
+            if original_shape_keys is not None
+            else set()
+        )
+        original_key_coordinates = (
+            [
+                (key.name, [vertex.co.copy() for vertex in key.data])
+                for key in original_shape_keys.key_blocks
+            ]
+            if original_shape_keys is not None
+            else []
+        )
+
+        try:
+            keys = _ensure_shape_keys(base)
+            existing_names = {key.name for key in keys.key_blocks}
+            inverse = base.matrix_world.inverted_safe()
+            depsgraph = context.evaluated_depsgraph_get()
+            added = 0
+            for source in sources:
+                source_data = source.data
+                if source.modifiers or source_data.shape_keys is not None:
+                    evaluated = source.evaluated_get(depsgraph)
+                    if evaluated is not None and evaluated.type == "MESH":
+                        source_data = evaluated.data
+                if len(source_data.vertices) != len(base.data.vertices):
+                    self.report(
+                        {"WARNING"},
+                        f"Skipping '{source.name}': vertex count mismatch.",
+                    )
+                    continue
+                if source.name in existing_names:
+                    self.report(
+                        {"WARNING"},
+                        f"Skipping '{source.name}': shape key already exists.",
+                    )
+                    continue
+                key = base.shape_key_add(name=source.name, from_mix=False)
+                for index, vertex in enumerate(source_data.vertices):
+                    key.data[index].co = inverse @ (source.matrix_world @ vertex.co)
+                existing_names.add(key.name)
+                added += 1
+                if self.remove_source:
+                    bpy.data.objects.remove(source, do_unlink=True)
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            current_keys = base.data.shape_keys
+
+            def restore_original_keys():
+                if current_keys is None:
+                    return
+                for key_name, coordinates in original_key_coordinates:
+                    key = current_keys.key_blocks.get(key_name)
+                    if key is None:
+                        continue
+                    for key_vertex, original in zip(key.data, coordinates):
+                        key_vertex.co = original
+
+            def remove_created_keys():
+                if current_keys is None:
+                    return
+                for key in list(current_keys.key_blocks):
+                    if key.name in original_key_names:
+                        continue
+                    base.shape_key_remove(key)
+
+            _restore_step(
+                "restore original shape keys", restore_original_keys, restoration_errors
+            )
+            _restore_step(
+                "remove created shape keys", remove_created_keys, restoration_errors
+            )
+            _restore_step("update shape keys", base.data.update, restoration_errors)
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            self.report({"ERROR"}, rendered_message)
+            return {"CANCELLED"}
+
         self.report({"INFO"}, f"Added {added} shape key(s).")
         return {"FINISHED"}
 

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -94,6 +95,80 @@ class CryToolsTests(unittest.TestCase):
         result = bpy.ops.bcry.extract_morph("EXEC_DEFAULT", remove_source=False)
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Target"))
+
+    def test_extract_morph_exception_restores_shape_keys_and_created_keys(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        base = self._mesh()
+        base.shape_key_add(name="Basis", from_mix=False)
+        base.shape_key_add(name="Existing", from_mix=False)
+        original_keys = [
+            (key.name, [vertex.co.copy() for vertex in key.data])
+            for key in base.data.shape_keys.key_blocks
+        ]
+        source = self._mesh("Source")
+        for vertex in source.data.vertices:
+            vertex.co.x += 0.1
+        source2 = self._mesh("Source2")
+        for vertex in source2.data.vertices:
+            vertex.co.y += 0.1
+        original_key_names = {name for name, _coordinates in original_keys}
+        injected = RuntimeError("injected extract morph failure")
+        real_shape_key_add = base.shape_key_add
+        real_shape_key_remove = base.shape_key_remove
+
+        class BaseProxy:
+            type = "MESH"
+
+            def __init__(self, real):
+                self.real = real
+
+            @property
+            def data(self):
+                return self.real.data
+
+            @property
+            def name(self):
+                return self.real.name
+
+            @property
+            def matrix_world(self):
+                return self.real.matrix_world
+
+            def shape_key_add(self, name, from_mix=False):
+                key = real_shape_key_add(name=name, from_mix=from_mix)
+                if name == source.name:
+                    raise injected
+                return key
+
+            def shape_key_remove(self, key):
+                real_shape_key_remove(key)
+
+        base_proxy = BaseProxy(base)
+
+        class FakeOperator:
+            remove_source = False
+
+            def report(self, level, message):
+                pass
+
+        context = SimpleNamespace(
+            active_object=base_proxy,
+            selected_objects=[base_proxy, source, source2],
+            evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get,
+        )
+        output = morph_ops.BCRY_OT_extract_morph.execute(FakeOperator(), context)
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        current_keys = base.data.shape_keys.key_blocks
+        self.assertEqual({key.name for key in current_keys}, original_key_names)
+        for key_name, original_coordinates in original_keys:
+            key = current_keys.get(key_name)
+            self.assertIsNotNone(key)
+            for key_vertex, original in zip(key.data, original_coordinates):
+                self.assertEqual(key_vertex.co, original)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
 
     def test_bake_morphs_exception_removes_created_data_only(self):
         from unittest import mock
