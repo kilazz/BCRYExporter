@@ -8226,6 +8226,61 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_b32_failed_animation_track_restores_timeline_and_fakebones(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import dae_animation
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("Walk.i_caf")
+        root.children.link(node)
+
+        armature_data = bpy.data.armatures.new("Rig")
+        armature = bpy.data.objects.new("Rig", armature_data)
+        node.objects.link(armature)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = armature_data.edit_bones.new("Bip01")
+        bone.head = (0.0, 0.0, 0.0)
+        bone.tail = (0.0, 0.0, 1.0)
+        bpy.ops.object.mode_set(mode="POSE")
+        pose_bone = armature.pose.bones["Bip01"]
+        pose_bone.rotation_mode = "XYZ"
+        pose_bone.rotation_euler = (0.0, 0.0, 0.0)
+        pose_bone.keyframe_insert("rotation_euler", frame=1)
+        pose_bone.rotation_euler = (0.0, 0.0, 1.0)
+        pose_bone.keyframe_insert("rotation_euler", frame=10)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 10
+        scene.frame_set(5)
+        original_objects = {obj.name for obj in bpy.data.objects}
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = str(Path(temp_dir) / "Walk.dae")
+            with (
+                mock.patch.object(
+                    dae_animation.CrytekDaeAnimationExporter,
+                    "_export_library_animation_clips_and_animations",
+                    side_effect=RuntimeError("injected track failure"),
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                bpy.ops.bcry.export_animations(
+                    "EXEC_DEFAULT", filepath=target, disable_rc=True
+                )
+            self.assertFalse(Path(target).exists())
+
+        self.assertEqual(scene.frame_start, 1)
+        self.assertEqual(scene.frame_end, 10)
+        self.assertEqual(scene.frame_current, 5)
+        self.assertEqual(bpy.context.mode, "OBJECT")
+        self.assertEqual({obj.name for obj in bpy.data.objects}, original_objects)
+        bpy.data.collections.remove(root)
+
     def test_b32_operators_report_error_for_wrong_object_type(self):
         import io_bcry_exporter.operators  # noqa: F401 - ensure registration
 
