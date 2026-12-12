@@ -1094,10 +1094,40 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
 
 @utils.restore_scene_state
+def _require_export_geometry(config):
+    """Reject export nodes with no renderable mesh before RC is invoked.
+
+    CryEngine RC rejects a DAE with zero vertices/faces; failing here keeps
+    the operator transaction clean and gives a deterministic BCry error.
+    """
+    groups = list(utils.get_mesh_export_nodes(config.export_selected_nodes))
+    if not groups:
+        raise exceptions.BCryException(
+            "No mesh export nodes found for geometry export."
+        )
+
+    for group in groups:
+        meshes = [
+            obj.data
+            for obj in group.objects
+            if obj.type == "MESH" and obj.data is not None
+        ]
+        if not meshes:
+            raise exceptions.BCryException(
+                f"Export node {group.name!r} has no mesh objects."
+            )
+        if not any(len(mesh.polygons) > 0 for mesh in meshes):
+            raise exceptions.BCryException(
+                f"Export node {group.name!r} has no mesh faces; "
+                "CryEngine RC cannot compile an empty mesh."
+            )
+
+
 def save(config):
     """Execution proxy validating paths and invoking exporter."""
     if not config.disable_rc and not os.path.isfile(config.rc_path):
         raise exceptions.NoRcSelectedException()
+    _require_export_geometry(config)
 
     name_snapshot = _snapshot_export_names(config.export_selected_nodes)
     try:

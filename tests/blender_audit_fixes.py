@@ -8848,6 +8848,33 @@ class AuditFixTests(unittest.TestCase):
             for name in generated_names:
                 self.assertNotIn(name, opened)
 
+    def test_geometry_export_rejects_empty_nodes_before_rc(self):
+        from io_bcry_exporter.exporter import dae_geometry
+
+        config = SimpleNamespace(disable_rc=True, export_selected_nodes=False)
+        with self.assertRaises(BCryException) as caught:
+            dae_geometry.save(config)
+        self.assertIn("No mesh export nodes", str(caught.exception))
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        empty_mesh = bpy.data.meshes.new("EmptyMesh")
+        empty_obj = bpy.data.objects.new("Empty", empty_mesh)
+        node.objects.link(empty_obj)
+        with self.assertRaises(BCryException) as caught:
+            dae_geometry.save(config)
+        self.assertIn("no mesh faces", str(caught.exception))
+
+        empty_mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        empty_mesh.update()
+        with (
+            mock.patch.object(dae_geometry.CrytekDaeExporter, "export"),
+            mock.patch.object(dae_geometry, "_restore_export_names"),
+        ):
+            dae_geometry.save(config)
+
     def test_e07_file_pattern_rejects_uncontained_and_current_directory_patterns(self):
         import tempfile
 
