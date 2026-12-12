@@ -9364,6 +9364,87 @@ class AuditFixTests(unittest.TestCase):
                         any("EXPORTED:" in message for _, message in operator.reports)
                     )
 
+    def test_e06_output_mkdir_and_open_cancel(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = False
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            (source / "X.blend").write_bytes(b"")
+            output = Path(temp_dir) / "output"
+            patched_bpy = SimpleNamespace(
+                data=SimpleNamespace(is_dirty=False, filepath=""),
+                context=bpy.context,
+                path=bpy.path,
+                ops=SimpleNamespace(
+                    wm=SimpleNamespace(open_mainfile=lambda **_kwargs: {"FINISHED"})
+                ),
+            )
+
+            operator = FakeOperator()
+            operator.source_dir = str(source)
+            operator.output_dir = str(output)
+            with (
+                mock.patch.object(batch_ops, "bpy", patched_bpy),
+                mock.patch.object(Path, "mkdir", side_effect=OSError("injected mkdir")),
+            ):
+                result = batch_ops.BCRY_OT_batch_export.execute(operator, bpy.context)
+            self.assertEqual(result, {"CANCELLED"})
+            self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+
+            output.mkdir()
+            cancelled_open = FakeOperator()
+            cancelled_open.source_dir = str(source)
+            cancelled_open.check_only = True
+            cancelled_open_bpy = SimpleNamespace(
+                data=patched_bpy.data,
+                context=bpy.context,
+                path=bpy.path,
+                ops=SimpleNamespace(
+                    wm=SimpleNamespace(open_mainfile=lambda **_kwargs: {"CANCELLED"})
+                ),
+            )
+            with (
+                mock.patch.object(batch_ops, "bpy", cancelled_open_bpy),
+                mock.patch.object(batch_ops, "_write_batch_report"),
+            ):
+                result = batch_ops.BCRY_OT_batch_export.execute(
+                    cancelled_open, bpy.context
+                )
+            self.assertEqual(result, {"FINISHED"})
+            self.assertTrue(
+                any(
+                    level == {"INFO"} and "1 skipped" in message
+                    for level, message in cancelled_open.reports
+                )
+            )
+            self.assertFalse(
+                any("EXPORTED:" in message for _, message in cancelled_open.reports)
+            )
+
     def test_e08_output_inside_source_is_rejected(self):
         import tempfile
 
