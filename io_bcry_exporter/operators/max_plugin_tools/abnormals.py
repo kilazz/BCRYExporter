@@ -328,6 +328,36 @@ def _convert_legacy_colors(mesh, channel, uv_channel=3):
                 )
 
 
+def _propagate_bevel_face_properties(bm, result):
+    """Copy smoothing/material/sharp state from source faces to bevel faces.
+
+    ``bmesh.ops.bevel`` with ``material=0`` writes material index 0 onto new
+    faces. A chamfer must instead look like the faces it was cut from, so
+    each new face inherits the material index and smooth flag of a
+    neighbouring original face reached through a shared edge, and edges of
+    new faces are kept unsmoothed.
+    """
+    created_faces = result.get("faces") or []
+    if not created_faces:
+        return
+    created_ids = {id(face) for face in created_faces}
+    for face in created_faces:
+        linked = []
+        for edge in face.edges:
+            for link_face in edge.link_faces:
+                if link_face is not face and id(link_face) not in created_ids:
+                    linked.append(link_face)
+        if not linked:
+            continue
+        source_face = linked[0]
+        face.material_index = source_face.material_index
+        face.smooth = source_face.smooth
+    bm.faces.ensure_lookup_table()
+    for face in created_faces:
+        for edge in face.edges:
+            edge.smooth = False
+
+
 def _apply_auto_chamfer(mesh, source, method, radius, segments):
     if radius <= 0.0 or segments <= 0:
         return
@@ -380,6 +410,9 @@ def _apply_auto_chamfer(mesh, source, method, radius, segments):
                 for face in created_faces:
                     for loop in face.loops:
                         loop[color_layer] = clear_color
+        # Keep the bevel faces consistent with their source faces: same
+        # material, copied sharp/smoothing state, then write back to mesh.
+        _propagate_bevel_face_properties(bm, result)
         bm.to_mesh(mesh)
         mesh.update()
     finally:

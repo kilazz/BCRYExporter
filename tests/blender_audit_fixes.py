@@ -8019,6 +8019,157 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(projector.select_get())
         self.assertIs(bpy.context.view_layer.objects.active, projector)
 
+    def test_j20_flow_paint_mirror_reflects_around_object_center(self):
+        from mathutils import Vector
+
+        from io_bcry_exporter.operators.max_plugin_tools import flow_paint
+
+        center = Vector((10.0, 0.0, 0.0))
+        hit = Vector((11.0, 2.0, 3.0))
+        direction = Vector((0.0, 1.0, 0.0))
+        mirrored_hit = flow_paint._mirror_world_point(
+            hit, center, Vector((-1.0, 1.0, 1.0))
+        )
+        self.assertAlmostEqual(mirrored_hit.x, 9.0, places=6)
+        self.assertAlmostEqual(mirrored_hit.y, 2.0, places=6)
+        self.assertAlmostEqual(mirrored_hit.z, 3.0, places=6)
+        mirrored_dir = flow_paint._mirror_world_direction(
+            direction, Vector((-1.0, 1.0, 1.0))
+        )
+        self.assertAlmostEqual(mirrored_dir.x, 0.0, places=6)
+        self.assertAlmostEqual(mirrored_dir.y, 1.0, places=6)
+
+    def test_j21_super_array_omits_synthetic_uv_and_color_layers(self):
+        source = self._mesh("SuperPlainSource")
+        for layer in list(source.data.uv_layers):
+            source.data.uv_layers.remove(layer)
+        for attr in list(source.data.color_attributes):
+            source.data.color_attributes.remove(attr)
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+
+        created = None
+        try:
+            result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="COUNT",
+                copy_count=1,
+                output_name="SuperPlainOut",
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+            )
+            self.assertIn("FINISHED", result)
+            created = bpy.context.active_object
+            self.assertIsNotNone(created)
+            self.assertEqual(len(created.data.uv_layers), 0)
+            self.assertEqual(len(created.data.color_attributes), 0)
+        finally:
+            if created is not None:
+                mesh = created.data
+                bpy.data.objects.remove(created, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
+    def test_j22_abnormals_chamfer_keeps_face_properties(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalChamferProps")
+        mesh = obj.data
+        material = bpy.data.materials.new(name="ChamferMatProps")
+        mesh.materials.append(material)
+        for poly in mesh.polygons:
+            poly.material_index = 0
+            poly.use_smooth = False
+        for edge in mesh.edges:
+            edge.use_edge_sharp = True
+        original_faces = len(mesh.polygons)
+
+        abnormals._apply_auto_chamfer(mesh, "HARD_EDGES", "STANDARD", 0.05, 1)
+
+        self.assertGreater(len(mesh.polygons), original_faces)
+        for poly in mesh.polygons:
+            self.assertEqual(poly.material_index, 0)
+        chamfer_faces = [poly for poly in mesh.polygons[original_faces:]]
+        self.assertTrue(chamfer_faces)
+        for poly in chamfer_faces:
+            self.assertFalse(poly.use_smooth)
+
+    def test_j23_super_array_pool_ignores_other_pool_transforms(self):
+        source = self._mesh("PoolFirst", size=2.0)
+        other = self._mesh("PoolSecond", size=1.0)
+        other.location = (100.0, 50.0, 0.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        other.select_set(True)
+        bpy.context.view_layer.objects.active = source
+
+        created = None
+        try:
+            result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="COUNT",
+                copy_count=1,
+                output_name="PoolOut",
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+                master_seed=1,
+                pool_seed=1,
+                random_scale_min=(1.0, 1.0, 1.0),
+                random_scale_max=(1.0, 1.0, 1.0),
+            )
+            self.assertIn("FINISHED", result)
+            created = bpy.context.active_object
+            self.assertIsNotNone(created)
+            xs = [vertex.co.x for vertex in created.data.vertices]
+            self.assertAlmostEqual(max(xs) - min(xs), 2.0, places=4)
+            self.assertAlmostEqual(min(xs), -1.0, places=4)
+            self.assertEqual(
+                [round(value, 6) for value in created.matrix_world.to_translation()],
+                [round(value, 6) for value in source.matrix_world.to_translation()],
+            )
+        finally:
+            if created is not None:
+                mesh = created.data
+                bpy.data.objects.remove(created, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
+    def test_j24_super_array_pivot_spacing_step(self):
+        source = self._mesh("PivotSource", size=2.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        bpy.context.view_layer.objects.active = source
+
+        created = None
+        try:
+            result = bpy.ops.bcry.super_array(
+                "EXEC_DEFAULT",
+                copy_type="COUNT",
+                copy_count=2,
+                spacing_type="PIVOT",
+                spacing_pivot=3.0,
+                copy_direction="X",
+                output_name="PivotOut",
+                random_offset_positive=(False, False, False),
+                random_offset_negative=(False, False, False),
+                random_scale_min=(1.0, 1.0, 1.0),
+                random_scale_max=(1.0, 1.0, 1.0),
+            )
+            self.assertIn("FINISHED", result)
+            created = bpy.context.active_object
+            self.assertIsNotNone(created)
+            xs = sorted(round(vertex.co.x, 4) for vertex in created.data.vertices)
+            self.assertEqual(xs[:4], [-1.0, -1.0, -1.0, -1.0])
+            self.assertEqual(xs[8:12], [2.0, 2.0, 2.0, 2.0])
+            self.assertAlmostEqual(max(xs) - min(xs), 5.0, places=4)
+        finally:
+            if created is not None:
+                mesh = created.data
+                bpy.data.objects.remove(created, do_unlink=True)
+                if mesh.users == 0:
+                    bpy.data.meshes.remove(mesh)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

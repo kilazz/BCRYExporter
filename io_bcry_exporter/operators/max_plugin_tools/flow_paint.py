@@ -31,6 +31,28 @@ def _falloff_value(distance_ratio, falloff):
     return 1.0 - (3.0 * t * t - 2.0 * t * t * t)
 
 
+def _mirror_world_point(point, center, reflection):
+    """Reflect a world point around the painted object's world center."""
+    return Vector(
+        (
+            center.x + (point.x - center.x) * reflection.x,
+            center.y + (point.y - center.y) * reflection.y,
+            center.z + (point.z - center.z) * reflection.z,
+        )
+    )
+
+
+def _mirror_world_direction(direction, reflection):
+    """Reflect a world-space direction across the object's world axes."""
+    return Vector(
+        (
+            direction.x * reflection.x,
+            direction.y * reflection.y,
+            direction.z * reflection.z,
+        )
+    )
+
+
 def _get_flow_layer(mesh):
     attr = mesh.color_attributes.get(FLOW_LAYER)
     if attr is None:
@@ -324,23 +346,12 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
             (self.mirror_y, Vector((1.0, -1.0, 1.0))),
             (self.mirror_z, Vector((1.0, 1.0, -1.0))),
         )
+        object_center = self.obj.matrix_world.to_translation().copy()
         for enabled, reflection in mirrors:
             if not enabled:
                 continue
-            mirrored_hit = Vector(
-                (
-                    hit_pos_world.x * reflection.x,
-                    hit_pos_world.y * reflection.y,
-                    hit_pos_world.z * reflection.z,
-                )
-            )
-            mirrored_dir = Vector(
-                (
-                    brush_dir.x * reflection.x,
-                    brush_dir.y * reflection.y,
-                    brush_dir.z * reflection.z,
-                )
-            )
+            mirrored_hit = _mirror_world_point(hit_pos_world, object_center, reflection)
+            mirrored_dir = _mirror_world_direction(brush_dir, reflection)
             if mirrored_dir.length > 0.000001:
                 mirrored_dir.normalize()
             self._paint_direction(context, mirrored_hit, mirrored_dir)

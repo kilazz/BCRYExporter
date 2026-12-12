@@ -326,6 +326,8 @@ class BCRY_OT_super_array(bpy.types.Operator):
         out_faces = []
         out_uvs = []
         out_colors = []
+        has_uvs = any(source_mesh.uv_layers for source_mesh in pool_meshes)
+        has_colors = any(source_mesh.color_attributes for source_mesh in pool_meshes)
         out_material_indices = []
         out_materials = []
         material_maps = []
@@ -350,8 +352,10 @@ class BCRY_OT_super_array(bpy.types.Operator):
             )
             source_index = pool_random.getrandbits(31) % len(pool_meshes)
             source_mesh = pool_meshes[source_index]
-            source_uv = source_mesh.uv_layers.active
-            source_color = source_mesh.color_attributes.active_color
+            source_uv = source_mesh.uv_layers.active if has_uvs else None
+            source_color = (
+                source_mesh.color_attributes.active_color if has_colors else None
+            )
             material_map = material_maps[source_index]
 
             random_scale = _random_scale(scale_random, flip_random, props)
@@ -404,6 +408,8 @@ class BCRY_OT_super_array(bpy.types.Operator):
                 face_uvs = []
                 face_colors = []
                 for slot, source_loop in enumerate(source_loop_indices):
+                    if not has_uvs and not has_colors:
+                        break
                     if source_uv is not None and source_loop < len(source_uv.data):
                         uv = source_uv.data[source_loop].uv
                         face_uvs.append((uv[0], uv[1]))
@@ -424,8 +430,10 @@ class BCRY_OT_super_array(bpy.types.Operator):
                     face_uvs.reverse()
                     face_colors.reverse()
                 out_faces.append([vertex_start + index for index in face])
-                out_uvs.extend(face_uvs)
-                out_colors.extend(face_colors)
+                if has_uvs:
+                    out_uvs.extend(face_uvs)
+                if has_colors:
+                    out_colors.extend(face_colors)
                 out_material_indices.append(material_map.get(poly.material_index, 0))
 
             i += 1
@@ -462,12 +470,12 @@ class BCRY_OT_super_array(bpy.types.Operator):
         out_mesh = bpy.data.meshes.new(self.output_name + "_Mesh")
         out_mesh.from_pydata([tuple(point) for point in out_vertices], [], out_faces)
         out_mesh.update()
-        if out_uvs:
+        if has_uvs and out_uvs:
             uv_layer = out_mesh.uv_layers.new(name="UVMap")
             for loop_index, uv in enumerate(out_uvs):
                 if loop_index < len(uv_layer.data):
                     uv_layer.data[loop_index].uv = uv
-        if out_colors:
+        if has_colors and out_colors:
             color_attr = out_mesh.color_attributes.new(
                 name="Color", type="BYTE_COLOR", domain="CORNER"
             )
