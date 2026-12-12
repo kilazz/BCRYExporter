@@ -6964,6 +6964,151 @@ class AuditFixTests(unittest.TestCase):
             self.assertIsNotNone(created)
             self.assertEqual(created.name, "Body")
 
+    def test_g14_dae_material_library_nodes(self):
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        from io_bcry_exporter.core.config import Configuration
+        from io_bcry_exporter.exporter import dae_geometry
+        from io_bcry_exporter.operators.export_ops import BCRY_OT_export
+
+        original_game_dir = Configuration.game_dir
+        with tempfile.TemporaryDirectory() as temp_dir:
+            tmp = Path(temp_dir)
+            Configuration.game_dir = str(tmp) + os.sep
+
+            def make_image(name):
+                img = bpy.data.images.new(name, width=4, height=4, alpha=False)
+                img.pixels = [1.0] * 4 * 4 * 4
+                image_path = tmp / (name + ".png")
+                img.filepath_raw = str(image_path)
+                img.filepath = str(image_path)
+                img.save()
+                return img
+
+            material = bpy.data.materials.new("Hero__01__Body__physDefault")
+            material.use_nodes = True
+            node_tree = material.node_tree
+            bsdf = node_tree.nodes.get("Principled BSDF")
+
+            def texture_node(name, image, y):
+                node = node_tree.nodes.new("ShaderNodeTexImage")
+                node.name = name
+                node.image = image
+                node.location = (-600, y)
+                return node
+
+            diffuse = texture_node("DiffuseNode", make_image("Hero_diffuse"), 200)
+            normal = texture_node("NormalNode", make_image("Hero_ddn"), 0)
+            specular = texture_node("SpecNode", make_image("Hero_specular"), -200)
+            node_tree.links.new(diffuse.outputs["Color"], bsdf.inputs["Base Color"])
+            node_tree.links.new(normal.outputs["Color"], bsdf.inputs["Normal"])
+            node_tree.links.new(
+                specular.outputs["Color"], bsdf.inputs["Specular IOR Level"]
+            )
+
+            root = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(root)
+            group = bpy.data.collections.new("Hero.cgf")
+            root.children.link(group)
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+            mesh = bpy.context.active_object
+            mesh.name = "HeroMesh"
+            mesh.data.materials.append(material)
+            for collection in list(mesh.users_collection):
+                collection.objects.unlink(mesh)
+            group.objects.link(mesh)
+
+            dae_path = tmp / "Hero.dae"
+            operator = SimpleNamespace(
+                filepath=str(dae_path),
+                apply_modifiers=True,
+                export_check=False,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                generate_materials=False,
+                include_material_textures=True,
+                convert_textures=False,
+                make_chrparams=False,
+                make_cdf=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                disable_rc=True,
+                save_dae=True,
+                save_tiffs=False,
+                run_in_profiler=False,
+                target_profile="cryengine",
+                is_animation_process=False,
+            )
+            try:
+                dae_geometry.save(BCRY_OT_export.Config(operator))
+            finally:
+                bpy.data.collections.remove(root)
+                Configuration.game_dir = original_game_dir
+
+            self.assertTrue(dae_path.is_file())
+            root_element = ET.parse(dae_path).getroot()
+
+            def local_name(tag):
+                return tag.rsplit("}", 1)[-1]
+
+            def child(element, name):
+                for item in element:
+                    if local_name(item.tag) == name:
+                        return item
+                return None
+
+            library_images = child(root_element, "library_images")
+            self.assertIsNotNone(library_images)
+            image_nodes = [
+                item for item in library_images if local_name(item.tag) == "image"
+            ]
+            image_ids = {node.get("id") for node in image_nodes}
+            self.assertIn("Hero_diffuse", image_ids)
+            self.assertIn("Hero_ddn", image_ids)
+            self.assertIn("Hero_specular", image_ids)
+            for node in image_nodes:
+                self.assertTrue(child(node, "init_from").text)
+
+            library_effects = child(root_element, "library_effects")
+            self.assertIsNotNone(library_effects)
+            effects = [
+                item for item in library_effects if local_name(item.tag) == "effect"
+            ]
+            self.assertTrue(effects)
+            profile = child(effects[0], "profile_COMMON")
+            self.assertIsNotNone(profile)
+            surface_ids = {
+                param.get("sid")
+                for param in profile
+                if local_name(param.tag) == "newparam"
+            }
+            self.assertIn("Hero_diffuse-surface", surface_ids)
+            self.assertIn("Hero_diffuse-sampler", surface_ids)
+            technique = child(profile, "technique")
+            self.assertEqual(technique.get("sid"), "common")
+            phong = child(technique, "phong")
+            self.assertIsNotNone(phong)
+            self.assertIsNotNone(child(child(phong, "diffuse"), "texture"))
+            self.assertIsNotNone(child(child(phong, "specular"), "texture"))
+            self.assertIsNotNone(child(child(phong, "shininess"), "float"))
+
+            library_materials = child(root_element, "library_materials")
+            self.assertIsNotNone(library_materials)
+            self.assertTrue(
+                [
+                    item
+                    for item in library_materials
+                    if local_name(item.tag) == "material"
+                ]
+            )
+
     def test_f11_fakebones_keyframes_idempotent_and_cleanup(self):
         from io_bcry_exporter.exporter.dae_animation import _action_fcurves
         from io_bcry_exporter.utils.armature import (
