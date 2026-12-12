@@ -90,13 +90,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         root_element.appendChild(libanmcl)
         root_element.appendChild(libanm)
 
-        lib_visual_scene = self._doc.createElement("library_visual_scenes")
-        visual_scene = self._doc.createElement("visual_scene")
-        visual_scene.setAttribute("id", "scene")
-        visual_scene.setAttribute("name", "scene")
-        lib_visual_scene.appendChild(visual_scene)
-        root_element.appendChild(lib_visual_scene)
-
         # Back up active workspace timeline frames (incl. subframe)
         initial_frame_active = bpy.context.scene.frame_current
         initial_frame_subframe = bpy.context.scene.frame_subframe
@@ -137,8 +130,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                         self._export_library_animation_clips_and_animations(
                             libanmcl, libanm, group
                         )
-                        # Inherited visual scene writer parses the node cleanly
-                        self._export_library_visual_scenes(visual_scene)
                     except RuntimeError:
                         bcPrint("Skeletal animation compilation failed.", "error")
                         raise
@@ -156,6 +147,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     bpy.context.scene.frame_start = initial_frame_start
                     bpy.context.scene.frame_end = initial_frame_end
 
+        self._export_library_visual_scenes(root_element)
         self._export_scene(root_element)
 
         # Trigger RC compiler background thread

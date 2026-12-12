@@ -8538,6 +8538,43 @@ class AuditFixTests(unittest.TestCase):
                     any(level == {"ERROR"} for level, _ in operator.reports)
                 )
 
+    def test_b26_animation_visual_scene_is_not_nested(self):
+        from io_bcry_exporter.exporter.dae_animation import CrytekDaeAnimationExporter
+
+        captured = {}
+
+        class FakeRCInstance:
+            def __init__(self, _config):
+                pass
+
+            def convert_dae(self, document):
+                captured["document"] = document
+
+        config = SimpleNamespace(
+            filepath="X.dae",
+            export_selected_nodes=False,
+            export_for_lumberyard=False,
+            bcry_version="test",
+        )
+        exporter = CrytekDaeAnimationExporter(config)
+        with (
+            mock.patch(
+                "io_bcry_exporter.exporter.dae_animation.RCInstance",
+                FakeRCInstance,
+            ),
+            mock.patch.object(exporter, "_prepare_for_export", return_value=None),
+        ):
+            exporter.export()
+
+        document = captured["document"]
+        libraries = document.getElementsByTagName("library_visual_scenes")
+        scenes = document.getElementsByTagName("visual_scene")
+        self.assertEqual(len(libraries), 1)
+        self.assertEqual(len(scenes), 1)
+        self.assertIs(libraries[0].parentNode, document.documentElement)
+        self.assertIs(scenes[0].parentNode, libraries[0])
+        self.assertEqual(scenes[0].getElementsByTagName("library_visual_scenes"), [])
+
     def test_b02_animation_export_requires_output_for_every_node(self):
         import tempfile
 
