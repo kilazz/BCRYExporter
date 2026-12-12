@@ -36,6 +36,7 @@ class BCRY_OT_edit_inverse_kinematics(bpy.types.Operator):
 
     bl_label = "Edit Inverse Kinematics of Selected Bone"
     bl_idname = "bcry.edit_inverse_kinematics"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     info = "Force this bone proxy to be a {} primitive in the engine."
 
@@ -231,6 +232,7 @@ class BCRY_OT_apply_animation_scale(bpy.types.Operator):
 
     bl_label = "Apply Animation Scaling"
     bl_idname = "bcry.apply_animation_scaling"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def _cancelled(self, message):
         self.report({"ERROR"}, str(message))

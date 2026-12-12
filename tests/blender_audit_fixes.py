@@ -8226,6 +8226,44 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_i12_scene_changing_operators_declare_undo(self):
+        import io_bcry_exporter.operators  # noqa: F401 - ensure registration
+
+        expected = {
+            "bcry.add_branch",
+            "bcry.add_branch_joint",
+            "bcry.add_breakable_joint",
+            "bcry.add_material_properties",
+            "bcry.add_mesh_proxy",
+            "bcry.add_proxy",
+            "bcry.add_uv_texture",
+            "bcry.apply_animation_scaling",
+            "bcry.discard_material_properties",
+            "bcry.edit_deformable",
+            "bcry.edit_inverse_kinematics",
+            "bcry.edit_joint_node",
+            "bcry.edit_physics_proxy",
+            "bcry.edit_render_mesh",
+            "bcry.fix_wheel_transforms",
+            "bcry.generate_materials",
+            "bcry.set_phys_default",
+            "bcry.set_phys_no_collide",
+            "bcry.set_phys_none",
+            "bcry.set_phys_obstruct",
+            "bcry.set_phys_proxy_no_draw",
+        }
+        found = {}
+        for name in dir(bpy.types):
+            cls = getattr(bpy.types, name)
+            idname = getattr(cls, "bl_idname", "")
+            if isinstance(idname, str) and idname.startswith("bcry."):
+                found[idname] = set(getattr(cls, "bl_options", set()) or set())
+        missing = sorted(
+            idname for idname in expected if "UNDO" not in found.get(idname, set())
+        )
+        self.assertEqual(missing, [])
+        self.assertEqual(sorted(expected - set(found)), [])
+
     def test_i04_export_writes_object_transforms_and_keeps_them(self):
         import tempfile
         from xml.etree import ElementTree

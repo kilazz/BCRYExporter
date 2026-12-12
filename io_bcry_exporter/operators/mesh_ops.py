@@ -1140,6 +1140,7 @@ class BCRY_OT_add_uv_texture(bpy.types.Operator):
 
     bl_label = "Add UV's to Objects"
     bl_idname = "bcry.add_uv_texture"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         if context is None:

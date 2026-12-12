@@ -3,6 +3,8 @@
 # Purpose:     All operator classes related to physics proxies, joints, and UDPs
 # ------------------------------------------------------------------------------
 
+from typing import ClassVar
+
 import bmesh
 import bpy
 from bpy.props import (
@@ -80,6 +82,7 @@ class BCRY_OT_add_proxy(bpy.types.Operator):
 
     bl_label = "Add Proxy"
     bl_idname = "bcry.add_proxy"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     type_: StringProperty()
     child_: BoolProperty()
@@ -350,6 +353,7 @@ class BCRY_OT_add_mesh_proxy(bpy.types.Operator):
 
     bl_label = "Add Mesh Proxy"
     bl_idname = "bcry.add_mesh_proxy"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     child_: BoolProperty()
     separate_: BoolProperty()
@@ -561,6 +565,7 @@ class BCRY_OT_add_breakable_joint(bpy.types.Operator):
 
     bl_label = "Add Breakable Joint"
     bl_idname = "bcry.add_breakable_joint"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     draw_size: FloatProperty(
         name="Joint Size", default=0.1, description="Breakable Joint Size"
@@ -691,6 +696,7 @@ class BCRY_OT_add_branch(bpy.types.Operator):
 
     bl_label = "Add Branch"
     bl_idname = "bcry.add_branch"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         if context is None:
@@ -744,6 +750,7 @@ class BCRY_OT_add_branch_joint(bpy.types.Operator):
 
     bl_label = "Add Branch Joint"
     bl_idname = "bcry.add_branch_joint"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         if context is None:
@@ -788,6 +795,7 @@ class BCRY_OT_edit_physic_proxy(bpy.types.Operator):
 
     bl_label = "Edit physic proxy properties of active object."
     bl_idname = "bcry.edit_physics_proxy"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     is_proxy: BoolProperty(
         name="Use Physic Proxy",
@@ -887,6 +895,7 @@ class BCRY_OT_edit_render_mesh(bpy.types.Operator):
 
     bl_label = "Edit render mesh properties of active object."
     bl_idname = "bcry.edit_render_mesh"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     is_entity: BoolProperty(
         name="Entity", description=constants.DESCRIPTIONS["is_entity"]
@@ -1025,6 +1034,7 @@ class BCRY_OT_edit_joint_node(bpy.types.Operator):
 
     bl_label = "Edit joint node properties of active object."
     bl_idname = "bcry.edit_joint_node"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     is_limit: BoolProperty(
         name="Use Limit Property",
@@ -1165,6 +1175,7 @@ class BCRY_OT_edit_deformable(bpy.types.Operator):
 
     bl_label = "Edit deformable properties of active skeleton mesh."
     bl_idname = "bcry.edit_deformable"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     is_stiffness: BoolProperty(
         name="Use Stiffness",
@@ -1325,6 +1336,7 @@ class BCRY_OT_fix_wheel_transforms(bpy.types.Operator):
 
     bl_label = "Fix Wheel Transforms"
     bl_idname = "bcry.fix_wheel_transforms"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         ob = context.active_object

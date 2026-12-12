@@ -197,6 +197,7 @@ class BCRY_OT_add_material_properties(bpy.types.Operator):
 
     bl_label = "Add BCRY Exporter material properties to materials"
     bl_idname = "bcry.add_material_properties"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     material_phys: EnumProperty(
         name="Physical Proxy",
@@ -377,6 +378,7 @@ class BCRY_OT_discard_material_properties(bpy.types.Operator):
 
     bl_label = "Remove BCRY Exporter properties from material names"
     bl_idname = "bcry.discard_material_properties"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         active_mat = None
@@ -431,6 +433,7 @@ class BCRY_OT_generate_materials(bpy.types.Operator, ExportHelper):
 
     bl_label = "Generate Materials"
     bl_idname = "bcry.generate_materials"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
     filename_ext = ".mtl"
     filter_glob: StringProperty(default="*.mtl", options={"HIDDEN"})
 
@@ -602,6 +605,7 @@ class BCRY_OT_set_material_phys_default(bpy.types.Operator):
 
     bl_label = "__physDefault"
     bl_idname = "bcry.set_phys_default"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         return _apply_material_physic(self, context, self.bl_label, "physDefault")
@@ -612,6 +616,7 @@ class BCRY_OT_set_material_phys_proxy_no_draw(bpy.types.Operator):
 
     bl_label = "__physProxyNoDraw"
     bl_idname = "bcry.set_phys_proxy_no_draw"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         return _apply_material_physic(self, context, self.bl_label, "physProxyNoDraw")
@@ -622,6 +627,7 @@ class BCRY_OT_set_material_phys_none(bpy.types.Operator):
 
     bl_label = "__physNone"
     bl_idname = "bcry.set_phys_none"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         return _apply_material_physic(self, context, self.bl_label, "physNone")
@@ -632,6 +638,7 @@ class BCRY_OT_set_material_phys_obstruct(bpy.types.Operator):
 
     bl_label = "__physObstruct"
     bl_idname = "bcry.set_phys_obstruct"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         return _apply_material_physic(self, context, self.bl_label, "physObstruct")
@@ -643,6 +650,7 @@ class BCRY_OT_set_material_phys_no_collide(bpy.types.Operator):
 
     bl_label = "__physNoCollide"
     bl_idname = "bcry.set_phys_no_collide"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         return _apply_material_physic(self, context, self.bl_label, "physNoCollide")
