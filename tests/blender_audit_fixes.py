@@ -3524,6 +3524,35 @@ class AuditFixTests(unittest.TestCase):
                 f"{nodraw_issues}",
             )
 
+    def test_b15_object_transform_checks_rotation_scale_and_translation(self):
+        from io_bcry_exporter.exporter.validation import _check_object_transform
+
+        obj = self._mesh("TransformCheck")
+        issues = []
+        _check_object_transform(obj, issues)
+        self.assertEqual(issues, [])
+
+        obj.location = (1.0, 2.0, 3.0)
+        issues = []
+        _check_object_transform(obj, issues)
+        self.assertFalse(any(issue.blocking for issue in issues))
+
+        obj.location = (0.0, 0.0, 0.0)
+        obj.rotation_euler = (0.2, 0.0, 0.0)
+        issues = []
+        _check_object_transform(obj, issues)
+        self.assertTrue(
+            any("rotation" in issue.message for issue in issues if issue.blocking)
+        )
+
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (1.2, 1.0, 1.0)
+        issues = []
+        _check_object_transform(obj, issues)
+        self.assertTrue(
+            any("scale" in issue.message for issue in issues if issue.blocking)
+        )
+
     def test_a04_export_name_snapshot_restores_collisions(self):
         from io_bcry_exporter.exporter.dae_geometry import (
             _restore_export_names,
