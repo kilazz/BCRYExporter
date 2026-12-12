@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 KEY = "bcry_export"
 SCHEMA = 1
@@ -42,6 +43,8 @@ EXPORT_FIELDS = (
 
 
 def _json_safe(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, (bool, int, float, str)) or value is None:
         return value
     return str(value)

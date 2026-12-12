@@ -10,6 +10,7 @@ Run with: python -m pytest tests/test_pure_python_modules.py -q
 
 from __future__ import annotations
 
+import json
 import struct
 import sys
 from pathlib import Path
@@ -497,6 +498,13 @@ def test_export_metadata_round_trip():
     assert target.filepath == "C:/out/Hero.dae"
     assert target.target_profile == "crysis2_ce3"
     assert target.legacy_rc is True
+
+
+def test_export_metadata_json_safe_rejects_non_finite_numbers():
+    for invalid in (float("nan"), float("inf"), float("-inf")):
+        data = export_metadata.build_metadata(SimpleNamespace(), extra=invalid)
+        encoded = json.dumps(data, allow_nan=False)
+        assert json.loads(encoded)["extra"] is None
 
 
 def test_export_metadata_missing_is_none():
