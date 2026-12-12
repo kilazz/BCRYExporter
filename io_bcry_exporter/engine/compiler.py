@@ -449,7 +449,9 @@ class _DAEConverter:
                     raise exceptions.BCryException(
                         f"Orphan animation `.cryasset` output for {src_name!r}."
                     )
-                continue
+                raise exceptions.BCryException(
+                    f"Animation output is missing for {src_name!r}."
+                )
             if not source_cryasset_exists:
                 raise exceptions.BCryException(
                     f"Animation `.cryasset` output is missing for {src_name!r}."

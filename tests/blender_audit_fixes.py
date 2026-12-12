@@ -8538,6 +8538,36 @@ class AuditFixTests(unittest.TestCase):
                     any(level == {"ERROR"} for level, _ in operator.reports)
                 )
 
+    def test_b02_animation_export_requires_output_for_every_node(self):
+        import tempfile
+
+        from io_bcry_exporter.engine.compiler import _DAEConverter
+
+        node = SimpleNamespace(name="X.anm")
+        converter = _DAEConverter.__new__(_DAEConverter)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dae_path = str(Path(temp_dir) / "X.dae")
+            with (
+                mock.patch.object(
+                    __import__("io_bcry_exporter").utils,
+                    "get_export_nodes",
+                    return_value=[node],
+                ),
+                mock.patch.object(
+                    __import__("io_bcry_exporter").utils,
+                    "get_node_type",
+                    return_value="anm",
+                ),
+                mock.patch.object(
+                    __import__("io_bcry_exporter").utils,
+                    "get_node_name",
+                    return_value="X",
+                ),
+                self.assertRaises(BCryException) as caught,
+            ):
+                converter._DAEConverter__rename_anm_files(dae_path)
+            self.assertIn("Animation output is missing", str(caught.exception))
+
     def test_b04_morph_invalid_property_values_are_cancelled(self):
         from io_bcry_exporter.operators import morph_ops
 
