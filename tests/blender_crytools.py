@@ -299,6 +299,64 @@ class CryToolsTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Smile_R_TO_L"))
 
+    def test_transfer_morphs_exception_restores_original_and_created_keys(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import morph_ops
+
+        source = self._mesh("Source")
+        source.shape_key_add(name="Basis", from_mix=False)
+        source_key = source.shape_key_add(name="Smile", from_mix=False)
+        source_key.data[0].co.x += 0.1
+        target = self._mesh("Target")
+        target.shape_key_add(name="Basis", from_mix=False)
+        existing = target.shape_key_add(name="Smile", from_mix=False)
+        existing_point = existing.data[0].co.copy()
+        existing_point.x += 0.25
+        existing.data[0].co = existing_point
+        original_coordinates = [vertex.co.copy() for vertex in existing.data]
+        other_target = self._mesh("OtherTarget")
+        bpy.ops.object.select_all(action="DESELECT")
+        source.select_set(True)
+        target.select_set(True)
+        other_target.select_set(True)
+        bpy.context.view_layer.objects.active = source
+        injected = RuntimeError("injected transfer morph failure")
+
+        def partial_transfer(_source, current_target, nearest=False):
+            if current_target != target:
+                raise injected
+            vertex_count = len(target.data.vertices)
+            return {
+                "Smile": [existing_point.copy()] * vertex_count,
+                "Created": [existing_point.copy()] * vertex_count,
+            }
+
+        class FakeOperator:
+            nearest = False
+            overwrite_existing = True
+
+            def report(self, level, message):
+                pass
+
+        with mock.patch.object(
+            morph_ops, "_transfer_coords", side_effect=partial_transfer
+        ):
+            output = morph_ops.BCRY_OT_transfer_morphs.execute(
+                FakeOperator(), bpy.context
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        current_keys = target.data.shape_keys.key_blocks
+        self.assertIsNotNone(current_keys.get("Smile"))
+        self.assertIsNone(current_keys.get("Created"))
+        for key_vertex, original in zip(
+            current_keys["Smile"].data, original_coordinates
+        ):
+            self.assertEqual(key_vertex.co, original)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_mirror_morphs_exception_restores_shape_keys_and_created_keys(self):
         from io_bcry_exporter.operators import morph_ops
 

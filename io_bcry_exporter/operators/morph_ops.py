@@ -437,21 +437,107 @@ class BCRY_OT_transfer_morphs(bpy.types.Operator):
         if source.data.shape_keys is None:
             self.report({"ERROR"}, "Source mesh has no shape keys.")
             return {"CANCELLED"}
-        added = 0
+        original_target_states = []
         for target in targets:
-            coords_map = _transfer_coords(source, target, nearest=self.nearest)
-            keys = _ensure_shape_keys(target)
-            existing = {key.name for key in keys.key_blocks}
-            for name, coords in coords_map.items():
-                key = keys.key_blocks.get(name)
-                if key is None:
-                    key = target.shape_key_add(name=name, from_mix=False)
-                elif name in existing and not self.overwrite_existing:
-                    continue
-                for index, co in enumerate(coords):
-                    if index < len(key.data):
-                        key.data[index].co = co
-                added += 1
+            target_keys = target.data.shape_keys
+            original_target_states.append(
+                (
+                    target,
+                    (
+                        {key.name for key in target_keys.key_blocks}
+                        if target_keys is not None
+                        else set()
+                    ),
+                    (
+                        [
+                            (
+                                key.name,
+                                [vertex.co.copy() for vertex in key.data],
+                            )
+                            for key in target_keys.key_blocks
+                        ]
+                        if target_keys is not None
+                        else []
+                    ),
+                )
+            )
+
+        try:
+            added = 0
+            for target in targets:
+                coords_map = _transfer_coords(source, target, nearest=self.nearest)
+                keys = _ensure_shape_keys(target)
+                existing = {key.name for key in keys.key_blocks}
+                for name, coords in coords_map.items():
+                    key = keys.key_blocks.get(name)
+                    if key is None:
+                        key = target.shape_key_add(name=name, from_mix=False)
+                    elif name in existing and not self.overwrite_existing:
+                        continue
+                    for index, co in enumerate(coords):
+                        if index < len(key.data):
+                            key.data[index].co = co
+                    added += 1
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            reversed_states = list(reversed(original_target_states))
+            for target_index, (
+                target,
+                original_names,
+                original_coordinates,
+            ) in enumerate(reversed_states):
+                current_keys = target.data.shape_keys
+
+                def restore_original_keys(
+                    current_keys=current_keys,
+                    original_coordinates=original_coordinates,
+                ):
+                    if current_keys is None:
+                        return
+                    for key_name, coordinates in original_coordinates:
+                        key = current_keys.key_blocks.get(key_name)
+                        if key is None:
+                            continue
+                        for key_vertex, original in zip(key.data, coordinates):
+                            key_vertex.co = original
+
+                def remove_created_keys(
+                    target=target,
+                    current_keys=current_keys,
+                    original_names=original_names,
+                ):
+                    if current_keys is None:
+                        return
+                    for key in list(current_keys.key_blocks):
+                        if key.name in original_names:
+                            continue
+                        target.shape_key_remove(key)
+
+                def update_mesh(target=target):
+                    target.data.update()
+
+                _restore_step(
+                    f"restore original shape keys on target {target_index}",
+                    restore_original_keys,
+                    restoration_errors,
+                )
+                _restore_step(
+                    f"remove created shape keys on target {target_index}",
+                    remove_created_keys,
+                    restoration_errors,
+                )
+                _restore_step(
+                    f"update shape keys on target {target_index}",
+                    update_mesh,
+                    restoration_errors,
+                )
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            self.report({"ERROR"}, rendered_message)
+            return {"CANCELLED"}
+
         self.report({"INFO"}, f"Transferred {added} shape key(s).")
         return {"FINISHED"}
 
