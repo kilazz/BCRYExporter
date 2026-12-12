@@ -1347,8 +1347,13 @@ class AuditFixTests(unittest.TestCase):
         mesh.uv_layers = [SimpleNamespace(name="UVMap")]
         issues = []
         _check_color_layers(obj, issues)
-        self.assertTrue(any("Alpha" in issue.message for issue in issues))
-        self.assertTrue(all(issue.blocking for issue in issues))
+        self.assertTrue(
+            any(
+                "alpha color attribute is exported as COLLADA RGBA" in issue.message
+                for issue in issues
+            )
+        )
+        self.assertFalse(any(issue.blocking for issue in issues))
 
     def test_b23_check_shape_keys_reports_nonzero_basis_data(self):
         obj = self._mesh()
@@ -8631,6 +8636,120 @@ class AuditFixTests(unittest.TestCase):
             for name in unrelated_names:
                 self.assertTrue((Path(temp_dir) / name).exists(), name)
             self.assertEqual(output.read_bytes(), b"original")
+
+    def test_b28_alpha_color_exports_as_rgba_and_preserves_active_selection(self):
+        from xml.dom import minidom
+
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        obj = self._mesh("X", collection=node)
+        obj.data.materials.append(bpy.data.materials.new("X__physNone"))
+        alpha_attr = obj.data.color_attributes.new(
+            name="Alpha", type="BYTE_COLOR", domain="CORNER"
+        )
+        for item in alpha_attr.data:
+            item.color = (0.25, 0.25, 0.25, 1.0)
+        obj.data.color_attributes.active_color = alpha_attr
+        original_active = obj.data.color_attributes.active_color.name
+        obj.data.update()
+
+        exporter = CrytekDaeExporter(
+            SimpleNamespace(
+                export_selected_nodes=False,
+                export_for_lumberyard=False,
+                custom_normals=False,
+                apply_modifiers=False,
+                include_material_textures=False,
+            )
+        )
+        document = minidom.Document()
+        root = document.createElement("library_geometries")
+        document.appendChild(root)
+        exporter._doc = document
+        exporter._export_library_geometries(root)
+
+        self.assertEqual(obj.data.color_attributes.active_color.name, original_active)
+        mesh_node = document.getElementsByTagName("mesh")[0]
+        color_sources = [
+            source
+            for source in mesh_node.getElementsByTagName("source")
+            if source.getAttribute("id").endswith("-vcol")
+        ]
+        self.assertEqual(len(color_sources), 1)
+        accessor = color_sources[0].getElementsByTagName("accessor")[0]
+        self.assertEqual(int(accessor.getAttribute("stride")), 4)
+        self.assertEqual(len(accessor.getElementsByTagName("param")), 4)
+        float_array = color_sources[0].getElementsByTagName("float_array")[0]
+        exported_values = [
+            float(value) for value in float_array.firstChild.data.strip().split()[:4]
+        ]
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            color_layer = bm.loops.layers.color.get("Alpha")
+            expected_rgb = list(bm.faces[0].loops[0][color_layer][:3])
+        finally:
+            bm.free()
+        self.assertEqual(exported_values[:3], [1.0, 1.0, 1.0])
+        self.assertAlmostEqual(exported_values[3], sum(expected_rgb) / 3.0, places=5)
+        triangles = mesh_node.getElementsByTagName("triangles")[0]
+        self.assertIn(
+            "COLOR",
+            {
+                input_.getAttribute("semantic")
+                for input_ in triangles.getElementsByTagName("input")
+            },
+        )
+
+    def test_b28_point_float_color_exports_with_active_selection_restored(self):
+        from xml.dom import minidom
+
+        from io_bcry_exporter.exporter.dae_geometry import CrytekDaeExporter
+
+        export_root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(export_root)
+        node = bpy.data.collections.new("X.cgf")
+        export_root.children.link(node)
+        obj = self._mesh("X", collection=node)
+        obj.data.materials.append(bpy.data.materials.new("X__physNone"))
+        color_attr = obj.data.color_attributes.new(
+            name="VertexIllumination", type="FLOAT_COLOR", domain="POINT"
+        )
+        for item in color_attr.data:
+            item.color = (0.1, 0.2, 0.3, 1.0)
+        obj.data.color_attributes.active_color = color_attr
+        original_active = color_attr.name
+        obj.data.update()
+
+        exporter = CrytekDaeExporter(
+            SimpleNamespace(
+                export_selected_nodes=False,
+                export_for_lumberyard=False,
+                custom_normals=False,
+                apply_modifiers=False,
+                include_material_textures=False,
+            )
+        )
+        document = minidom.Document()
+        root = document.createElement("library_geometries")
+        document.appendChild(root)
+        exporter._doc = document
+        exporter._export_library_geometries(root)
+
+        self.assertEqual(obj.data.color_attributes.active_color.name, original_active)
+        color_sources = [
+            source
+            for source in root.getElementsByTagName("source")
+            if source.getAttribute("id").endswith("-vcol")
+        ]
+        self.assertEqual(len(color_sources), 1)
+        accessor = color_sources[0].getElementsByTagName("accessor")[0]
+        self.assertEqual(int(accessor.getAttribute("stride")), 3)
 
     def test_b27_scene_frame_rate_is_inside_asset_header(self):
         from io_bcry_exporter.exporter import dae_base

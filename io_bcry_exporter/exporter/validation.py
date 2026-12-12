@@ -624,8 +624,9 @@ def _check_color_layers(obj, issues):
             ValidationIssue(
                 "VertexColor",
                 obj.name,
-                "alpha color attribute needs explicit CryEngine Alpha mapping",
-                blocking=True,
+                "alpha color attribute is exported as COLLADA RGBA "
+                "with alpha derived from RGB",
+                blocking=False,
             )
         )
 
