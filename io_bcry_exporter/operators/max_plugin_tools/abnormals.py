@@ -186,8 +186,12 @@ def _get_uv_layer(mesh, channel, create=False, name="AbnormalsUV"):
     return mesh.uv_layers[index] if index < len(mesh.uv_layers) else layer
 
 
-def _read_color_value(attr, index):
+def _read_color_value(attr, index, channel="VERTEX_COLOR"):
     color = attr.data[index].color
+    if channel == "VERTEX_ALPHA":
+        # The Alpha layer stores the group in its alpha component; RGB is
+        # derived display data and must not be averaged into the value.
+        return float(color[3])
     return sum(color[:3]) / 3.0
 
 
@@ -216,7 +220,7 @@ def _read_group_value(mesh, poly, channel, uv_channel=3):
     data_index = _color_data_index(mesh, attr, first_loop)
     if data_index >= len(attr.data):
         return 1.0
-    return _read_color_value(attr, data_index)
+    return _read_color_value(attr, data_index, channel)
 
 
 def _write_group_value(mesh, poly, channel, value, uv_channel=3):
@@ -239,8 +243,11 @@ def _write_group_value(mesh, poly, channel, value, uv_channel=3):
     attr = get_color_attribute(mesh, layer_name, create=True)
     if attr is None:
         return
-    # BCRYExporter's `Alpha` convention also derives output alpha from RGB.
-    color = (value, value, value, 1.0)
+    if channel == "VERTEX_ALPHA":
+        # The Alpha layer stores the group in its alpha component.
+        color = (value, value, value, value)
+    else:
+        color = (value, value, value, 1.0)
     written = set()
     for loop_index in poly.loop_indices:
         data_index = _color_data_index(mesh, attr, loop_index)

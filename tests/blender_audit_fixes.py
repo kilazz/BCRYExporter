@@ -8349,6 +8349,47 @@ class AuditFixTests(unittest.TestCase):
         selected = [poly for poly in mesh.polygons if poly.select]
         self.assertEqual(len(selected), len(mesh.polygons))
 
+    def test_j31_abnormals_alpha_channel_reads_alpha_component(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalAlphaChan")
+        mesh = obj.data
+        attr = mesh.color_attributes.new(
+            name=abnormals.ALPHA_LAYER, type="FLOAT_COLOR", domain="CORNER"
+        )
+        for data in attr.data:
+            data.color = (0.9, 0.9, 0.9, 0.2)
+        value = abnormals._read_group_value(
+            mesh, mesh.polygons[0], "VERTEX_ALPHA", uv_channel=3
+        )
+        self.assertAlmostEqual(value, 0.2, places=5)
+
+        abnormals._write_group_value(
+            mesh, mesh.polygons[0], "VERTEX_ALPHA", 0.3, uv_channel=3
+        )
+        value = abnormals._read_group_value(
+            mesh, mesh.polygons[0], "VERTEX_ALPHA", uv_channel=3
+        )
+        self.assertAlmostEqual(value, 0.3, places=5)
+
+    def test_j32_abnormals_point_layer_write_only_touches_face_vertices(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalPointWrite")
+        mesh = obj.data
+        attr = mesh.color_attributes.new(
+            name=abnormals.ABNORMALS_LAYER, type="FLOAT_COLOR", domain="POINT"
+        )
+        for data in attr.data:
+            data.color = (0.0, 0.0, 0.0, 1.0)
+        face_vertices = set(mesh.polygons[0].vertices)
+        abnormals._write_group_value(
+            mesh, mesh.polygons[0], "VERTEX_COLOR", 0.2, uv_channel=3
+        )
+        for index, data in enumerate(attr.data):
+            expected = 0.2 if index in face_vertices else 0.0
+            self.assertAlmostEqual(data.color[0], expected, places=5)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
