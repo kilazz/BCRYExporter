@@ -1943,6 +1943,8 @@ class AuditFixTests(unittest.TestCase):
             "weapon bone",
             "Weapon_Bone",
             "WEAPON_BONE",
+            "Bip01 Weapon_Bone",
+            "Bip01 weapon bone",
         )
         for index, alias in enumerate(aliases):
             with self.subTest(alias=alias):

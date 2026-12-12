@@ -67,6 +67,12 @@ def _normalize_bone_name(name):
     return " ".join(name.replace("_", " ").lower().split())
 
 
+def _is_weapon_bone_name(name):
+    """Matches `weapon_bone` and rigs that prefix it, such as `Bip01 weapon_bone`."""
+    normalized = _normalize_bone_name(name)
+    return normalized == "weapon bone" or normalized.endswith(" weapon bone")
+
+
 def _canonical_twist_bone_name(name):
     normalized = _normalize_bone_name(name).removesuffix(".001")
     return _TWIST_NAME_ALIASES.get(normalized, normalized)
@@ -1232,9 +1238,7 @@ def _check_bones(
     issues.extend(twist_issues)
 
     weapon_bones = [
-        bone
-        for bone in armature.data.bones
-        if _normalize_bone_name(bone.name) == "weapon bone"
+        bone for bone in armature.data.bones if _is_weapon_bone_name(bone.name)
     ]
     for weapon_bone in weapon_bones:
         object_children = [
