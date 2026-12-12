@@ -95,6 +95,23 @@ class CryToolsTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Target"))
 
+    def test_transfer_morphs_empty_source_is_skipped(self):
+        from io_bcry_exporter.operators.morph_ops import _transfer_coords
+
+        source_mesh = bpy.data.meshes.new("EmptySourceMesh")
+        source = bpy.data.objects.new("EmptySource", source_mesh)
+        source.shape_key_add(name="Basis", from_mix=False)
+        source.shape_key_add(name="Morph", from_mix=False)
+        target_mesh = bpy.data.meshes.new("EmptySourceTargetMesh")
+        target_mesh.from_pydata(
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            [],
+            [(0, 1, 2)],
+        )
+        target = bpy.data.objects.new("EmptySourceTarget", target_mesh)
+        self.assertEqual(_transfer_coords(source, target, nearest=True), {})
+        self.assertEqual(_transfer_coords(source, target, nearest=False), {})
+
     def test_transfer_and_lod_morphs(self):
         source = self._mesh()
         self._shape_key(source, "Smile", (0.1, 0.0, 0.0))

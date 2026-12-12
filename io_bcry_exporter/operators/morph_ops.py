@@ -161,6 +161,8 @@ def _transfer_coords(source, target, nearest=False):
             ]
             result[key.name] = [co.copy() for co in result[key.name]]
             continue
+        if not source_base:
+            continue
         tree = kdtree.KDTree(len(source_base))
         for index, co in enumerate(source_base):
             tree.insert(co, index)
