@@ -678,7 +678,9 @@ def _resolve_material_texture(reference, mtl_path, search_roots):
 
     seen = set()
     for candidate in _texture_path_candidates(reference, mtl_path, search_roots):
-        key = str(candidate).casefold()
+        # Keep case variants distinct: on case-sensitive filesystems
+        # `textures/` and `Textures/` can both exist and only one matches.
+        key = str(candidate)
         if key in seen:
             continue
         seen.add(key)

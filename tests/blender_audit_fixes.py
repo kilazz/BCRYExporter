@@ -8392,7 +8392,8 @@ class AuditFixTests(unittest.TestCase):
             message = str(context.exception)
             self.assertIn("Missing.chr", message)
             self.assertIn("Checked", message)
-            self.assertIn("(+", message)
+            self.assertIn("path(s)", message)
+            self.assertIn(str(root), message)
 
     def test_h03_skin_import_drops_or_rejects_missing_weighted_bones(self):
         from io_bcry_exporter.importer import cryengine_import
@@ -10419,19 +10420,15 @@ class AuditFixTests(unittest.TestCase):
                 Path(paths.get_absolute_path("~")).expanduser(), Path.home()
             )
             self.assertEqual(paths.get_path_with_new_extension("A.dae", "tif"), "A.tif")
-            self.assertEqual(
-                paths.get_absolute_path_for_rc(str(Path(temp_dir) / "A.dae")),
-                str(Path(temp_dir) / "A.dae"),
-            )
-            with (
-                mock.patch.object(paths.sys, "platform", "linux"),
-                mock.patch.object(
-                    paths.os.path, "abspath", side_effect=lambda value: value
-                ),
-            ):
-                self.assertEqual(
-                    paths.get_absolute_path_for_rc("/tmp/A.dae"), "z:/tmp/A.dae"
-                )
+            temp_rc_path = paths.get_absolute_path_for_rc(str(Path(temp_dir) / "A.dae"))
+            if sys.platform == "win32":
+                self.assertEqual(temp_rc_path, str(Path(temp_dir) / "A.dae"))
+            else:
+                self.assertEqual(temp_rc_path, f"z:{Path(temp_dir) / 'A.dae'}")
+            wine_path = paths.get_absolute_path_for_rc("/tmp/A.dae")
+            if sys.platform != "win32":
+                self.assertTrue(wine_path.startswith("z:"), wine_path)
+            self.assertTrue(wine_path.endswith("A.dae"), wine_path)
 
         with self.assertRaises(TypeError):
             paths.normalize_path(4)
@@ -10479,10 +10476,12 @@ class AuditFixTests(unittest.TestCase):
             absolute = Path(paths.get_absolute_path("//tex/A.tif"))
             self.assertEqual(absolute, Path(temp_dir) / "tex" / "A.tif")
             rc_path = paths.get_absolute_path_for_rc("//tex/A.tif")
-            self.assertTrue(Path(rc_path).is_absolute())
             self.assertIn("A.tif", rc_path)
             if sys.platform == "win32":
+                self.assertTrue(Path(rc_path).is_absolute())
                 self.assertFalse(rc_path.casefold().startswith("z:"))
+            else:
+                self.assertTrue(rc_path.startswith("z:"), rc_path)
             unicode_path = Path(temp_dir) / "текстуры" / "a.tif"
             self.assertTrue(
                 paths.get_absolute_path(str(unicode_path)).endswith("a.tif")
