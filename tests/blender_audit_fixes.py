@@ -10145,6 +10145,45 @@ class AuditFixTests(unittest.TestCase):
             name_node.image = normal_img
             self.assertIs(mat_mod.get_normal_texture(named), normal_img)
 
+    def test_i08_path_helper_validation_and_wine_prefix(self):
+        import tempfile
+
+        from io_bcry_exporter.utils import paths
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original = Path(temp_dir) / "Scene.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=str(original))
+            self.assertEqual(
+                Path(paths.get_absolute_path("//tex/A.tif")),
+                Path(temp_dir) / "tex" / "A.tif",
+            )
+            self.assertEqual(
+                Path(paths.get_absolute_path("~")).expanduser(), Path.home()
+            )
+            self.assertEqual(paths.get_path_with_new_extension("A.dae", "tif"), "A.tif")
+            self.assertEqual(
+                paths.get_absolute_path_for_rc(str(Path(temp_dir) / "A.dae")),
+                str(Path(temp_dir) / "A.dae"),
+            )
+            with (
+                mock.patch.object(paths.sys, "platform", "linux"),
+                mock.patch.object(
+                    paths.os.path, "abspath", side_effect=lambda value: value
+                ),
+            ):
+                self.assertEqual(
+                    paths.get_absolute_path_for_rc("/tmp/A.dae"), "z:/tmp/A.dae"
+                )
+
+        with self.assertRaises(TypeError):
+            paths.normalize_path(4)
+        with self.assertRaises(ValueError):
+            paths.build_path()
+        with self.assertRaises(ValueError):
+            paths.build_path("", "b")
+        with self.assertRaises(ValueError):
+            paths.trim_path_to("a/b", "")
+
     def test_g09_path_helpers_round_trip(self):
         import tempfile
 
