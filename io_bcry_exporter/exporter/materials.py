@@ -490,9 +490,16 @@ def set_material_attributes(material, material_name, material_node):
 
     material_node.setAttribute("Shader", shader)
     material_node.setAttribute("GenMask", "60400000")
-    material_node.setAttribute(
-        "StringGenMask", "%NORMAL_MAP%SPECULAR_MAP%SUBSURFACE_SCATTERING"
-    )
+    # CE 5.7 reads the names in `StringGenMask` and builds the mask itself, so
+    # unknown names cost the feature and an empty result clears the mask. The
+    # shipped 5.7 materials name the bump and gloss maps this way.
+    gen_tokens = []
+    if get_normal_texture(material) is not None:
+        gen_tokens.append("%BUMP_MAP")
+    if get_specular_texture(material) is not None:
+        gen_tokens.append("%GLOSS_MAP")
+    gen_tokens.append("%SUBSURFACE_SCATTERING")
+    material_node.setAttribute("StringGenMask", "".join(gen_tokens))
     material_node.setAttribute("SurfaceType", "")
     material_node.setAttribute("MatTemplate", "")
 

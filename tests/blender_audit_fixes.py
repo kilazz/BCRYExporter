@@ -6960,9 +6960,13 @@ class AuditFixTests(unittest.TestCase):
             self.assertEqual(hero_mat.get("MtlFlags"), "524416")
             self.assertEqual(hero_mat.get("Shader"), "Illum")
             self.assertEqual(hero_mat.get("GenMask"), "60400000")
-            self.assertIn("%NORMAL_MAP%", hero_mat.get("StringGenMask"))
-            self.assertIn("%SPECULAR_MAP%", hero_mat.get("StringGenMask"))
-            self.assertIn("SUBSURFACE_SCATTERING", hero_mat.get("StringGenMask"))
+            # CE 5.7 knows `%BUMP_MAP` and `%GLOSS_MAP`; the old
+            # `%NORMAL_MAP` / `%SPECULAR_MAP` names build an empty mask.
+            self.assertIn("%BUMP_MAP", hero_mat.get("StringGenMask"))
+            self.assertIn("%GLOSS_MAP", hero_mat.get("StringGenMask"))
+            self.assertIn("%SUBSURFACE_SCATTERING", hero_mat.get("StringGenMask"))
+            self.assertNotIn("NORMAL_MAP", hero_mat.get("StringGenMask"))
+            self.assertNotIn("SPECULAR_MAP", hero_mat.get("StringGenMask"))
             self.assertEqual(hero_mat.get("SurfaceType"), "")
             self.assertEqual(hero_mat.get("MatTemplate"), "")
             for attr in ("Diffuse", "Specular", "Emissive", "Opacity", "Shininess"):
