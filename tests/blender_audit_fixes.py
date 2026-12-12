@@ -7535,14 +7535,15 @@ class AuditFixTests(unittest.TestCase):
             obj["HeroRigF06_Start"] = float("inf")
             self.assertEqual(rng(), (1, 250))
 
-            # Clip start/end come from the validated range via frame_to_time.
+            # Clip start/end come from the validated range via frame_to_time,
+            # which uses the fixed RC rate of 30 fps.
             from io_bcry_exporter.utils import frame_to_time
 
             obj["HeroRigF06_Start"] = 10
             obj["HeroRigF06_End"] = 40
             start, end = rng()
             self.assertAlmostEqual(
-                frame_to_time(end) - frame_to_time(start), 30 / 24, places=4
+                frame_to_time(end) - frame_to_time(start), 1.0, places=4
             )
         finally:
             scene.frame_start, scene.frame_end = saved_start, saved_end
@@ -7562,17 +7563,16 @@ class AuditFixTests(unittest.TestCase):
             scene.frame_end,
         )
         try:
-            # Valid rates agree between helper and frame_to_time.
+            # `scene_frame_rate` validates the scene; `frame_to_time` uses the
+            # fixed RC rate, so a 24 fps scene keeps frame numbers in CE.
             scene.render.fps = 24
             scene.render.fps_base = 1.0
             self.assertAlmostEqual(bcry_utils.scene_frame_rate(), 24.0)
-            self.assertAlmostEqual(bcry_utils.frame_to_time(48), 2.0)
+            self.assertAlmostEqual(bcry_utils.frame_to_time(48), 1.6, places=4)
             scene.render.fps = 30
             scene.render.fps_base = 1.001
             self.assertAlmostEqual(bcry_utils.scene_frame_rate(), 30 / 1.001, places=4)
-            self.assertAlmostEqual(
-                bcry_utils.frame_to_time(30), 30 / (30 / 1.001), places=4
-            )
+            self.assertAlmostEqual(bcry_utils.frame_to_time(30), 1.0, places=4)
 
             # Invalid rates are rejected instead of emitting garbage times.
             # RNA clamps fps/fps_base on write, so pass values explicitly.

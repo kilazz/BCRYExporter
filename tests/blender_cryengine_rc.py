@@ -231,6 +231,8 @@ class CryEngineRCTests(unittest.TestCase):
             mesh_object.data.materials.append(bpy.data.materials.new("FanBlade"))
 
             scene = bpy.context.scene
+            scene.render.fps = 24
+            scene.render.fps_base = 1.0
             scene.frame_start = 1
             scene.frame_end = 13
             mesh_object.rotation_euler = (0.0, 0.0, 0.0)
@@ -274,6 +276,23 @@ class CryEngineRCTests(unittest.TestCase):
             chunks = inspect_rc_output(str(root / "fan.cga"))["chunks"]
             self.assertIn("Controller", chunks)
             self.assertIn("Timing", chunks)
+
+            # RC samples at a fixed 30 fps, so frames 1..13 stay 13 samples
+            # even when the scene runs at 24 fps.
+            import struct
+
+            from io_bcry_exporter.importer import chunk_reader
+
+            parsed = chunk_reader.parse_chunks(root / "fan.cga")
+            timing = next(
+                entries[0].data
+                for chunk_type, entries in parsed.chunks.items()
+                if chunk_reader.chunk_type_name(chunk_type) == "Timing"
+            )
+            samples = struct.unpack_from("<i", timing, 0)[0]
+            samples_per_second = struct.unpack_from("<f", timing, 4)[0]
+            self.assertEqual(samples, 13)
+            self.assertAlmostEqual(samples_per_second, 30.0, places=4)
 
             for group_to_remove in (group, export_collection):
                 bpy.data.collections.remove(group_to_remove)

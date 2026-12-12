@@ -87,9 +87,16 @@ def scene_frame_rate(fps=None, fps_base=None):
     return fps / fps_base
 
 
+# The Resource Compiler turns DAE seconds back into track ticks with a fixed
+# rate (`const float fps = 30.0f` in ColladaLoader.cpp), so the same base must
+# build the times. A key on frame 10 then stays on frame 10 in CryEngine, even
+# when the Blender scene runs at 24 fps.
+RC_FRAME_RATE = 30.0
+
+
 def frame_to_time(frame):
-    """Converts a Blender timeline frame number to seconds via scene_frame_rate."""
-    return frame / scene_frame_rate()
+    """Convert a timeline frame to COLLADA seconds at the RC frame rate."""
+    return float(frame) / RC_FRAME_RATE
 
 
 def matrix_to_string(matrix):
