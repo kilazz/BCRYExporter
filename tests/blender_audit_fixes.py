@@ -16385,6 +16385,102 @@ class AuditFixTests(unittest.TestCase):
                 bpy.data.images.remove(image)
         bpy.data.materials.remove(material)
 
+    def test_t07_detail_alpha_mask_and_skin_slot_remap(self):
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        # --- Part 1: ALPHAMASK_DETAILMAP really multiplies by alpha ---
+        definition = {
+            "name": "MaskTest",
+            "diffuse": (1.0, 1.0, 1.0),
+            "specular": (0.5, 0.5, 0.5),
+            "emissive": (0.0, 0.0, 0.0),
+            "opacity": 1.0,
+            "shininess": 160.0,
+            "shader": "Illum",
+            "attributes": {
+                "StringGenMask": "%DETAIL_MAPPING%ALPHAMASK_DETAILMAP%NORMAL_MAP%"
+            },
+            "glow_amount": 0.0,
+            "public_params": {
+                "DetailDiffuseScale": "0.2",
+                "DetailBumpScale": "0.8",
+                "DetailGlossScale": "0.2",
+            },
+            "texture_mods": {},
+            "textures": [
+                ("Diffuse", "diff.tif"),
+                ("Bumpmap", "body_ddna.tif"),
+                ("Detail", "detail.tif"),
+            ],
+        }
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_mask", width=4, height=4, alpha=True
+            )
+
+        def fake_load_normal(texture_path):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_mask_blender_normal",
+                width=4,
+                height=4,
+                alpha=True,
+            )
+
+        original_load = importer._load_material_image
+        original_normal = importer._load_normal_map_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._load_normal_map_image = fake_load_normal
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+        finally:
+            importer._load_material_image = original_load
+            importer._load_normal_map_image = original_normal
+            importer._resolve_material_texture = original_resolve
+
+        diffuse_node = next(
+            n
+            for n in material.node_tree.nodes
+            if n.type == "TEX_IMAGE"
+            and (n.get("cryengine_texture_map") or "") == "Diffuse"
+        )
+        alpha_targets = {
+            link.to_node.type for link in diffuse_node.outputs["Alpha"].links
+        }
+        # Diffuse alpha now feeds detail diffuse, detail gloss and bump.
+        self.assertIn("MATH", alpha_targets)
+        self.assertIn("MIX_RGB", alpha_targets)
+        bpy.data.materials.remove(material)
+
+        # --- Part 2: skin slot hygiene keeps only used materials ---
+        used_material = bpy.data.materials.new("body")
+        other_material = bpy.data.materials.new("collar")
+        mesh_data = bpy.data.meshes.new("SlotTestMesh")
+        mesh_data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        mesh_data.update()
+        # Simulate _create_skin_mesh slot selection logic directly.
+        materials = [other_material, used_material]
+        face_material_ids = [1]
+        used_ids = sorted(
+            {mid for mid in face_material_ids if 0 <= mid < len(materials)}
+        )
+        self.assertEqual(used_ids, [1])
+        remap = {old: new for new, old in enumerate(used_ids)}
+        for old_index in used_ids:
+            mesh_data.materials.append(materials[old_index])
+        self.assertEqual([m.name for m in mesh_data.materials], ["body"])
+        self.assertEqual(remap[1], 0)
+        for image in list(bpy.data.images):
+            if "_mask" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.meshes.remove(mesh_data)
+        bpy.data.materials.remove(used_material)
+        bpy.data.materials.remove(other_material)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)

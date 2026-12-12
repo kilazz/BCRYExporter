@@ -356,6 +356,9 @@ def _create_blender_material(definition, mtl_path, search_roots):
     # (legacy files). A Detail texture listed without either (for
     # example nanosuit "collar") must stay unconnected.
     detail_enabled = _definition_enables_detail(definition)
+    mask_detail_by_alpha = _definition_has_detail_mask(definition)
+    # Filled while reading textures: Alpha output of the Diffuse node.
+    diffuse_alpha_socket = None
 
     for index, (map_name, reference) in enumerate(definition["textures"]):
         texture_path = _resolve_material_texture(reference, mtl_path, search_roots)
@@ -407,6 +410,8 @@ def _create_blender_material(definition, mtl_path, search_roots):
 
         if normalized_map in ("diffuse", "albedo", "basecolor"):
             diffuse_texture_nodes.append(color_output)
+            if diffuse_alpha_socket is None:
+                diffuse_alpha_socket = texture_node.outputs.get("Alpha")
         elif normalized_map == "detail":
             detail_texture_nodes.append((color_output, texture_node))
         elif normalized_map in ("bumpmap", "normalmap", "normal"):
@@ -471,8 +476,8 @@ def _create_blender_material(definition, mtl_path, search_roots):
                 detail_color,
                 detail_node,
                 detail_diffuse_scale,
-                diffuse_texture_nodes[0],
-                mask_by_diffuse_alpha=_definition_has_detail_mask(definition),
+                diffuse_alpha_socket,
+                mask_by_diffuse_alpha=mask_detail_by_alpha,
                 location=(-50, -300),
             )
         node_tree.links.new(base_color, shader.inputs["Base Color"])
@@ -492,10 +497,8 @@ def _create_blender_material(definition, mtl_path, search_roots):
             detail_color,
             detail_node,
             detail_gloss_scale,
-            mask_by_diffuse_alpha=_definition_has_detail_mask(definition),
-            diffuse_alpha_node=diffuse_texture_nodes[0]
-            if diffuse_texture_nodes
-            else None,
+            mask_by_diffuse_alpha=mask_detail_by_alpha,
+            diffuse_alpha_socket=diffuse_alpha_socket,
             location=(-300, -900),
         )
         if gloss_add is None:
@@ -534,7 +537,20 @@ def _create_blender_material(definition, mtl_path, search_roots):
         bump = node_tree.nodes.new("ShaderNodeBump")
         bump.location = (-150, -520)
         bump.inputs["Strength"].default_value = detail_bump_scale
-        node_tree.links.new(detail_color, bump.inputs["Height"])
+        bump_height = detail_color
+        if mask_detail_by_alpha and diffuse_alpha_socket is not None:
+            # CryEngine multiplies the whole centered detail sample by
+            # the diffuse alpha (%ALPHAMASK_DETAILMAP%), so the bump
+            # term is masked too. Without this the detail pattern shows
+            # exactly where the base texture is transparent.
+            masked = node_tree.nodes.new("ShaderNodeMixRGB")
+            masked.blend_type = "MULTIPLY"
+            masked.location = (-300, -520)
+            masked.inputs["Fac"].default_value = 1.0
+            node_tree.links.new(detail_color, masked.inputs["Color1"])
+            node_tree.links.new(diffuse_alpha_socket, masked.inputs["Color2"])
+            bump_height = masked.outputs["Color"]
+        node_tree.links.new(bump_height, bump.inputs["Height"])
         detail_normal_nodes.append(bump)
 
     # Specular map: CryEngine multiplies BOTH the reflectance color
@@ -790,7 +806,7 @@ def _add_detail_diffuse(
     detail_color_socket,
     detail_node,
     diffuse_scale,
-    _diffuse_color_socket=None,
+    diffuse_alpha_socket=None,
     *,
     mask_by_diffuse_alpha=False,
     location=(0, 0),
@@ -807,6 +823,16 @@ def _add_detail_diffuse(
     centered = _centered_detail_channel(
         node_tree, detail_color_socket, "B", diffuse_scale, location
     )
+    if mask_by_diffuse_alpha and diffuse_alpha_socket is not None:
+        # %ALPHAMASK_DETAILMAP%: detail *= diffuse alpha, so the pattern
+        # vanishes where the base texture is transparent (most of the
+        # nanosuit diffuse maps: alpha is 0 on ~half the texels).
+        masked = node_tree.nodes.new("ShaderNodeMath")
+        masked.operation = "MULTIPLY"
+        masked.location = (location[0] + 500, location[1])
+        node_tree.links.new(centered, masked.inputs[0])
+        node_tree.links.new(diffuse_alpha_socket, masked.inputs[1])
+        centered = masked.outputs["Value"]
     # diffuse * centered  (per channel, via a MixRGB multiply by a
     # grayscale color built from the centered value)
     to_color = node_tree.nodes.new("ShaderNodeCombineColor")
@@ -832,12 +858,6 @@ def _add_detail_diffuse(
     add.inputs["Fac"].default_value = 1.0
     node_tree.links.new(base_color_socket, add.inputs["Color1"])
     node_tree.links.new(multiply.outputs["Color"], add.inputs["Color2"])
-    if mask_by_diffuse_alpha:
-        LOGGER.debug(
-            "Detail diffuse for '%s' is alpha-masked in CryEngine; the "
-            "%ALPHAMASK_DETAILMAP% mask is applied to the bump/gloss terms",
-            getattr(detail_node, "name", "detail"),
-        )
     return add.outputs["Color"]
 
 
@@ -848,15 +868,23 @@ def _detail_gloss_add(
     gloss_scale,
     *,
     mask_by_diffuse_alpha=False,
-    diffuse_alpha_node=None,
+    diffuse_alpha_socket=None,
     location=(0, 0),
 ):
     """Centered detail alpha * DetailGlossScale (CryEngine fGloss term)."""
     if gloss_scale <= 0.0:
         return None
-    return _centered_detail_channel(
+    centered = _centered_detail_channel(
         node_tree, detail_color_socket, "A", gloss_scale, location
     )
+    if mask_by_diffuse_alpha and diffuse_alpha_socket is not None:
+        masked = node_tree.nodes.new("ShaderNodeMath")
+        masked.operation = "MULTIPLY"
+        masked.location = (location[0] + 500, location[1])
+        node_tree.links.new(centered, masked.inputs[0])
+        node_tree.links.new(diffuse_alpha_socket, masked.inputs[1])
+        return masked.outputs["Value"]
+    return centered
 
 
 def _load_normal_map_image(texture_path):
@@ -1777,6 +1805,71 @@ def _compiled_material_name(chunks):
     return fallback_name
 
 
+def _compiled_submaterial_names(chunks):
+    """Sub-material names in chunk order from MTL-name chunks.
+
+    Mesh-subset nMatID indexes the sub-material list baked into the
+    compiled file (root chunk's nSubMatChunkId order), NOT the .mtl
+    file order: nanosuit_v2 declares the root list as
+    [hands_fp, arm_fp, arm_tp, helmet, glass, body, leg, ...] while
+    nanosuit_v2.mtl orders them
+    [hands_fp, arm_fp, helmet, glass, body, leg, collar, glow].
+    Using the raw id as an .mtl index therefore put leg/glass/etc.
+    materials onto the wrong mesh parts.
+    """
+    by_id = {}
+    for payload, endian, chunk_id, version in chunks.get(CHUNK_MTL_NAME, []):
+        if version == 0x0802 and len(payload) >= 132:
+            name = (
+                payload[:128]
+                .split(b"\0", 1)[0]
+                .decode("utf-8", errors="replace")
+                .strip()
+            )
+            count = struct.unpack_from(endian + "i", payload, 128)[0]
+            sub_ids = (
+                struct.unpack_from(endian + f"{count}i", payload, 132)
+                if count > 0 and len(payload) >= 132 + 4 * count
+                else ()
+            )
+            by_id[chunk_id] = (name, count, list(sub_ids))
+        elif version == 0x0800 and len(payload) >= 144:
+            name = (
+                payload[8:136]
+                .split(b"\0", 1)[0]
+                .decode("utf-8", errors="replace")
+                .strip()
+            )
+            count = struct.unpack_from(endian + "i", payload, 140)[0]
+            sub_ids = (
+                struct.unpack_from(endian + f"{count}i", payload, 144)
+                if count > 0 and len(payload) >= 144 + 4 * count
+                else ()
+            )
+            by_id[chunk_id] = (name, count, list(sub_ids))
+    # Root = the chunk with sub-materials that is not referenced as a
+    # sub-material by another (the skeleton chunks also have subs).
+    referenced = set()
+    for _name, _count, sub_ids in by_id.values():
+        referenced.update(s for s in sub_ids if s and s != -1)
+    roots = [
+        (cid, name, sub_ids)
+        for cid, (name, count, sub_ids) in by_id.items()
+        if sub_ids and cid not in referenced
+    ]
+    if not roots:
+        return []
+    # Prefer the root whose subs best match .mtl-style names is overkill;
+    # compiled skins have exactly one such root (skeleton chunk excluded
+    # because it IS referenced / has a single Skel_torso sub).
+    _cid, _root_name, sub_ids = max(roots, key=lambda r: len(r[2]))
+    names = []
+    for sub_id in sub_ids:
+        entry = by_id.get(sub_id)
+        names.append(entry[0] if entry else "")
+    return names
+
+
 def _cgf_world_matrix(node, nodes_by_id, world_matrices):
     chain = []
     seen = set()
@@ -1991,6 +2084,52 @@ def _attachment_materials(record, search_roots, fallback):
     if material_path is None:
         return fallback
     return _create_blender_materials(material_path, search_roots)
+
+
+def _remap_skin_face_ids_by_name(skin_data, chunks, materials, skin_path):
+    """Translate subset nMatIDs (chunk order) to .mtl indices (by name).
+
+    Compiled skins bake their own sub-material order
+    (MTL-name chunk); the .mtl file order can differ. nMatID indexes
+    the chunk list, so map id -> chunk sub name -> .mtl material with
+    that name. Unmapped ids keep their raw value (logged once).
+    """
+    sub_names = _compiled_submaterial_names(chunks)
+    if not sub_names:
+        return skin_data
+    by_name = {}
+    for index, material in enumerate(materials):
+        by_name.setdefault(str(material.name).casefold(), index)
+        # Blender may suffix duplicates (body.001); also key the base.
+        base = str(material.name).rsplit(".", 1)[0]
+        by_name.setdefault(base.casefold(), index)
+    remap = {}
+    for chunk_id, sub_name in enumerate(sub_names):
+        target = by_name.get(str(sub_name).casefold())
+        if target is not None and target != chunk_id:
+            remap[chunk_id] = target
+    if not remap:
+        return skin_data
+    face_ids = list(skin_data[5])
+    unknown = sorted(
+        {fid for fid in face_ids if fid not in remap and fid >= len(materials)}
+    )
+    if unknown:
+        LOGGER.warning(
+            "Skin '%s': subset material id(s) %s have no matching "
+            "sub-material in the MTL; keeping raw ids",
+            skin_path,
+            unknown,
+        )
+    skin_data = list(skin_data)
+    skin_data[5] = [remap.get(fid, fid) for fid in face_ids]
+    LOGGER.info(
+        "Skin '%s': remapped subset material ids from chunk order %s to MTL indices %s",
+        skin_path,
+        sub_names,
+        remap,
+    )
+    return tuple(skin_data)
 
 
 def _cgf_chunk_index(chunks):
@@ -2524,8 +2663,19 @@ def _create_skin_mesh(
     mesh_data = bpy.data.meshes.new(path.stem + "_Mesh")
     mesh_data.from_pydata(vertices, [], faces)
     mesh_data.update()
-    for material in materials:
-        mesh_data.materials.append(material)
+    # Keep only material slots this mesh actually faces: compiled skins
+    # carry one MTL with many sub-materials, but each .skin file uses
+    # just one (or a few). Attaching all of them puts e.g. collar/glow
+    # slots on the body mesh, where users then edit the wrong material.
+    used_ids = sorted({mid for mid in face_material_ids if 0 <= mid < len(materials)})
+    if used_ids and len(used_ids) < len(materials):
+        remap = {old: new for new, old in enumerate(used_ids)}
+        face_material_ids = [remap.get(mid, 0) for mid in face_material_ids]
+        for old_index in used_ids:
+            mesh_data.materials.append(materials[old_index])
+    else:
+        for material in materials:
+            mesh_data.materials.append(material)
     if skin_uvs is not None:
         uv_layer = mesh_data.uv_layers.new(name="UVMap")
         for polygon, face in zip(mesh_data.polygons, faces):
@@ -3376,6 +3526,10 @@ def import_skin(
         search_roots,
     )
     materials = _create_blender_materials(mtl_path, search_roots) if mtl_path else []
+    if materials:
+        skin_data = _remap_skin_face_ids_by_name(
+            skin_data, chunks, materials, skin_path
+        )
     mesh = _create_skin_mesh(
         skin_path,
         skin_path.stem + "_Mesh",
