@@ -519,7 +519,11 @@ class _DAEConverter:
         expected_folded = expected_name.casefold()
         try:
             entries = os.listdir(output_path)
-        except OSError:
+        except OSError as list_error:
+            bcPrint(
+                f"Could not list RC output directory {output_path!r}: {list_error}",
+                "debug",
+            )
             return None
         for entry in entries:
             if entry.casefold() == expected_folded:

@@ -8961,6 +8961,33 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j51_find_output_file_missing_dir_is_logged(self):
+        import tempfile as _tempfile51
+
+        from io_bcry_exporter.engine import compiler as _compiler51
+
+        converter = object.__new__(_compiler51._DAEConverter)
+        find_output = converter._DAEConverter__find_output_file
+        messages = []
+        original_print = _compiler51.bcPrint
+        _compiler51.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            with _tempfile51.TemporaryDirectory() as tmp_dir:
+                missing = tmp_dir + "/no_such_dir"
+                found = find_output(missing, "expected.CGF")
+        finally:
+            _compiler51.bcPrint = original_print
+        self.assertIsNone(found)
+        self.assertTrue(
+            any(
+                "Could not list RC output directory" in msg and level == "debug"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
