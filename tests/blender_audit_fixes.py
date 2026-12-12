@@ -2893,6 +2893,42 @@ class AuditFixTests(unittest.TestCase):
             self.assertEqual(unrelated.read_bytes(), b"unrelated")
             self.assertEqual(getattr(injected, "__notes__", []), [])
 
+    def test_b41_dae_converter_removes_only_created_stem_outputs(self):
+        import tempfile
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.engine.compiler import _DAEConverter
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = Path(temp_dir)
+            output = folder / "X.dae"
+            kept = folder / "X_keep.cgf"
+            kept.write_bytes(b"keep")
+            unrelated = folder / "Other.cgf"
+            unrelated.write_bytes(b"other")
+            created_names = ["X.cgf", "X.mtl", "X.TIF", "X.log", "X.cryasset"]
+
+            config = SimpleNamespace(make_layer=False, disable_rc=True, save_dae=True)
+            converter = _DAEConverter(config, Document(), str(output), str(output))
+
+            def fail_after_creating_outputs():
+                for name in created_names:
+                    (folder / name).write_bytes(b"partial")
+                raise RuntimeError("injected compiler failure")
+
+            with (
+                mock.patch.object(
+                    converter, "_run", side_effect=fail_after_creating_outputs
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                converter()
+
+            for name in created_names:
+                self.assertFalse((folder / name).exists(), name)
+            self.assertEqual(kept.read_bytes(), b"keep")
+            self.assertEqual(unrelated.read_bytes(), b"other")
+
     def test_generate_materials_exception_removes_created_outputs(self):
         from io_bcry_exporter.exporter import materials as material_utils
 
