@@ -453,7 +453,17 @@ def _socket_value(input_socket):
             return input_socket.default_value
         if source.type == "COMBINE_COLOR":
             return output.default_value
-    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
+    except (
+        KeyError,
+        IndexError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    ) as socket_error:
+        bcPrint(
+            f"Could not resolve constant socket value: {socket_error}",
+            "debug",
+        )
         return input_socket.default_value
     return input_socket.default_value
 
@@ -891,6 +901,11 @@ def get_material_parts(node, material):
                 index = int(parts[0])
                 name = parts[1]
             except ValueError:
+                bcPrint(
+                    f"Material name {material!r} has no numeric index; "
+                    "treating it as a plain name",
+                    "warning",
+                )
                 index = 0
                 name = material
         else:
@@ -902,6 +917,11 @@ def get_material_parts(node, material):
             name = parts[1]
             physics = parts[2]
         except ValueError:
+            bcPrint(
+                f"Material name {material!r} has no numeric index; "
+                "treating it as a plain name",
+                "warning",
+            )
             index = 0
             name = material
     elif count >= 4:
@@ -911,6 +931,11 @@ def get_material_parts(node, material):
             name = parts[2]
             physics = parts[3]
         except ValueError:
+            bcPrint(
+                f"Material name {material!r} has no numeric index; "
+                "treating it as a plain name",
+                "warning",
+            )
             index = 0
             name = material
 

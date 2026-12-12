@@ -8909,6 +8909,58 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j49_socket_value_failure_is_logged_at_debug(self):
+        from types import SimpleNamespace as _SN49
+
+        from io_bcry_exporter.exporter import materials as _mat49
+
+        class BadOutput:
+            @property
+            def default_value(self):
+                raise RuntimeError("socket value unavailable")
+
+        bad_socket = _SN49(
+            links=[_SN49(from_node=_SN49(type="RGB"), from_socket=BadOutput())],
+            default_value=0.25,
+        )
+        messages = []
+        original_print = _mat49.bcPrint
+        _mat49.bcPrint = lambda message, level="info": messages.append((message, level))
+        try:
+            value = _mat49._socket_value(bad_socket)
+        finally:
+            _mat49.bcPrint = original_print
+        self.assertEqual(value, 0.25)
+        self.assertTrue(
+            any(
+                "Could not resolve constant socket value" in msg and level == "debug"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
+    def test_j50_material_parts_bad_index_is_logged(self):
+        from io_bcry_exporter.exporter import materials as _mat50
+
+        messages = []
+        original_print = _mat50.bcPrint
+        _mat50.bcPrint = lambda message, level="info": messages.append((message, level))
+        try:
+            _group, index, name, _physics = _mat50.get_material_parts(
+                "Node", "abc__physNone__extra"
+            )
+        finally:
+            _mat50.bcPrint = original_print
+        self.assertEqual(index, 0)
+        self.assertEqual(name, "abc__physNone__extra")
+        self.assertTrue(
+            any(
+                "has no numeric index" in msg and level == "warning"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
