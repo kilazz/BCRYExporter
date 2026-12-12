@@ -38,6 +38,12 @@ C3_CGA = Path(
         r"E:\_BlackBox\CE_Test\C3_37_Edit\C3\Objects\props\interactiveobjects\doors\door_a_wood_lod1.cga",
     )
 )
+C3_SKIN = Path(
+    os.environ.get(
+        "BCRY_C3_SKIN",
+        r"E:\_BlackBox\CE_Test\C3_37_Edit\C3\Objects\weapons\us\bow\arrows_explosive_tp_LOD1.skin",
+    )
+)
 sys.path.insert(0, str(REPO_ROOT))
 
 import bpy
@@ -295,6 +301,94 @@ class CryEngineRCCgaRoundTripTests(unittest.TestCase):
             self.assertTrue((output / "door.cga.cryasset").is_file())
 
 
+class CryEngineRCSkinRoundTripTests(unittest.TestCase):
+    @unittest.skipUnless(
+        RC_PATH.is_file() and C3_SKIN.is_file(),
+        "CryEngine RC or the C3 .skin asset is not available",
+    )
+    def test_imported_c3_skin_compiles_back(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+            output.mkdir()
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            imported = bpy.ops.bcry.import_cryengine_asset(
+                "EXEC_DEFAULT", filepath=str(C3_SKIN)
+            )
+            self.assertEqual(imported, {"FINISHED"})
+            armatures = [obj for obj in bpy.data.objects if obj.type == "ARMATURE"]
+            meshes = [obj for obj in bpy.data.objects if obj.type == "MESH"]
+            self.assertTrue(armatures)
+            self.assertTrue(meshes)
+            self.assertGreater(sum(len(obj.data.vertices) for obj in meshes), 0)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("Arrows.skin")
+            export_collection.children.link(group)
+            for obj in armatures + meshes:
+                for collection in list(obj.users_collection):
+                    collection.objects.unlink(obj)
+                group.objects.link(obj)
+
+            dae = source / "Arrows.dae"
+            config = SimpleNamespace(
+                filepath=str(dae),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=True,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=False,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=True,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=False,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(output),
+            )
+            save(config)
+            self.assertTrue(dae.is_file())
+
+            result = subprocess.run(
+                [
+                    str(RC_PATH),
+                    "Arrows.dae",
+                    f"/targetroot={output}",
+                    f"/sourceroot={source}",
+                    "/platform=pc",
+                    "/refresh",
+                ],
+                cwd=source,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            compiled = output / "arrows.skin"
+            self.assertTrue(compiled.is_file())
+            self.assertGreater(compiled.stat().st_size, 0)
+
+
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(CryEngineRCTests)
     suite.addTests(
@@ -302,6 +396,9 @@ def main():
     )
     suite.addTests(
         unittest.defaultTestLoader.loadTestsFromTestCase(CryEngineRCCgaRoundTripTests)
+    )
+    suite.addTests(
+        unittest.defaultTestLoader.loadTestsFromTestCase(CryEngineRCSkinRoundTripTests)
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():
