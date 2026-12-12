@@ -426,6 +426,17 @@ class BCRY_PT_export_panel(View3DPanel, bpy.types.Panel):
             icon="FILE_REFRESH",
         )
         col.operator("bcry.batch_export", text="Batch Export", icon="FILE_REFRESH")
+        col.operator(
+            "bcry.save_export_template", text="Save Export Template", icon="PRESET"
+        )
+        col.operator(
+            "bcry.apply_export_template", text="Apply Export Template", icon="PRESET"
+        )
+        col.operator(
+            "bcry.delete_export_template",
+            text="Delete Export Template",
+            icon="PRESET",
+        )
         col.separator()
 
         # Access the global custom icon from our core module with a safe fallback

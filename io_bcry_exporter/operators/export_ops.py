@@ -40,6 +40,49 @@ def _report_operator_cancelled(operator, message):
     return {"CANCELLED"}
 
 
+def _template_operators():
+    """Build the dynamic enum items for template operators.
+
+    Blender calls this on every poll/draw, so the folder is read fresh
+    each time; a broken folder falls back to the built-in templates.
+    """
+    try:
+        from ..core.config import templates_folder
+        from ..exporter.export_templates import list_templates
+
+        folder = templates_folder()
+        names = list_templates(folder)
+    except Exception as exc:  # noqa: BLE001 - UI must keep working
+        bcPrint(f"Could not list export templates: {exc}", "warning")
+        names = ["cryengine_default"]
+    return [
+        (
+            name,
+            name,
+            "Built-in export template"
+            if name in _BUILTIN_TEMPLATE_NAMES
+            else "Saved export template",
+        )
+        for name in names
+    ]
+
+
+def _enum_template_names(self, context):
+    return _template_operators()
+
+
+_BUILTIN_TEMPLATE_NAMES = frozenset(
+    {
+        "cryengine_default",
+        "cryengine_character",
+        "cryengine_animation_only",
+        "crysis2_legacy",
+        "lumberyard",
+        "dae_only_debug",
+    }
+)
+
+
 def _unique_quick_export_output(output_dir, stem):
     """Return a collision-free scene output path in output_dir."""
     stem = utils.replace_invalid_rc_characters(stem or "untitled") or "untitled"
@@ -1462,6 +1505,135 @@ class BCRY_OT_restore_last_export_settings(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BCRY_OT_save_export_template(bpy.types.Operator, ExportHelper):
+    """Save the current export settings to Configuration as a named template."""
+
+    bl_label = "Save Export Template"
+    bl_idname = "bcry.save_export_template"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    template_name: StringProperty(
+        name="Template Name",
+        description="Name under which to save the current export settings",
+        default="my_template",
+    )
+
+    def execute(self, context):
+        from ..core.config import templates_folder
+        from ..exporter.export_templates import save_template
+
+        name = str(getattr(self, "template_name", "") or "").strip()
+        if not name:
+            return _report_operator_cancelled(self, "Give the template a name first.")
+        try:
+            path = save_template(templates_folder(), Configuration, name)
+        except (OSError, RuntimeError, ValueError, TypeError) as exception:
+            return _report_operator_cancelled(
+                self, f"Could not save export template {name!r}: {exception}"
+            )
+        bcPrint(f"Saved export template {name!r} to {path}")
+        self.report({"INFO"}, f"Saved export template {name!r}.")
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+
+class BCRY_OT_apply_export_template(bpy.types.Operator):
+    """Apply a named export template to Configuration (and save it)."""
+
+    bl_label = "Apply Export Template"
+    bl_idname = "bcry.apply_export_template"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    template_name: EnumProperty(
+        name="Template",
+        description="Built-in or saved export template to apply",
+        items=_enum_template_names,
+    )
+
+    def execute(self, context):
+        from ..core.config import templates_folder
+        from ..exporter.export_templates import (
+            apply_template_to_operator,
+            load_template,
+        )
+
+        name = str(getattr(self, "template_name", "") or "").strip()
+        if not name:
+            return _report_operator_cancelled(self, "Choose an export template first.")
+        try:
+            settings = load_template(templates_folder(), name)
+            applied = apply_template_to_operator(settings, Configuration)
+        except (
+            FileNotFoundError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+        ) as exception:
+            return _report_operator_cancelled(
+                self, f"Could not apply export template {name!r}: {exception}"
+            )
+        if not applied:
+            return _report_operator_cancelled(
+                self, f"Export template {name!r} holds no usable settings."
+            )
+        if not Configuration.save():
+            return _report_operator_cancelled(
+                self, "Could not save the applied export template."
+            )
+        bcPrint(f"Applied export template {name!r}: {', '.join(applied)}")
+        self.report(
+            {"INFO"}, f"Applied export template {name!r} ({len(applied)} setting(s))."
+        )
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+
+class BCRY_OT_delete_export_template(bpy.types.Operator):
+    """Delete a saved user export template (built-ins stay)."""
+
+    bl_label = "Delete Export Template"
+    bl_idname = "bcry.delete_export_template"
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
+
+    template_name: EnumProperty(
+        name="Template",
+        description="Saved export template to delete",
+        items=_enum_template_names,
+    )
+
+    def execute(self, context):
+        from ..core.config import templates_folder
+        from ..exporter.export_templates import delete_template
+
+        name = str(getattr(self, "template_name", "") or "").strip()
+        if not name:
+            return _report_operator_cancelled(self, "Choose an export template first.")
+        try:
+            delete_template(templates_folder(), name)
+        except (
+            FileNotFoundError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+        ) as exception:
+            return _report_operator_cancelled(
+                self, f"Could not delete export template {name!r}: {exception}"
+            )
+        self.report({"INFO"}, f"Deleted export template {name!r}.")
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+
 # Expose classes to operators/__init__.py dynamically
 classes = (
     BCRY_OT_find_rc,
@@ -1477,4 +1649,7 @@ classes = (
     BCRY_OT_error_handler,
     BCRY_OT_inspect_rc_output,
     BCRY_OT_restore_last_export_settings,
+    BCRY_OT_save_export_template,
+    BCRY_OT_apply_export_template,
+    BCRY_OT_delete_export_template,
 )

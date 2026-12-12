@@ -56,6 +56,13 @@ def _extension_config_path():
         return path
 
 
+def templates_folder():
+    """User-writable folder for named export-setting templates (JSON)."""
+    folder = os.path.join(_extension_config_path(), "export_templates")
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
 class __Configuration:
     _CONFIG_FILENAME = "bcry.json"
     _CONFIG_PATH = _extension_config_path()

@@ -15919,6 +15919,152 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(hasattr(bpy.ops.bcry, "inspect_rc_output"))
         self.assertTrue(hasattr(bpy.ops.bcry, "restore_last_export_settings"))
 
+    def test_t01_export_templates_save_load_apply_delete(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter.export_templates import (
+            BUILTIN_TEMPLATES,
+            apply_template_to_operator,
+            delete_template,
+            list_templates,
+            load_template,
+            sanitize_template_name,
+            save_template,
+            template_path,
+            validate_template_data,
+        )
+
+        # name cleaning: path parts and bad chars go, empty is rejected
+        self.assertEqual(sanitize_template_name("My Ship ../evil"), "My Ship evil")
+        with self.assertRaises(ValueError):
+            sanitize_template_name("   ")
+        with self.assertRaises(ValueError):
+            sanitize_template_name("../..")
+
+        fake_op = SimpleNamespace(
+            filepath="C:/out/Ship.dae",
+            apply_modifiers=False,
+            export_check=False,
+            generate_materials=False,
+            fix_weights=True,
+            target_profile="crysis2_ce3",
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = save_template(folder, fake_op, "My Ship")
+            self.assertTrue(os.path.isfile(path))
+            settings = load_template(folder, "My Ship")
+            self.assertFalse(settings["apply_modifiers"])
+            self.assertEqual(settings["target_profile"], "crysis2_ce3")
+            self.assertIn("My Ship", list_templates(folder))
+
+            target = SimpleNamespace(
+                apply_modifiers=True,
+                fix_weights=False,
+                target_profile="cryengine",
+                filepath="",
+            )
+            applied = apply_template_to_operator(settings, target)
+            self.assertIn("apply_modifiers", applied)
+            self.assertFalse(target.apply_modifiers)
+            self.assertTrue(target.fix_weights)
+
+            with self.assertRaises(ValueError):
+                delete_template(folder, "cryengine_default")
+            self.assertTrue(os.path.isfile(template_path(folder, "My Ship")))
+            delete_template(folder, "My Ship")
+            self.assertNotIn("My Ship", list_templates(folder))
+            with self.assertRaises(FileNotFoundError):
+                load_template(folder, "My Ship")
+
+        # built-in templates load and validate cleanly
+        for name in BUILTIN_TEMPLATES:
+            cleaned = load_template(None, name)
+            self.assertTrue(cleaned, name)
+
+        # unknown keys and wrong-typed values are dropped, not applied
+        cleaned = validate_template_data(
+            {
+                "settings": {
+                    "apply_modifiers": "yes",
+                    "target_profile": 42,
+                    "nope_field": True,
+                    "export_check": True,
+                }
+            }
+        )
+        self.assertEqual(cleaned, {"export_check": True})
+
+    def test_t02_export_template_operators_registered_and_work(self):
+        import tempfile
+
+        self.assertTrue(hasattr(bpy.ops.bcry, "save_export_template"))
+        self.assertTrue(hasattr(bpy.ops.bcry, "apply_export_template"))
+        self.assertTrue(hasattr(bpy.ops.bcry, "delete_export_template"))
+
+        from io_bcry_exporter.core import config as config_module
+        from io_bcry_exporter.operators import export_ops
+
+        original_folder = config_module.templates_folder
+        saved = {}
+
+        def fake_save(*_args):
+            saved["done"] = True
+            return True
+
+        class FakeOp:
+            def report(self, *_args, **_kwargs):
+                pass
+
+        with tempfile.TemporaryDirectory() as folder:
+            config_module.templates_folder = lambda: folder
+            original_save_method = config_module.Configuration.save
+            config_module.Configuration.save = fake_save
+            try:
+                save_op = FakeOp()
+                save_op.template_name = "Op Template"
+                orig_config = export_ops.Configuration
+                fake_config = SimpleNamespace(
+                    apply_modifiers=False,
+                    export_check=True,
+                    target_profile="cryengine",
+                    filepath="C:/out/X.dae",
+                )
+                export_ops.Configuration = fake_config
+                try:
+                    output = export_ops.BCRY_OT_save_export_template.execute(
+                        save_op, None
+                    )
+                finally:
+                    export_ops.Configuration = orig_config
+                self.assertEqual(output, {"FINISHED"})
+                self.assertTrue(
+                    any(name.endswith(".json") for name in os.listdir(folder))
+                )
+
+                apply_op = FakeOp()
+                apply_op.template_name = "cryengine_default"
+                output = export_ops.BCRY_OT_apply_export_template.execute(
+                    apply_op, None
+                )
+                self.assertEqual(output, {"FINISHED"})
+                self.assertTrue(saved.get("done"))
+
+                delete_op = FakeOp()
+                delete_op.template_name = "cryengine_default"
+                output = export_ops.BCRY_OT_delete_export_template.execute(
+                    delete_op, None
+                )
+                self.assertEqual(output, {"CANCELLED"})
+
+                delete_op.template_name = "Op Template"
+                output = export_ops.BCRY_OT_delete_export_template.execute(
+                    delete_op, None
+                )
+                self.assertEqual(output, {"FINISHED"})
+            finally:
+                config_module.templates_folder = original_folder
+                config_module.Configuration.save = original_save_method
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)
