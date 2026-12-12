@@ -11139,6 +11139,36 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(operator.filepath, original_filepath)
         self.assertNotEqual(operator.filepath, "Player_SDK.dae")
 
+    def test_restore_last_export_settings_requires_save(self):
+        from io_bcry_exporter.exporter.export_metadata import stamp_exports
+        from io_bcry_exporter.operators import export_ops
+
+        export_node = bpy.data.collections.new("SaveFailure.cgf")
+        try:
+            stamp_exports([export_node], SimpleNamespace(target_profile="crysis3_ce3"))
+            reports = []
+
+            class RestoreOperator:
+                def report(self, level, message):
+                    reports.append((level, message))
+
+            with (
+                mock.patch.object(
+                    export_ops.utils, "get_export_nodes", return_value=[export_node]
+                ),
+                mock.patch.object(export_ops.Configuration, "save", return_value=False),
+                mock.patch.object(export_ops, "_report_operator_error") as report_error,
+            ):
+                output = export_ops.BCRY_OT_restore_last_export_settings.execute(
+                    RestoreOperator(), bpy.context
+                )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+            self.assertTrue(report_error.called)
+        finally:
+            if export_node.name in bpy.data.collections:
+                bpy.data.collections.remove(export_node)
+
     def test_target_profile_saved_restored_and_invoke(self):
         from io_bcry_exporter.core.config import Configuration
         from io_bcry_exporter.exporter.export_metadata import stamp_exports

@@ -1394,7 +1394,10 @@ class BCRY_OT_restore_last_export_settings(bpy.types.Operator):
         if not applied:
             self.report({"WARNING"}, "No saved export settings on export nodes.")
             return {"CANCELLED"}
-        Configuration.save()
+        if not Configuration.save():
+            return _report_operator_cancelled(
+                self, "Could not save restored export settings."
+            )
         self.report({"INFO"}, f"Restored {len(applied)} export setting(s).")
         return {"FINISHED"}
 
