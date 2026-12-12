@@ -13962,6 +13962,35 @@ class AuditFixTests(unittest.TestCase):
             if export_node.name in bpy.data.collections:
                 bpy.data.collections.remove(export_node)
 
+    def test_validate_scene_lists_blocking_issues_first(self):
+        from io_bcry_exporter.exporter.validation import validate_scene
+
+        obj = self._mesh("SortBox")
+        obj.data.materials.append(None)
+        obj.data.materials.append(bpy.data.materials.new(name="SortMat"))
+        obj.shape_key_add(name="Basis")
+        smile = obj.shape_key_add(name="Smile")
+        smile.value = 0.5
+        export_collection = bpy.data.collections.new("SortBox.cgf")
+        bpy.context.scene.collection.children.link(export_collection)
+        export_collection.objects.link(obj)
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        root.children.link(export_collection)
+        try:
+            issues = validate_scene(check_game_profile=False)
+        finally:
+            bpy.data.collections.remove(root)
+            bpy.data.collections.remove(export_collection)
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+        flags = [issue.blocking for issue in issues]
+        self.assertEqual(
+            flags, sorted(flags, reverse=True), [i.format() for i in issues]
+        )
+        self.assertTrue(flags and flags[0], [i.format() for i in issues])
+        self.assertTrue(any(not f for f in flags), [i.format() for i in issues])
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,

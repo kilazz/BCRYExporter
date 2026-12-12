@@ -1458,6 +1458,10 @@ def validate_scene(
                 unlink_weapon_children=unlink_weapon_children,
                 unlink_weapon_bone_children=unlink_weapon_bone_children,
             )
+    # Blocking findings first so the Export Check output reads errors on
+    # top and warnings below; the sort is stable, so the check order
+    # inside each severity group is preserved.
+    issues.sort(key=lambda issue: not issue.blocking)
     return issues
 
 
