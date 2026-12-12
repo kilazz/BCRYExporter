@@ -45,9 +45,9 @@ def _is_unwanted_bone_name(name):
         return True
     normalized = _normalize(name)
     normalized = re.sub(r"\.[0-9]+$", "", normalized)
-    return (
-        "nub" in normalized or "toehelper" in normalized or normalized.endswith("heel")
-    )
+    # Tokens may arrive as "nub", "_nub" or "nub helper" spacing variants.
+    compact = normalized.replace(" ", "")
+    return "nub" in compact or "toehelper" in compact or compact.endswith("heel")
 
 
 def _bone_side(normalized):

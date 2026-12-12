@@ -83,6 +83,34 @@ class CryToolsTests(unittest.TestCase):
         self.assertGreater(output.data.vertices[0].co.x, base.data.vertices[0].co.x)
         self.assertEqual(len(output.data.materials), 1)
 
+    def test_comment_out_nub_bone_name_matching(self):
+        from io_bcry_exporter.operators.rigging_ops import _is_unwanted_bone_name
+
+        for name in (
+            "Bip01 Nub",
+            "Bip01_nub",
+            "Bip01__Nub",
+            "Bip01 Nub.001",
+            "ToeHelper",
+            "Bip01 toe_helper",
+            "Bip01 toehelper.002",
+            "Bip01 L Heel",
+            "heel",
+            "_Bip01",
+            "_Bip01__nub",
+        ):
+            self.assertTrue(_is_unwanted_bone_name(name), name)
+        for name in (
+            "Bip01",
+            "Bip01 Head",
+            "Bip01 Pelvis",
+            "Bip01 Heel Twists",
+            "Helper_L",
+            "Bip01 Spine",
+            "Bip01 Heel.001_L",
+        ):
+            self.assertFalse(_is_unwanted_bone_name(name), name)
+
     def test_lod_names_are_numeric_and_sorted(self):
         from io_bcry_exporter.utils.export_node import (
             _lod_match,
