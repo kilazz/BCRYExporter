@@ -443,6 +443,64 @@ def test_material_id_checks():
     assert game_profiles.check_material_ids(["PlainName"]) == []
 
 
+def test_readme_documents_required_workflow_and_safety():
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    required = [
+        "Blender **5.2 LTS**",
+        "blender_audit_fixes.py",
+        "blender_crytools.py",
+        "blender_export_check.py",
+        "blender_max_plugin_tools.py",
+        "blender_cryengine_import.py",
+        "blender_cryengine_rc.py",
+        "ruff check",
+        "ruff format",
+        "compileall",
+        "git diff",
+        "git diff --check",
+        "git diff --cached --check",
+        "restart Blender",
+        "reload extension",
+        "CryEngine",
+        "Wine",
+        ".cga",
+        ".anm",
+        ".i_caf",
+        ".chr",
+        ".skin",
+        ".cdf",
+        ".cgf",
+        ".cryasset",
+        ".lyr",
+        ".rcdone",
+        ".animsettings",
+        ".$animsettings",
+        ".tif",
+        ".dds",
+        ".dae",
+        ".morph",
+        ".morphs",
+        ".log",
+        ".import.log",
+        "morph_filter",
+        "overwrite_existing",
+        "check_only",
+        "detect_only",
+        "detect_inverse",
+        "keep_subfolders",
+        "file_pattern",
+        "restore_original",
+        "reparent_twist",
+        "mirror_weapon_bone",
+        "Fix Bone Orientations",
+        "Bip01",
+        "Bip01__",
+        "scene safety",
+    ]
+    for text in required:
+        assert text in readme, text
+
+
 def test_skin_influence_count():
     worst, over = game_profiles.check_skin_influences(
         [[0.5, 0.5], [0.2] * 6], "crysis1_ce2"

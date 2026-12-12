@@ -140,6 +140,9 @@ python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py
 python -m ruff check .
 python -m ruff format --check .
 python -m compileall io_bcry_exporter tests scripts
+git diff
+git diff --check
+git diff --cached --check
 cd io_bcry_exporter && blender --command extension validate
 ```
 
