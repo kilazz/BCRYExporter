@@ -71,6 +71,50 @@ Panel: **View3D → Sidebar → BCry Exporter**.
 
 Character/SKIN LODs are **independent `_LODx` export nodes**, `x` numeric: `X`, `X_LOD1`, `X_LOD2`, … (`X.skin`, `X_LOD1.skin`, …). Static CGF LODs are `X_LOD1`, `X_LOD2`, … inside `X`’s CGF node.
 
+## Export node types + generated outputs
+
+- **`X.cgf`:** static mesh; output `.cgf` + `.cryasset`; generated `.mtl` when requested; generated `.lyr`, `.rcdone`, `.log`, `.tif`, `.dds`, `.anm`, `.caf`, `.cryasset` stem-matching files created by a failed run are rolled back when possible.
+- **`X.cga`:** animated mesh / CGA; output `.cga` + `.cryasset`; verified with actual CryEngine RC. Use animated mesh content inside an `X.cga` export node; skeletal animation uses `.anm`, `.i_caf`, `.chr`, `.skin`, `.cdf`, `.chrparams`, or `.caf` as appropriate for the target CryEngine project.
+- **`X.chr`:** character skeleton + mesh; output `.chr` + `.cryasset`; generated `.mtl`, `.chrparams`, `.cdf`, `.lyr`, `.rcdone`, `.log`, `.tif`, `.dds`, `.anm`, `.caf`, `.animsettings`, `.$animsettings`, `.i_caf`, `.morph`, `.morphs` where applicable; verify final skeleton + materials in CryEngine.
+- **`X.skin`:** skinned mesh; output `.skin` + `.cryasset`; sibling `X.chr`; generated `.mtl`, `.chrparams`, `.cdf`, `.lyr`, `.rcdone`, `.log`, `.tif`, `.dds`, `.anm`, `.caf`, `.animsettings`, `.$animsettings`, `.i_caf` where applicable; verify weighted bones + skeleton names in CryEngine.
+- **`X.cdf`:** character definition + attachments; output `.cdf`, `.cryasset`, `.mtl`, `.chr`, `.skin`, `.cga`, `.cgf`, `.lyr`, `.rcdone`, `.log`, `.tif`, `.dds`, `.anm`, `.caf`, `.animsettings`, `.$animsettings`, `.chrparams`, `.i_caf` where applicable; test final asset in CryEngine.
+- **Animation:** `X.anm`, `X.i_caf`, `X.caf`, `X.animsettings`, `X.$animsettings`, `X.cryasset`, `X.lyr`, `X.rcdone`, `X.log`, `X.tif`, `X.dds`, `X.morph`, `X.morphs` outputs depend on RC + CryEngine `.chrparams` / `.cdf` references; verify playback in CryEngine. `.anm` nodes require generated `.anm` + `.anm.cryasset`; `.i_caf` uses Fakebone processing.
+
+Generated outputs + logs are **not source assets**; do not commit `.blend1`, `.rcdone`, `.lyr`, `.cryasset`, `.anm`, `.caf`, `.i_caf`, `.cga`, `.cgf`, `.chr`, `.skin`, `.cdf`, `.mtl`, `.chrparams`, `.animsettings`, `.$animsettings`, `.tif`, `.dds`, `.dae`, `.morph`, `.morphs`, `.log`, `.import.log`, caches or backups. Keep rendered screenshots, real-asset scans + external verification outputs outside repository source.
+
+## Morph + Batch + Rigging usage
+
+### Morph
+
+1. Select mesh; **Bake Morphs**: `morph_filter`, `collection_name`, `align_to_helpers`; output `<mesh>_<morph>` meshes in `<Morphs_X>` or chosen collection. Morph outputs are **not** automatically registered in `cry_export_nodes`.
+2. **Extract Morph:** select base first, then morph meshes with matching vertex count; `remove_source`.
+3. **Transfer Morphs:** select source first, then targets; `nearest`, `overwrite_existing`. Without `overwrite_existing`, existing keys are skipped. Empty-source / no matching keys are skipped safely.
+4. **Mirror Morphs:** `morph_filter`, `axis`, `direction`, `create_new`. `create_new=false` modifies in place; `create_new=true` adds `<name>_R_TO_L` / `<name>_L_TO_R`. No replace/augment/swap modes.
+5. **Create Pose Shape:** armature-modified mesh; `name`; evaluates armature with other shape-key influences temporarily zeroed + restores influences.
+6. Failed Morph operations restore original shape keys + created outputs where implemented; full scene rollback + output replacement + original CryMorphTools policy remains pending. Invalid context, invalid type, invalid property, no matching keys + no active checks return `CANCELLED`, not `FINISHED`.
+
+### Batch
+
+- **Source Folder** + **Output Folder**; `file_pattern` (relative; no absolute, `..`, empty; `**` allowed); `keep_subfolders`; `check_only`; `detect_only` + `detect_inverse`; `bone_names`; `file_list_path`; `pre_export_script`; `run_rc`; `restore_original`.
+- Source `.blend1`, generated output, output-inside-source + `.blend1` are skipped; output collision + case + sidecar policy is not complete. Empty / no-mesh / no-export-node policy is not complete.
+- Per-file `Exception` failures do not stop remaining files; `KeyboardInterrupt` + `SystemExit` propagate. Original scene restoration + per-file restoration + output atomicity are not complete. Batch logs `batch_report.txt`, BCRY logs + `.import.log` + RC logs are generated output, not commits.
+- Protected user scenes: require clean saved scene; inspect what `restore_original` can restore; keep outputs outside source; backup user work; never use Batch on protected `.blend` without explicit permission. The protected `examples/Player SDK/Player_SDK_Test.blend` is not read/modified/committed by BCRY tests.
+
+### Rigging
+
+- **Add Root Bone**, **Add Locator Locomotion**, **Fix Bone Orientations** (`source_chr`, preserve length, `SkeletonList`, `DBATable`, metadata + conservative child fallback), helper/nub cleanup, `reparent_twist`, `mirror_weapon_bone`, weapon children, `add_breakable`, `add_branch`, `add_branch_joint`, `edit_joint_node`, `edit_deformable`, `edit_physic_proxy`, `edit_render_mesh`, `edit_inverse_kinematics`, physicalization + **Apply Animation Scale**.
+- Validate rest/pose + scale + identity, no inherited shear, no invalid transforms, no influenced `_` + intentional helper bones, BCRY `Bip01` vs `Bip01__`, source matching + case + `.001`, `Smooth by Angle`, material + mesh + collection + pose + transform + visibility preservation.
+- Only verified per-operator rollback subsets are safe; **A09** + **B35** + **B36** full scene rollback + collision + validation + rename + children rest/pose policy remains pending. Backup `.blend`, inspect console + `.import.log`, verify original vs generated names + output in CryEngine.
+
+## Installation + reload + scene safety
+
+Install extension ZIP or source extension; **restart Blender or reload extension**; verify registered `bcry.*` operators; set `rc.exe`, `Texture RC`, `Game Directory`, **Target Game**, `Legacy RC`, `Save DAE`, `Save TIFFs`, `Generate Materials`, `Convert Textures`, `Make CHRPARAMS`, `Make CDF`, `Make Layer`, `VCloth`, `eight_weights`, `use_f32`, `merge`, `fix_weights`, `apply_modifiers`, `custom_normals`, `export_check`, `export_selected_nodes`, `filepath`, `output`, `source`, `output`, `file_pattern`, `source` + `output` separation, `restore_original`.
+Backup scenes + assets; keep user work untracked; inspect `git status`; don't overwrite `.blend`, `.blend1`, `.cga`, `.cgf`, `.chr`, `.skin`, `.cdf`, `.mtl`, `.cryasset`, `.chrparams`, `.anm`, `.caf`, `.i_caf`, `.animsettings`, `.$animsettings`, `.lyr`, `.rcdone`, `.tif`, `.dds`, `.dae`, `.morph`, `.morphs`, `.log`, `.import.log`; clean generated outputs only after confirming they are not user work.
+
+## Wine (non-Windows) + path containment
+
+**External Wine/CryEngine validation pending.** On Linux/macOS + Wine, run Windows `rc.exe` + CryEngine `Sandbox`, map `z:` or another drive to the correct root, keep `cwd`, `source_root`, `target_root`, `output`, `asset_root`, `game_dir`, `rc_dir`, `env`, `source`, `output`, `sourceroot`, `targetroot`, `source` + `target` consistent. Use actual supported RC keys (`/p=<platform>`, `/sourceroot`, `/targetroot`, `/refresh`, `/verbose`, `/threads`, `/vertexindexformat`, `/forceVCloth`, `/wait`); this Windows RC `/help` does not list `/source` or `/platform`, and `/p=<platform>` is used for platform. Verify generated `.dae`, `.rcdone`, `.lyr`, `.anm`, `.anm.cryasset`, `.cryasset`, `.caf`, `.animsettings`, `.$animsettings`, `.mtl`, `.tif`, `.dds`, `.cga`, `.cgf`, `.chr`, `.skin`, `.chrparams`, `.cdf`, `.i_caf`, `.morph`, `.morphs`, `.log`, `.import.log`, output scanning + `os.remove` + `os.rename`, local `z:` paths + case-sensitive FS + symlink + collision + output cleanup + rollback. No Wine + rendered + CryEngine + shader + material + physics + animation + shipped-asset test has passed in this Windows environment.
+
 ## Importing
 
 Use **Import CryEngine Asset** in N-panel or file browser. Optional **Asset Root** resolves game-relative paths. Sample: `examples/Player SDK/`. `.skin` can find sibling `X.chr`; `X_LODn.skin` can reuse `X.chr`.
