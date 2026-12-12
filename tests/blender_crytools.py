@@ -95,6 +95,64 @@ class CryToolsTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Target"))
 
+    def test_bake_morphs_exception_removes_created_data_only(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import morph_ops
+
+        base = self._mesh()
+        self._shape_key(base, "Smile", (0.1, 0.0, 0.0))
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        original_objects = {obj.name for obj in bpy.data.objects}
+        original_meshes = {mesh.name for mesh in bpy.data.meshes}
+        original_materials = {material.name for material in bpy.data.materials}
+        original_images = {image.name for image in bpy.data.images}
+        original_collections = {collection.name for collection in bpy.data.collections}
+        injected = RuntimeError("injected morph output failure")
+
+        def fail_after_partial_output(*_args, **_kwargs):
+            injected_mesh = bpy.data.meshes.new("InjectedMorphMesh")
+            injected_output = bpy.data.objects.new("InjectedMorphOutput", injected_mesh)
+            bpy.context.scene.collection.objects.link(injected_output)
+            bpy.data.materials.new("InjectedMorphMaterial")
+            bpy.data.images.new("InjectedMorphImage", width=1, height=1)
+            raise injected
+
+        class FakeOperator:
+            morph_filter = "Smile"
+            collection_name = "InjectedMorphs"
+            align_to_helpers = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = FakeOperator()
+        with mock.patch.object(
+            morph_ops,
+            "_make_target_object",
+            side_effect=fail_after_partial_output,
+        ):
+            output = morph_ops.BCRY_OT_bake_morphs.execute(operator, bpy.context)
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
+        self.assertEqual({obj.name for obj in bpy.data.objects}, original_objects)
+        self.assertEqual({mesh.name for mesh in bpy.data.meshes}, original_meshes)
+        self.assertEqual(
+            {material.name for material in bpy.data.materials}, original_materials
+        )
+        self.assertEqual({image.name for image in bpy.data.images}, original_images)
+        self.assertEqual(
+            {collection.name for collection in bpy.data.collections},
+            original_collections,
+        )
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_make_target_object_does_not_remove_colliding_original_mesh(self):
         from io_bcry_exporter.operators.morph_ops import _make_target_object
 

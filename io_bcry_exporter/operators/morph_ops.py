@@ -10,6 +10,7 @@ from bpy.props import BoolProperty, EnumProperty, StringProperty
 from mathutils import kdtree
 
 from .. import utils
+from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
 
 def _copy_mesh_data(base_mesh, target_mesh, coords):
@@ -206,20 +207,85 @@ class BCRY_OT_bake_morphs(bpy.types.Operator):
         if not keys:
             self.report({"ERROR"}, "No matching shape keys found.")
             return {"CANCELLED"}
-        name = self.collection_name.strip() or f"Morphs_{base.name}"
-        collection = bpy.data.collections.get(name)
-        if collection is None:
-            collection = bpy.data.collections.new(name)
-            context.scene.collection.children.link(collection)
-        for key in keys:
-            coords = [point.co.copy() for point in key.data]
-            _make_target_object(
-                base,
-                coords,
-                f"{base.name}_{key.name}",
-                collection,
-                use_helper=self.align_to_helpers,
+
+        original_objects = {id(obj) for obj in bpy.data.objects}
+        original_meshes = {id(mesh) for mesh in bpy.data.meshes}
+        original_materials = {id(material) for material in bpy.data.materials}
+        original_images = {id(image) for image in bpy.data.images}
+        original_collections = {id(collection) for collection in bpy.data.collections}
+
+        def restore_created_data():
+            restoration_errors = []
+
+            def remove_created(collection_name, original_ids, remove):
+                for item in list(getattr(bpy.data, collection_name)):
+                    if id(item) in original_ids:
+                        continue
+                    remove(item)
+
+            _restore_step(
+                "remove created morph objects",
+                lambda: remove_created(
+                    "objects",
+                    original_objects,
+                    lambda obj: bpy.data.objects.remove(obj, do_unlink=True),
+                ),
+                restoration_errors,
             )
+            _restore_step(
+                "remove created morph meshes",
+                lambda: remove_created(
+                    "meshes", original_meshes, bpy.data.meshes.remove
+                ),
+                restoration_errors,
+            )
+            _restore_step(
+                "remove created morph materials",
+                lambda: remove_created(
+                    "materials", original_materials, bpy.data.materials.remove
+                ),
+                restoration_errors,
+            )
+            _restore_step(
+                "remove created morph images",
+                lambda: remove_created(
+                    "images", original_images, bpy.data.images.remove
+                ),
+                restoration_errors,
+            )
+            _restore_step(
+                "remove created morph collections",
+                lambda: remove_created(
+                    "collections", original_collections, bpy.data.collections.remove
+                ),
+                restoration_errors,
+            )
+            return restoration_errors
+
+        try:
+            name = self.collection_name.strip() or f"Morphs_{base.name}"
+            collection = bpy.data.collections.get(name)
+            if collection is None:
+                collection = bpy.data.collections.new(name)
+                context.scene.collection.children.link(collection)
+            for key in keys:
+                coords = [point.co.copy() for point in key.data]
+                _make_target_object(
+                    base,
+                    coords,
+                    f"{base.name}_{key.name}",
+                    collection,
+                    use_helper=self.align_to_helpers,
+                )
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = restore_created_data()
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            self.report({"ERROR"}, rendered_message)
+            return {"CANCELLED"}
+
         self.report({"INFO"}, f"Baked {len(keys)} morph target(s).")
         return {"FINISHED"}
 
