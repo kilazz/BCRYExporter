@@ -7002,6 +7002,53 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(export_ops.Configuration.export_check)
         self.assertTrue(export_ops.Configuration.save_dae)
 
+    def test_f12_animation_operator_invoke_loads_saved_settings(self):
+        from io_bcry_exporter.operators import export_ops
+
+        class FakeOperator:
+            disable_rc = False
+            export_check = False
+            export_selected_nodes = False
+            export_for_lumberyard = False
+            save_dae = False
+            run_in_profiler = False
+
+            def report(self, level, message):
+                pass
+
+        operator = FakeOperator()
+        configuration = export_ops.Configuration._config
+        saved = {
+            "EXPORT_CHECK": True,
+            "EXPORT_SELECTED_NODES": True,
+            "EXPORT_FOR_LUMBERYARD": True,
+            "DISABLE_RC": True,
+            "SAVE_DAE": True,
+            "RUN_IN_PROFILER": True,
+        }
+        with (
+            mock.patch.dict(configuration, saved),
+            mock.patch.object(
+                export_ops.Configuration, "configured", return_value=True
+            ),
+            mock.patch.object(
+                export_ops.utils, "get_animation_export_nodes", return_value=[1]
+            ),
+            mock.patch.object(
+                export_ops.ExportHelper, "invoke", return_value={"FINISHED"}
+            ),
+        ):
+            output = export_ops.BCRY_OT_export_animations.invoke(
+                operator, bpy.context, None
+            )
+        self.assertEqual(output, {"FINISHED"})
+        self.assertTrue(operator.export_check)
+        self.assertTrue(operator.export_selected_nodes)
+        self.assertTrue(operator.export_for_lumberyard)
+        self.assertTrue(operator.disable_rc)
+        self.assertTrue(operator.save_dae)
+        self.assertTrue(operator.run_in_profiler)
+
     def test_f13_exporter_constructors_tolerate_minimal_config(self):
         from io_bcry_exporter.exporter import (
             dae_animation,
