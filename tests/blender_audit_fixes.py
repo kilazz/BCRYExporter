@@ -14258,6 +14258,60 @@ class AuditFixTests(unittest.TestCase):
                 self.assertAlmostEqual(a, e, delta=1e-3)
         bpy.data.objects.remove(base, do_unlink=True)
 
+    def test_transfer_coords_matches_by_uv(self):
+        from io_bcry_exporter.operators.morph_ops import _transfer_coords, _vertex_uvs
+
+        def build(name, coords, uvs):
+            mesh = bpy.data.meshes.new(name + "Mesh")
+            mesh.from_pydata(coords, [], [(0, 1, 2)])
+            mesh.update()
+            layer = mesh.uv_layers.new(name="UVMap")
+            for loop_uv, value in zip(layer.data, uvs * 3):
+                loop_uv.uv = value
+            obj = bpy.data.objects.new(name, mesh)
+            bpy.context.scene.collection.objects.link(obj)
+            return obj
+
+        created = []
+        try:
+            source = build(
+                "SrcUV", [(0, 0, 0), (2, 0, 0), (0, 2, 0)], [(0, 0), (1, 0), (0, 1)]
+            )
+            created.append(source)
+            source.shape_key_add(name="Basis")
+            key = source.shape_key_add(name="Move")
+            key.data[0].co = (0, 5, 0)
+            target = build(
+                "TgtUV",
+                [(0.1, 0, 0), (0.2, 0, 0), (0.3, 1.9, 0)],
+                [(0, 0), (1, 0), (0, 1)],
+            )
+            created.append(target)
+
+            self.assertEqual(
+                [tuple(uv) for uv in _vertex_uvs(source.data)],
+                [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            )
+            by_uv = _transfer_coords(source, target, nearest=True, match_by_uv=True)[
+                "Move"
+            ]
+            self.assertEqual(tuple(round(v, 4) for v in by_uv[0]), (0.1, 5.0, 0.0))
+            self.assertEqual(tuple(round(v, 4) for v in by_uv[1]), (0.2, 0.0, 0.0))
+            self.assertEqual(tuple(round(v, 4) for v in by_uv[2]), (0.3, 1.9, 0.0))
+
+            # Without UV matching the nearest position wins (all near v0).
+            by_pos = _transfer_coords(source, target, nearest=True)["Move"]
+            self.assertEqual(tuple(round(v, 4) for v in by_pos[1]), (0.2, 5.0, 0.0))
+
+            # Missing UV layer on either side falls back to position matching.
+            plain = self._mesh("TgtNoUV")
+            created.append(plain)
+            fallback = _transfer_coords(source, plain, nearest=True, match_by_uv=True)
+            self.assertIn("Move", fallback)
+        finally:
+            for obj in created:
+                bpy.data.objects.remove(obj, do_unlink=True)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,

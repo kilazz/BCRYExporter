@@ -167,7 +167,23 @@ def _ensure_shape_keys(obj):
     return obj.data.shape_keys
 
 
-def _transfer_coords(source, target, nearest=False):
+def _vertex_uvs(mesh):
+    """Return one UV per vertex from the active UV layer, or None."""
+    if not getattr(mesh, "uv_layers", None):
+        return None
+    layer = mesh.uv_layers.active
+    if layer is None:
+        return None
+    uvs = [None] * len(mesh.vertices)
+    for loop in mesh.loops:
+        if uvs[loop.vertex_index] is None:
+            uvs[loop.vertex_index] = layer.data[loop.index].uv.copy()
+    if any(uv is None for uv in uvs):
+        return None
+    return uvs
+
+
+def _transfer_coords(source, target, nearest=False, match_by_uv=False):
     source_keys = source.data.shape_keys
     if source_keys is None:
         return {}
@@ -178,11 +194,23 @@ def _transfer_coords(source, target, nearest=False):
     # target-local space so different object transforms do not skew deltas.
     source_to_target = target.matrix_world.inverted_safe() @ source.matrix_world
     source_base = [source_to_target @ point.co for point in basis.data]
+    source_uvs = _vertex_uvs(source.data) if match_by_uv else None
+    target_uvs = _vertex_uvs(target.data) if match_by_uv else None
+    uv_tree = None
+    if match_by_uv and source_uvs is not None and target_uvs is not None:
+        uv_tree = kdtree.KDTree(len(source_uvs))
+        for index, uv in enumerate(source_uvs):
+            uv_tree.insert((uv.x, uv.y, 0.0), index)
+        uv_tree.balance()
     result = {}
     for key in source_keys.key_blocks:
         if key == basis:
             continue
-        if len(key.data) == len(target.data.vertices) and not nearest:
+        if (
+            len(key.data) == len(target.data.vertices)
+            and not nearest
+            and uv_tree is None
+        ):
             result[key.name] = [
                 vertex.co + (source_to_target @ key.data[index].co - source_base[index])
                 for index, vertex in enumerate(target.data.vertices)
@@ -191,14 +219,24 @@ def _transfer_coords(source, target, nearest=False):
             continue
         if not source_base:
             continue
-        tree = kdtree.KDTree(len(source_base))
-        for index, co in enumerate(source_base):
-            tree.insert(co, index)
-        tree.balance()
+        if uv_tree is not None and len(source_uvs) == len(source_base):
+            tree = uv_tree
+            space_base = source_uvs
+        else:
+            tree = kdtree.KDTree(len(source_base))
+            for index, co in enumerate(source_base):
+                tree.insert(co, index)
+            tree.balance()
+            space_base = source_base
         target_base = [vertex.co.copy() for vertex in target.data.vertices]
         coords = []
         for index, co in enumerate(target_base):
-            _found, source_index, _distance = tree.find(co)
+            query = (
+                (target_uvs[index].x, target_uvs[index].y, 0.0)
+                if space_base is source_uvs
+                else co
+            )
+            _found, source_index, _distance = tree.find(query)
             delta = (
                 source_to_target @ key.data[source_index].co - source_base[source_index]
             )
@@ -438,6 +476,11 @@ class BCRY_OT_transfer_morphs(bpy.types.Operator):
     bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     nearest: BoolProperty(name="Nearest Vertex Fallback", default=True)
+    match_by_uv: BoolProperty(
+        name="Match by UV",
+        description="Match vertices by UV coordinates instead of position (uses the active UV layers)",
+        default=False,
+    )
     overwrite_existing: BoolProperty(
         name="Overwrite Existing Keys",
         description="Replace target shape keys that already have the same name",
@@ -485,7 +528,12 @@ class BCRY_OT_transfer_morphs(bpy.types.Operator):
         try:
             added = 0
             for target in targets:
-                coords_map = _transfer_coords(source, target, nearest=self.nearest)
+                coords_map = _transfer_coords(
+                    source,
+                    target,
+                    nearest=self.nearest,
+                    match_by_uv=getattr(self, "match_by_uv", False),
+                )
                 keys = _ensure_shape_keys(target)
                 existing = {key.name for key in keys.key_blocks}
                 for name, coords in coords_map.items():
