@@ -83,6 +83,84 @@ class CryToolsTests(unittest.TestCase):
         self.assertGreater(output.data.vertices[0].co.x, base.data.vertices[0].co.x)
         self.assertEqual(len(output.data.materials), 1)
 
+    def test_mirror_morphs_create_new_filter_repeat_and_in_place(self):
+        base = self._mesh("MirrorBase")
+        base.shape_key_add(name="Basis", from_mix=False)
+        smile = base.shape_key_add(name="Smile", from_mix=False)
+        other = base.shape_key_add(name="Other", from_mix=False)
+        for index, vertex in enumerate(base.data.vertices):
+            smile.data[index].co = vertex.co + Vector(
+                (0.0, 0.0, 0.5 if vertex.co.x > 0 else 0.0)
+            )
+            other.data[index].co = vertex.co + Vector(
+                (0.0, 0.5 if vertex.co.x > 0 else 0.0, 0.0)
+            )
+        keys = base.data.shape_keys.key_blocks
+        basis = keys["Basis"]
+        smile_before = [point.co.copy() for point in keys["Smile"].data]
+
+        bpy.ops.object.select_all(action="DESELECT")
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        result = bpy.ops.bcry.mirror_morphs(
+            "EXEC_DEFAULT",
+            axis="X",
+            direction="R_TO_L",
+            morph_filter="Smile",
+            create_new=True,
+        )
+        self.assertIn("FINISHED", result)
+        keys = base.data.shape_keys.key_blocks
+        self.assertIn("Smile_R_TO_L", keys)
+        self.assertNotIn("Other_R_TO_L", keys)
+        mirrored = keys["Smile_R_TO_L"]
+        for index, vertex in enumerate(base.data.vertices):
+            expected = basis.data[index].co.z + (0.5 if vertex.co.x < 0 else 0.0)
+            self.assertAlmostEqual(mirrored.data[index].co.z, expected, places=5)
+        self.assertEqual(
+            [point.co.z for point in keys["Smile"].data], [co.z for co in smile_before]
+        )
+
+        with self.assertRaises(RuntimeError) as context:
+            bpy.ops.bcry.mirror_morphs(
+                "EXEC_DEFAULT",
+                axis="X",
+                direction="R_TO_L",
+                morph_filter="Smile",
+                create_new=True,
+            )
+        self.assertIn("already exists", str(context.exception))
+
+        left = base.shape_key_add(name="Left", from_mix=False)
+        for index, vertex in enumerate(base.data.vertices):
+            left.data[index].co = vertex.co + Vector(
+                (0.0, 0.0, 0.25 if vertex.co.x < 0 else 0.0)
+            )
+        key_count = len(base.data.shape_keys.key_blocks)
+        left_before = [point.co.copy() for point in left.data]
+        result = bpy.ops.bcry.mirror_morphs(
+            "EXEC_DEFAULT",
+            axis="X",
+            direction="L_TO_R",
+            morph_filter="Left",
+            create_new=False,
+        )
+        self.assertIn("FINISHED", result)
+        self.assertEqual(len(base.data.shape_keys.key_blocks), key_count)
+        left = base.data.shape_keys.key_blocks["Left"]
+        for index, vertex in enumerate(base.data.vertices):
+            if vertex.co.x > 0:
+                self.assertAlmostEqual(
+                    left.data[index].co.z, left_before[index].z + 0.25, places=5
+                )
+            else:
+                self.assertAlmostEqual(
+                    left.data[index].co.z, left_before[index].z, places=5
+                )
+            self.assertAlmostEqual(
+                left.data[index].co.x, basis.data[index].co.x, places=5
+            )
+
     def test_animation_target_uses_visual_scene_node_ids(self):
         from io_bcry_exporter.exporter.dae_animation import (
             CrytekDaeAnimationExporter,
