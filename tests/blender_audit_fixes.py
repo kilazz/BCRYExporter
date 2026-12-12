@@ -9277,6 +9277,93 @@ class AuditFixTests(unittest.TestCase):
                         any(level == {"ERROR"} for level, _ in operator.reports)
                     )
 
+    def test_e06_per_file_exceptions_do_not_stop_batch(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = "hook.py"
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = True
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def __init__(self, check_only=True):
+                self.check_only = check_only
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        stages = (
+            (
+                "pre-export",
+                "_run_pre_export_script",
+                RuntimeError("injected pre-export failure"),
+            ),
+            (
+                "validation",
+                "validate_scene",
+                RuntimeError("injected validation failure"),
+            ),
+            ("export", "export.save", RuntimeError("injected export failure")),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            output = Path(temp_dir) / "output"
+            output.mkdir()
+            (source / "X.blend").write_bytes(b"")
+            patched_bpy = SimpleNamespace(
+                data=SimpleNamespace(is_dirty=False, filepath=""),
+                context=bpy.context,
+                path=bpy.path,
+                ops=SimpleNamespace(
+                    wm=SimpleNamespace(open_mainfile=lambda **_kwargs: {"FINISHED"})
+                ),
+            )
+            for stage, target_name, injected in stages:
+                with self.subTest(stage=stage):
+                    operator = FakeOperator(check_only=(stage != "export"))
+                    operator.source_dir = str(source)
+                    if stage == "export":
+                        operator.output_dir = str(output)
+                    with (
+                        mock.patch.object(batch_ops, "bpy", patched_bpy),
+                        mock.patch.object(batch_ops, "_write_batch_report"),
+                        mock.patch.object(
+                            batch_ops.utils, "get_export_nodes", return_value=[1]
+                        ),
+                        mock.patch(
+                            f"io_bcry_exporter.operators.batch_ops.{target_name}",
+                            side_effect=injected,
+                        ),
+                    ):
+                        result = batch_ops.BCRY_OT_batch_export.execute(
+                            operator, bpy.context
+                        )
+                    self.assertEqual(result, {"FINISHED"})
+                    expected_summary = "1 skipped" if stage != "export" else "1 failed"
+                    self.assertTrue(
+                        any(
+                            level == {"INFO"} and expected_summary in message
+                            for level, message in operator.reports
+                        ),
+                        operator.reports,
+                    )
+                    self.assertFalse(
+                        any("EXPORTED:" in message for _, message in operator.reports)
+                    )
+
     def test_e08_output_inside_source_is_rejected(self):
         import tempfile
 
