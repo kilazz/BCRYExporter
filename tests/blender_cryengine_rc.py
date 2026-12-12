@@ -45,6 +45,18 @@ C3_SKIN = Path(
         r"E:\_BlackBox\CE_Test\C3_37_Edit\C3\Objects\weapons\us\bow\arrows_explosive_tp_LOD1.skin",
     )
 )
+C3_CDF = Path(
+    os.environ.get(
+        "BCRY_C3_CDF",
+        r"E:\_BlackBox\CE_Test\C3_37_Edit\C3\Objects\characters\human\us\nanosuit_v2\nanosuit_v2.cdf",
+    )
+)
+C3_SKELETON = Path(
+    os.environ.get(
+        "BCRY_C3_SKELETON",
+        r"E:\_BlackBox\CE_Test\C3_37_Edit\C3\Objects\characters\human\generic\skeleton_player_generic.chr",
+    )
+)
 sys.path.insert(0, str(REPO_ROOT))
 
 import bpy
@@ -606,7 +618,9 @@ class CryEngineRCTests(unittest.TestCase):
                 if path.suffix.casefold() == ".chr" and path.is_file()
             )
             summary = inspect_rc_output(str(compiled))
+            # A real .chr carries the compiled bone chunk: 2 bones here.
             self.assertGreaterEqual(summary["bones"], 2)
+            self.assertTrue(compiled.is_file())
 
             for group_to_remove in (group, export_collection):
                 bpy.data.collections.remove(group_to_remove)
@@ -702,6 +716,7 @@ class CryEngineRCTests(unittest.TestCase):
             )
             summary = inspect_rc_output(str(compiled))
             self.assertGreaterEqual(summary["bones"], 2)
+            self.assertTrue(compiled.is_file())
             self.assertIn("CompiledMorphTargets", summary["chunks"])
 
             for group_to_remove in (group, export_collection):
@@ -1166,14 +1181,10 @@ class CryEngineRCSkinRoundTripTests(unittest.TestCase):
             self.assertTrue(meshes)
             self.assertGreater(sum(len(obj.data.vertices) for obj in meshes), 0)
 
-            export_collection = bpy.data.collections.new("cry_export_nodes")
-            bpy.context.scene.collection.children.link(export_collection)
-            group = bpy.data.collections.new("Arrows.skin")
-            export_collection.children.link(group)
-            for obj in armatures + meshes:
-                for collection in list(obj.users_collection):
-                    collection.objects.unlink(obj)
-                group.objects.link(obj)
+            # importer registered the .chr/.skin groups; export them all
+            self.assertTrue(
+                [c for c in bpy.data.collections if c.name.endswith((".chr", ".skin"))]
+            )
 
             dae = source / "Arrows.dae"
             config = SimpleNamespace(
@@ -1205,26 +1216,95 @@ class CryEngineRCSkinRoundTripTests(unittest.TestCase):
                 game_dir=str(output),
             )
             save(config)
-            self.assertTrue(dae.is_file())
+            # Multi-node export writes one DAE per node (chr + skin).
+            dae = next(source.glob("Arrows__*.dae"), dae)
+            self.assertTrue(dae.is_file(), sorted(f.name for f in source.iterdir()))
 
-            result = subprocess.run(
-                [
-                    str(RC_PATH),
-                    "Arrows.dae",
-                    f"/targetroot={output}",
-                    f"/sourceroot={source}",
-                    "/platform=pc",
-                    "/refresh",
-                ],
-                cwd=source,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            compiled = output / "arrows.skin"
-            self.assertTrue(compiled.is_file())
+            # RC needs two passes on a .chr/.skin: DAE -> uncompiled,
+            # then /refresh on the compiled file adds the bone chunk.
+            for dae_file in sorted(source.glob("Arrows__*.dae")):
+                result = subprocess.run(
+                    [
+                        str(RC_PATH),
+                        dae_file.name,
+                        f"/targetroot={output}",
+                        f"/sourceroot={source}",
+                        "/refresh",
+                    ],
+                    cwd=source,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for compiled in sorted(output.glob("*arrows*")):
+                if compiled.suffix not in (".skin", ".chr"):
+                    continue
+                result = subprocess.run(
+                    [str(RC_PATH), "/refresh", str(compiled)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            compiled = next(output.glob("*arrows*.skin"))
             self.assertGreater(compiled.stat().st_size, 0)
+            summary = inspect_rc_output(str(compiled))
+            self.assertGreaterEqual(summary["bones"], 1)
+            chr_compiled = next(output.glob("*arrows*.chr"))
+            chr_summary = inspect_rc_output(str(chr_compiled))
+            self.assertGreaterEqual(chr_summary["bones"], 1)
+
+
+class CryEngineCDFRoundTripTests(unittest.TestCase):
+    @unittest.skipUnless(
+        RC_PATH.is_file() and C3_CDF.is_file() and C3_SKELETON.is_file(),
+        "CryEngine RC or the C3 nanosuit CDF is not available",
+    )
+    def test_cdf_import_export_compiles_bones(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            from io_bcry_exporter.core.config import Configuration as _Cfg
+
+            _Cfg.game_dir = str(C3_CDF.parent.parent.parent.parent)
+            _Cfg.rc_path = str(RC_PATH)
+
+            from io_bcry_exporter.importer.cryengine_import import import_cdf
+
+            import_cdf(str(C3_CDF), ())
+
+            groups = [
+                c for c in bpy.data.collections if c.name.endswith((".chr", ".skin"))
+            ]
+            self.assertGreaterEqual(len(groups), 2)
+
+            result = bpy.ops.bcry.export_to_game(
+                "EXEC_DEFAULT",
+                filepath=str(root / "nanosuit_v2.dae"),
+                export_check=False,
+            )
+            self.assertEqual(result, {"FINISHED"})
+
+            chr_files = sorted(root.glob("*.chr"))
+            skin_files = sorted(root.glob("*.skin"))
+            self.assertTrue(chr_files, sorted(p.name for p in root.iterdir()))
+            self.assertTrue(skin_files, sorted(p.name for p in root.iterdir()))
+
+            for compiled in chr_files + skin_files:
+                summary = inspect_rc_output(str(compiled))
+                self.assertGreaterEqual(
+                    summary["bones"],
+                    1,
+                    f"{compiled.name} has no compiled-bone chunk",
+                )
+
+            reference = inspect_rc_output(str(C3_SKELETON))
+            self.assertGreaterEqual(reference["bones"], 1)
 
 
 def main():
@@ -1237,6 +1317,9 @@ def main():
     )
     suite.addTests(
         unittest.defaultTestLoader.loadTestsFromTestCase(CryEngineRCSkinRoundTripTests)
+    )
+    suite.addTests(
+        unittest.defaultTestLoader.loadTestsFromTestCase(CryEngineCDFRoundTripTests)
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():

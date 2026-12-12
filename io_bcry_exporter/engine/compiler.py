@@ -38,6 +38,32 @@ def _is_normal_map_image(image):
     return False
 
 
+def _chr_needs_u16_recompile(path):
+    """True when a .chr/.skin needs the second RC pass.
+
+    The DAE pass writes an uncompiled .chr (bones live in the old
+    uncompiled chunks, so the engine refuses it). The second pass
+    (CharacterCompiler) writes the compiled bone chunks. A second
+    pass also fails for a multi-mesh .chr, whose vertex links span
+    meshes; those files must keep the DAE-pass output rather than
+    be destroyed by a failing recompile. So: recompile when the
+    compiled bone chunk is missing and there is exactly one mesh,
+    or when the vertex count exceeds the u16 index range.
+    """
+    try:
+        from ..exporter.rc_inspect import inspect_rc_output
+
+        summary = inspect_rc_output(path)
+        if int(summary.get("vertices", 0)) > 0xFFFF:
+            return True
+        if int(summary.get("bones", 0)) > 0:
+            return False
+        return int(summary.get("meshes", 0)) == 1
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        bcPrint(f"u16 recompile check skipped for {path!r}: {error}", "debug")
+        return False
+
+
 class RCInstance:
     """Manages background threads for compiling TIF textures and DAE geometries."""
 
@@ -407,7 +433,11 @@ class _DAEConverter:
         """Ensure RC produced an asset file for every geometry export node."""
         output_path = os.path.dirname(os.path.abspath(self.__filepath))
         missing = []
-        for group in utils.get_export_nodes():
+        groups = utils.get_export_nodes()
+        only_node = getattr(self.__config, "only_node_name", None)
+        if only_node:
+            groups = [group for group in groups if group.name == only_node]
+        for group in groups:
             if utils.get_node_type(group) not in ("cgf", "cga", "chr", "skin"):
                 continue
             output_path_for_node = os.path.join(output_path, group.name)
@@ -423,13 +453,24 @@ class _DAEConverter:
         # Skip the second pass for older Resource Compilers (Crysis 2 / CE3)
         if getattr(self.__config, "legacy_rc", False):
             return
+        # The u16 recompile is a no-op for small meshes and breaks .chr
+        # files whose vertex count exceeds the u16 split (RC then reports
+        # "Different number of vertices and vertex links"). Only run it
+        # when the compiled file actually needs the 16-bit index format:
+        # files under the u16 vertex limit keep the DAE-pass output as-is.
 
         output_path = os.path.dirname(dae_path)
         ALLOWED_NODE_TYPES = ("chr", "skin")
-        for group in utils.get_export_nodes():
+        groups = utils.get_export_nodes()
+        only_node = getattr(self.__config, "only_node_name", None)
+        if only_node:
+            groups = [group for group in groups if group.name == only_node]
+        for group in groups:
             node_type = utils.get_node_type(group)
             if node_type in ALLOWED_NODE_TYPES:
                 out_file = os.path.join(output_path, group.name)
+                if not _chr_needs_u16_recompile(out_file):
+                    continue
                 args = [
                     self.__config.rc_path,
                     "/refresh",

@@ -261,12 +261,14 @@ class CrytekDaeExporterBase:
     # Material Mappings
     # ------------------------------------------------------------------------------
 
-    def _create_bind_material(self, object_):
+    def _create_bind_material(self, object_, group=None):
         """Binds materials assigned to submesh slots within the visual scene node layout."""
         bind_material = self._doc.createElement("bind_material")
         technique_common = self._doc.createElement("technique_common")
 
-        for materialname in self._m_exporter.get_materials_for_object(object_).values():
+        for materialname in self._m_exporter.get_materials_for_object(
+            object_, group
+        ).values():
             instance_material = self._doc.createElement("instance_material")
             instance_material.setAttribute("symbol", materialname)
             instance_material.setAttribute("target", f"#{materialname!s}")

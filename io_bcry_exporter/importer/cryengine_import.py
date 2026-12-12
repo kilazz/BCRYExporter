@@ -1296,6 +1296,30 @@ def _create_collection(name):
     return collection
 
 
+def _register_export_node(name, node_type, objects):
+    """Create/link a CryExportNode collection for imported objects.
+
+    Export refuses scenes without export nodes; imported characters
+    must arrive exportable. Objects keep their existing collection
+    memberships (Blender collections are multi-user links).
+    """
+    root_collection = bpy.data.collections.get("cry_export_nodes")
+    if root_collection is None:
+        root_collection = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root_collection)
+    node_name = f"{name}.{node_type}"
+    node = bpy.data.collections.get(node_name)
+    if node is None:
+        node = bpy.data.collections.new(node_name)
+        root_collection.children.link(node)
+    elif not any(child == node for child in root_collection.children):
+        root_collection.children.link(node)
+    for obj in objects:
+        if obj is not None and obj.name not in node.objects:
+            node.objects.link(obj)
+    return node
+
+
 def _resolve_mtl_path(material_reference, preferred_paths, search_roots):
     candidates = []
     if material_reference:
@@ -2498,6 +2522,24 @@ def import_cdf(
             )
         )
 
+    # Make the imported character exportable out of the box: a .chr
+    # node holding only the skeleton (a CryEngine .chr is a skeleton
+    # file: bones + physical bones, one node; RC's skinning pass reads
+    # vertex links of the FIRST mesh node only, so skinned meshes in
+    # the same group corrupt its vertex/link counts on recompile),
+    # plus one .skin node per skinned mesh so parts export individually.
+    # Attachment empties/sockets stay out of the fileType groups.
+    skinned = [o for o in imported_objects if o is not None and o.type == "MESH"]
+    model_name = chr_path.stem
+    _register_export_node(model_name, "chr", [armature])
+    for mesh_object in skinned:
+        _register_export_node(
+            mesh_object.name.rsplit("_Mesh", 1)[0]
+            if mesh_object.name.endswith("_Mesh")
+            else mesh_object.name,
+            "skin",
+            [armature, mesh_object],
+        )
     bpy.context.view_layer.objects.active = armature
     armature.select_set(True)
     LOGGER.info(
@@ -3617,6 +3659,10 @@ def import_skin(
         materials,
         missing_bone_policy=missing_bone_policy,
     )
+    _register_export_node(skin_path.stem, "chr", [armature])
+    _register_export_node(skin_path.stem, "skin", [armature, mesh])
+    # The .skin above carries the mesh; no second .chr copy is needed
+    # beyond the skeleton-only node registered here.
 
     bpy.context.view_layer.objects.active = armature
     armature.select_set(True)

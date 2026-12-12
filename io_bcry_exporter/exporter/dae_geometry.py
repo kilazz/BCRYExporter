@@ -16,6 +16,10 @@ from ..core.logger import bcPrint
 from ..engine import udp
 from ..engine.compiler import RCInstance
 from .dae_base import CrytekDaeExporterBase
+from .materials import (
+    is_skeleton_only_group,
+    skeleton_placeholder_material_name,
+)
 
 
 def _snapshot_export_names(just_selected=False):
@@ -106,22 +110,29 @@ def _filter_bone_subtree(bones, detected_name):
 class CrytekDaeExporter(CrytekDaeExporterBase):
     """COLLADA Exporter class specializing in static, animated, and skinned geometries."""
 
-    def __init__(self, config, node_types=None):
+    def __init__(self, config, node_types=None, only_node=None):
         super().__init__(config)
         # The `.anm` pass runs in its own document: RC rejects two export nodes
         # that animate nodes with the same id inside one COLLADA file.
         self._node_types = node_types or ("cgf", "cga", "chr", "skin")
+        # One export node per document when set (see `_export_geometry_nodes`):
+        # RC builds one material library per scene, so several chr/skin
+        # groups sharing meshes in one DAE lose their material subsets.
+        self._only_node = only_node
         # Shape-key target geometries written by `_export_library_geometries`,
         # keyed by (export node, mesh object name); `_process_bones` reads it.
         self._morph_targets = {}
 
     def _export_nodes(self):
         """Return export nodes that this pass writes."""
-        return [
+        nodes = [
             node
             for node in utils.get_export_nodes(self._config.export_selected_nodes)
             if utils.get_node_type(node) in self._node_types
         ]
+        if self._only_node is not None:
+            nodes = [node for node in nodes if node.name == self._only_node]
+        return nodes
 
     def export(self):
         """Executes the complete geometry compilation pass writing DAE structures to disk."""
@@ -240,11 +251,23 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         libgeo = self._doc.createElement("library_geometries")
         parent_element.appendChild(libgeo)
         self._morph_targets = {}
+        self._skeleton_placeholders = {}
+        self._write_skeleton_placeholder_geometries(libgeo)
 
+        written_geometries = set()
+        self._geometry_name_by_pointer = {}
         for collection in self._export_nodes():
             for object_ in collection.objects:
                 if object_.type != "MESH":
                     continue
+                # One mesh can sit in several groups (a .chr plus its
+                # .skin parts). Write its geometry once and let every
+                # group reference the single id; RC rejects a document
+                # where the same geometry appears under two names.
+                geometry_key = object_.as_pointer()
+                if geometry_key in written_geometries:
+                    continue
+                written_geometries.add(geometry_key)
 
                 apply_modifiers = self._config.apply_modifiers
                 if utils.get_node_type(collection) in ("chr", "skin"):
@@ -255,6 +278,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                     bmesh_ = utils.get_bmesh(object_, apply_modifiers)
                     geometry_node = self._doc.createElement("geometry")
                     geometry_name = utils.get_geometry_name(collection, object_)
+                    self._geometry_name_by_pointer[object_.as_pointer()] = geometry_name
                     geometry_node.setAttribute("id", geometry_name)
                     mesh_node = self._doc.createElement("mesh")
 
@@ -302,6 +326,312 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 bcPrint(
                     f'"{object_.name}" object complete for node "{collection.name}".'
                 )
+
+    def _skeleton_placeholder(self, group):
+        """Return (geometry_name, armature) for a skeleton-only .chr group."""
+        stored = getattr(self, "_skeleton_placeholders", {}).get(group.name)
+        if stored is not None:
+            return stored
+        if not is_skeleton_only_group(group):
+            return None
+        armature = next((obj for obj in group.objects if obj.type == "ARMATURE"), None)
+        if armature is None:
+            return None
+        node_name = utils.get_node_name(group)
+        geometry_name = f"{node_name}_placeholder_geometry"
+        stored = (geometry_name, armature)
+        self._skeleton_placeholders[group.name] = stored
+        return stored
+
+    def _write_skeleton_placeholder_geometries(self, libgeo):
+        """Write a tiny cube per skeleton-only .chr group.
+
+        RC writes the compiled bone chunk only when a DAE mesh carries
+        a skin controller (SetSkinningInfoCGF + CompileToCHR), so a
+        pure bone hierarchy compiles to an empty skeleton. The cube
+        carries no rendering meaning: its single material is the
+        placeholder sub-material written for the group, and `#3` in
+        the C3 reference skeleton keeps the same role.
+        """
+        written = set()
+        for collection in self._export_nodes():
+            stored = self._skeleton_placeholder(collection)
+            if stored is None:
+                continue
+            geometry_name, _armature = stored
+            if (
+                geometry_name in written
+                or geometry_name
+                in getattr(self, "_geometry_name_by_pointer", {}).values()
+            ):
+                continue
+            written.add(geometry_name)
+
+            positions = [
+                -0.25,
+                -0.25,
+                -0.25,
+                -0.25,
+                -0.25,
+                0.25,
+                -0.25,
+                0.25,
+                -0.25,
+                -0.25,
+                0.25,
+                0.25,
+                0.25,
+                -0.25,
+                -0.25,
+                0.25,
+                -0.25,
+                0.25,
+                0.25,
+                0.25,
+                -0.25,
+                0.25,
+                0.25,
+                0.25,
+            ]
+            normals = [
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
+            ]
+            uvs = [
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                1.0,
+                1.0,
+                0.0,
+                1.0,
+            ] * 3
+            tris = [
+                0,
+                1,
+                3,
+                0,
+                3,
+                2,
+                2,
+                3,
+                7,
+                2,
+                7,
+                6,
+                6,
+                7,
+                5,
+                6,
+                5,
+                4,
+                4,
+                5,
+                1,
+                4,
+                1,
+                0,
+                0,
+                2,
+                6,
+                0,
+                6,
+                4,
+                1,
+                5,
+                7,
+                1,
+                7,
+                3,
+            ]
+
+            geometry_node = self._doc.createElement("geometry")
+            geometry_node.setAttribute("id", geometry_name)
+            mesh_node = self._doc.createElement("mesh")
+            mesh_node.appendChild(
+                utils.write_source(f"{geometry_name}-pos", "float", positions, "XYZ")
+            )
+            mesh_node.appendChild(
+                utils.write_source(f"{geometry_name}-normal", "float", normals, "XYZ")
+            )
+            mesh_node.appendChild(
+                utils.write_source(f"{geometry_name}-uvs", "float", uvs, "ST")
+            )
+            self._write_vertices(mesh_node, geometry_name)
+
+            material_name = skeleton_placeholder_material_name(collection)
+            triangles = self._doc.createElement("triangles")
+            triangles.setAttribute("material", material_name)
+            triangles.setAttribute("count", str(len(tris) // 3))
+            triangles.appendChild(utils.write_input(geometry_name, 0, "vtx", "VERTEX"))
+            triangles.appendChild(
+                utils.write_input(geometry_name, 1, "normal", "NORMAL")
+            )
+            triangles.appendChild(
+                utils.write_input(geometry_name, 2, "uvs", "TEXCOORD")
+            )
+            indices = []
+            for index in tris:
+                indices.extend((index, index, 0))
+            p_node = self._doc.createElement("p")
+            p_node.appendChild(
+                self._doc.createTextNode(" ".join(map(str, indices)) + " ")
+            )
+            triangles.appendChild(p_node)
+            mesh_node.appendChild(triangles)
+            mesh_node.appendChild(self._create_double_sided_extra("MAYA"))
+            geometry_node.appendChild(mesh_node)
+            libgeo.appendChild(geometry_node)
+
+    def _write_skeleton_placeholder_controller(self, library_node, group):
+        """Write the skin controller that makes RC emit the bone chunk."""
+        stored = self._skeleton_placeholder(group)
+        if stored is None:
+            return
+        geometry_name, armature = stored
+        ctrl_id = f"{armature.name}_placeholder"
+        if ctrl_id in getattr(self, "_written_placeholder_controllers", set()):
+            return
+        self._written_placeholder_controllers = getattr(
+            self, "_written_placeholder_controllers", set()
+        ) | {ctrl_id}
+
+        bones = utils.get_bones(armature)
+        if not bones:
+            return
+
+        controller_node = self._doc.createElement("controller")
+        controller_node.setAttribute("id", ctrl_id)
+        skin_node = self._doc.createElement("skin")
+        skin_node.setAttribute("source", f"#{geometry_name}")
+        controller_node.appendChild(skin_node)
+
+        bind_shape_matrix = self._doc.createElement("bind_shape_matrix")
+        utils.write_matrix(Matrix(), bind_shape_matrix)
+        skin_node.appendChild(bind_shape_matrix)
+
+        bone_names = [
+            self._get_dae_bone_name(bone, group)
+            + self._create_ik_properties(bone, armature)
+            for bone in bones
+        ]
+        skin_node.appendChild(
+            utils.write_source(f"{ctrl_id}-joints", "IDREF", bone_names, [])
+        )
+
+        matrices = []
+        for bone in bones:
+            pose_bone = armature.pose.bones.get(bone.name)
+            if pose_bone is None:
+                raise exceptions.BCryException(
+                    f"Bone {bone.name!r} of armature {armature.name!r} has no pose "
+                    "bone; cannot write its inverse bind matrix."
+                )
+            matrices.extend(
+                utils.matrix_to_array(utils.transform_bone_matrix(pose_bone))
+            )
+        skin_node.appendChild(
+            utils.write_source(f"{ctrl_id}-matrices", "float4x4", matrices, [])
+        )
+
+        vertex_count = 8
+        skin_node.appendChild(
+            utils.write_source(f"{ctrl_id}-weights", "float", [1.0] * vertex_count, [])
+        )
+
+        vertex_weights = self._doc.createElement("vertex_weights")
+        vertex_weights.setAttribute("count", str(vertex_count))
+        vertex_weights.appendChild(utils.write_input(ctrl_id, 0, "joints", "JOINT"))
+        vertex_weights.appendChild(utils.write_input(ctrl_id, 1, "weights", "WEIGHT"))
+        vcount = self._doc.createElement("vcount")
+        vcount.appendChild(
+            self._doc.createTextNode("".join("1 " for _ in range(vertex_count)))
+        )
+        vertex_weights.appendChild(vcount)
+        weights_text = "".join(f"0 {index} " for index in range(vertex_count))
+        v_node = self._doc.createElement("v")
+        v_node.appendChild(self._doc.createTextNode(weights_text))
+        vertex_weights.appendChild(v_node)
+        skin_node.appendChild(vertex_weights)
+
+        joints = self._doc.createElement("joints")
+        joints.appendChild(utils.write_input(ctrl_id, None, "joints", "JOINT"))
+        joints.appendChild(
+            utils.write_input(ctrl_id, None, "matrices", "INV_BIND_MATRIX")
+        )
+        skin_node.appendChild(joints)
+        library_node.appendChild(controller_node)
 
     def _morph_keys(self, object_):
         """Return the exportable (non-basis) shape keys of a skinned mesh.
@@ -614,18 +944,29 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         library_node = self._doc.createElement("library_controllers")
 
         ALLOWED_NODE_TYPES = ("chr", "skin")
+        written_controllers = set()
         for collection in self._export_nodes():
             node_type = utils.get_node_type(collection)
             if node_type in ALLOWED_NODE_TYPES:
                 for object_ in collection.objects:
                     if utils.is_fakebone(object_):
                         continue
+                    # A mesh in a .chr group and in its own .skin group
+                    # gets ONE skin controller (id is group-independent).
+                    ctrl_key = object_.as_pointer()
+                    if ctrl_key in written_controllers:
+                        continue
+                    written_controllers.add(ctrl_key)
                     if not utils.is_bone_geometry(object_):
                         armature = utils.get_armature_for_object(object_)
                         if armature is not None:
                             self._process_bones(
                                 library_node, collection, object_, armature
                             )
+                if utils.get_node_type(collection) == "chr":
+                    self._write_skeleton_placeholder_controller(
+                        library_node, collection
+                    )
         parent_element.appendChild(library_node)
 
     def _process_bones(self, parent_node, group, object_, armature):
@@ -637,8 +978,13 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         controller, which is how a `.chr`/`.skin` gains its morphs.
         """
         id_ = f"{armature.name}_{object_.name}"
-        skin_source = utils.get_geometry_name(group, object_)
-        targets = getattr(self, "_morph_targets", {}).get((id(group), object_.name), [])
+        skin_source = getattr(self, "_geometry_name_by_pointer", {}).get(
+            object_.as_pointer()
+        ) or utils.get_geometry_name(group, object_)
+        morph_map = getattr(self, "_morph_targets", {})
+        targets = morph_map.get((id(group), object_.name)) or next(
+            (v for (k2, n2), v in morph_map.items() if n2 == object_.name), []
+        )
         if targets:
             morph_id = f"{id_}_morph"
             morph_controller = self._doc.createElement("controller")
@@ -996,29 +1342,75 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                     for lod in utils.get_lod_geometries(object_):
                         self._write_lods(lod, node, group, origin_objects, object_)
 
-                # Восстановлен умный обход привязки скелета без парентинга через модификатор Armature
                 armature = utils.get_armature_for_object(object_)
                 if node_type in ("chr", "skin") and armature:
-                    detected = _batch_detected_bone_filter(bpy)
-                    self._write_bone_list(
-                        _filter_bone_subtree(utils.get_root_bones(armature), detected),
-                        object_,
-                        parent_node,
-                        group,
-                    )
-
-                    armature_physic = utils.get_armature_physic(armature)
-                    if armature_physic:
+                    # Root the bone hierarchy at the CryExportNode root, not
+                    # inside the first skinned mesh node: RC builds the
+                    # skeleton from controller joint lists for every node
+                    # in the scene, but `FindRootBones` looks up roots by
+                    # full scene path, and bones nested under a mesh node
+                    # never match, so `.chr` comes out without a bone chunk.
+                    # One skeleton per armature per group (see dedup).
+                    written = getattr(self, "_bone_lists_written", None)
+                    if written is None:
+                        written = self._bone_lists_written = set()
+                    key = (group.name, armature.as_pointer())
+                    if key not in written:
+                        written.add(key)
+                        detected = _batch_detected_bone_filter(bpy)
                         self._write_bone_list(
                             _filter_bone_subtree(
-                                utils.get_root_bones(armature_physic), detected
+                                utils.get_root_bones(armature), detected
                             ),
-                            armature_physic,
+                            object_,
                             parent_node,
                             group,
                         )
+                        armature_physic = utils.get_armature_physic(armature)
+                        if armature_physic:
+                            self._write_bone_list(
+                                _filter_bone_subtree(
+                                    utils.get_root_bones(armature_physic), detected
+                                ),
+                                armature_physic,
+                                parent_node,
+                                group,
+                            )
                 else:
                     self._write_child_objects(object_, node, group, origin_objects)
+
+        self._write_skeleton_placeholder_node(parent_node, group)
+
+        if utils.get_node_type(group) in ("chr", "skin") and not any(
+            obj.type == "MESH" and not utils.is_fakebone(obj) for obj in group.objects
+        ):
+            for object_ in group.objects:
+                if object_.type != "ARMATURE":
+                    continue
+                written = getattr(self, "_bone_lists_written", None)
+                if written is None:
+                    written = self._bone_lists_written = set()
+                key = (group.name, object_.as_pointer())
+                if key in written:
+                    continue
+                written.add(key)
+                detected = _batch_detected_bone_filter(bpy)
+                self._write_bone_list(
+                    _filter_bone_subtree(utils.get_root_bones(object_), detected),
+                    object_,
+                    parent_node,
+                    group,
+                )
+                armature_physic = utils.get_armature_physic(object_)
+                if armature_physic:
+                    self._write_bone_list(
+                        _filter_bone_subtree(
+                            utils.get_root_bones(armature_physic), detected
+                        ),
+                        armature_physic,
+                        parent_node,
+                        group,
+                    )
 
         return parent_node
 
@@ -1086,8 +1478,36 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             parent_node.appendChild(node)
             return node
 
+    def _write_skeleton_placeholder_node(self, parent_node, group):
+        """Write the placeholder mesh node for a skeleton-only .chr group."""
+        stored = self._skeleton_placeholder(group)
+        if stored is None:
+            return
+        _geometry_name, armature = stored
+        ctrl_id = f"{armature.name}_placeholder"
+
+        prop_name = f"placeholder{self._create_properties_name(armature, group)}"
+        node = self._doc.createElement("node")
+        node.setAttribute("id", prop_name)
+        node.setAttribute("name", prop_name)
+        node.setIdAttribute("id")
+        instance = self._doc.createElement("instance_controller")
+        instance.setAttribute("url", f"#{ctrl_id}")
+        instance.appendChild(self._create_bind_material(armature, group))
+        node.appendChild(instance)
+        parent_node.appendChild(node)
+
     def _write_bone_list(self, bones, object_, parent_node, group):
-        """Creates hierarchy lists linking skeletal joints."""
+        """Create the bone hierarchy under the CryExportNode root node.
+
+        `parent_node` is the node passed in by `_write_visual_scene_node`
+        (in the current call sites, the CryExportNode root). Bones must
+        NOT be nested inside the skinned mesh node: RC resolves root
+        bones by full scene path (`FindRootBones`), so a hierarchy inside
+        a mesh node is invisible and the `.chr`/`.skin` gets no bone
+        chunk. Appending after the mesh nodes keeps the same hierarchy
+        while making the paths match the controller joint ids.
+        """
         bone_names = []
 
         for bone in bones:
@@ -1181,10 +1601,15 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             instance.setAttribute("url", f"#{armature.name}_{object_.name}")
         elif object_.name[:6] != "_joint" and object_.type == "MESH":
             instance = self._doc.createElement("instance_geometry")
-            instance.setAttribute("url", f"#{utils.get_geometry_name(group, object_)}")
+            canonical = getattr(self, "_geometry_name_by_pointer", {}).get(
+                object_.as_pointer()
+            )
+            instance.setAttribute(
+                "url", f"#{canonical or utils.get_geometry_name(group, object_)}"
+            )
 
         if instance is not None:
-            bind_material = self._create_bind_material(object_)
+            bind_material = self._create_bind_material(object_, group)
             instance.appendChild(bind_material)
             return instance
 
@@ -1368,6 +1793,18 @@ def _require_export_geometry(config):
             for obj in group.objects
             if obj.type == "MESH" and obj.data is not None
         ]
+        is_skeleton_chr = utils.get_node_type(group) == "chr" and any(
+            obj.type == "ARMATURE" and obj.data is not None for obj in group.objects
+        )
+        if is_skeleton_chr and not meshes:
+            bones = [
+                bone
+                for obj in group.objects
+                if obj.type == "ARMATURE"
+                for bone in obj.data.bones
+            ]
+            if bones:
+                continue
         if not meshes:
             raise exceptions.BCryException(
                 f"Export node {group.name!r} has no mesh objects."
@@ -1390,11 +1827,52 @@ def save(config):
 
     name_snapshot = _snapshot_export_names(config.export_selected_nodes)
     try:
-        exporter = CrytekDaeExporter(config)
-        exporter.export()
+        _export_geometry_nodes(config)
         _export_anm_nodes(config)
     finally:
         _restore_export_names(name_snapshot)
+
+
+def _export_geometry_nodes(config):
+    """Compile geometry nodes, one document per export node.
+
+    RC assigns material subsets per scene: two chr/skin groups that
+    share meshes must not sit in one DAE (the shared meshes lose their
+    subsets in the other group, and RC then fails the conversion).
+    Static groups keep the single-document path when there is only one.
+    """
+    nodes = [
+        node
+        for node in utils.get_mesh_export_nodes(
+            getattr(config, "export_selected_nodes", False)
+        )
+    ]
+    character_nodes = [
+        node for node in nodes if utils.get_node_type(node) in ("chr", "skin")
+    ]
+    if len(character_nodes) > 1:
+        stem, extension = os.path.splitext(config.filepath)
+        for node in character_nodes:
+            node_config = SimpleNamespace(**vars(config))
+            # A .chr and a .skin group can share one stem (imported
+            # single-skin assets register both); the per-node DAE names
+            # must differ, or the second pass overwrites the first.
+            node_config.filepath = (
+                f"{stem}__{utils.get_node_name(node)}__{utils.get_node_type(node)}"
+                f"{extension or '.dae'}"
+            )
+            node_config.is_geometry_node_pass = True
+            node_config.only_node_name = node.name
+            CrytekDaeExporter(node_config, only_node=node.name).export()
+        static_nodes = [
+            node for node in nodes if utils.get_node_type(node) not in ("chr", "skin")
+        ]
+        if static_nodes:
+            CrytekDaeExporter(
+                config, node_types=tuple(utils.get_node_type(n) for n in static_nodes)
+            ).export()
+        return
+    CrytekDaeExporter(config).export()
 
 
 def _export_anm_nodes(config):

@@ -19,6 +19,43 @@ from ..core.logger import bcPrint
 from ..engine.compiler import RCInstance
 from ..utils.scene_state import _attach_restoration_errors, _restore_step
 
+_SKELETON_PLACEHOLDER_NAME = "placeholder"
+
+
+def is_skeleton_only_group(group):
+    """True for a .chr group with an armature but no real mesh."""
+    if utils.get_node_type(group) != "chr":
+        return False
+    objects = list(getattr(group, "objects", []) or [])
+    if not any(obj.type == "ARMATURE" for obj in objects):
+        return False
+    return not any(obj.type == "MESH" and not utils.is_fakebone(obj) for obj in objects)
+
+
+def skeleton_placeholder_material_name(group):
+    """Exported material name for the placeholder mesh of a skeleton .chr."""
+    node_name = utils.get_node_name(group)
+    return f"{node_name}__01__{_SKELETON_PLACEHOLDER_NAME}__physNone"
+
+
+def skeleton_placeholder_material_names(only_node=None):
+    """Placeholder material names for every skeleton-only .chr group."""
+    names = []
+    for group in utils.get_export_nodes():
+        if only_node and group.name != only_node:
+            continue
+        if is_skeleton_only_group(group):
+            names.append(skeleton_placeholder_material_name(group))
+    return names
+
+
+def placeholder_material(material_name):
+    """Create a plain Blender material for the skeleton placeholder mesh."""
+    material = bpy.data.materials.new(name=material_name)
+    material.use_nodes = True
+    material.diffuse_color = (0.5, 0.5, 0.5, 1.0)
+    return material
+
 
 class CrytekMaterialExporter:
     """Manages COLLADA XML material descriptions and maps texture dependencies."""
@@ -29,19 +66,52 @@ class CrytekMaterialExporter:
         self._materials = get_materials(
             getattr(config, "export_selected_nodes", False),
             include_textures=getattr(config, "include_material_textures", True),
+            only_node=getattr(config, "only_node_name", None),
         )
+        self._register_skeleton_placeholders()
+
+    def _register_skeleton_placeholders(self):
+        """Register the placeholder material of each skeleton-only .chr group."""
+        for name in skeleton_placeholder_material_names(
+            getattr(self._config, "only_node_name", None)
+        ):
+            if name not in self._materials:
+                self._materials[name] = placeholder_material(name)
+        self._materials = sort_materials_by_names(self._materials)
 
     def generate_materials(self):
         """Triggers the automated write process for external CryEngine .mtl files."""
         generate_mtl_files(self._config, self._materials)
 
-    def get_materials_for_object(self, object_):
+    def get_materials_for_object(self, object_, group=None):
         """Collects materials matched specifically to the active object's material slots."""
-        return OrderedDict(self.get_material_slots_for_object(object_).values())
+        return OrderedDict(self.get_material_slots_for_object(object_, group).values())
 
-    def get_material_slots_for_object(self, object_):
-        """Maps actual material slot indices to (material, exported name) pairs."""
-        names = {material: name for name, material in self._materials.items()}
+    def get_material_slots_for_object(self, object_, group=None):
+        """Maps actual material slot indices to (material, exported name) pairs.
+
+        With a group, names are scoped to that group (one mesh can be in a
+        .chr group and in its own .skin group, each with its own .mtl).
+        Fallback order: group-scoped name, then the first name registered
+        for the material (single-group scenes keep working unchanged).
+        """
+        if (
+            group is not None
+            and utils.get_node_type(group) == "chr"
+            and is_skeleton_only_group(group)
+        ):
+            placeholder = skeleton_placeholder_material_name(group)
+            if placeholder in self._materials:
+                return OrderedDict({0: (self._materials[placeholder], placeholder)})
+
+        names = {}
+        if group is not None:
+            prefix = f"{utils.get_node_name(group)}__"
+            for name, material in self._materials.items():
+                if name.startswith(prefix):
+                    names.setdefault(material, name)
+        for name, material in self._materials.items():
+            names.setdefault(material, name)
         object_name = getattr(object_, "name", "<unnamed>")
         result = OrderedDict()
         for index, slot in enumerate(object_.material_slots or []):
@@ -342,7 +412,29 @@ def _generate_mtl_files(config, materials):
         bcPrint(f"'{filename}' material file has been generated.")
 
     if not generated_files:
-        raise exceptions.BCryException("No material files were generated.")
+        # A skeleton-only .chr node (armature, no meshes) has no
+        # materials of its own: write one empty library named after the
+        # node so RC still finds the material file it looks for next to
+        # the .chr, and the export does not fail on materials alone.
+        for group in utils.get_mesh_export_nodes():
+            node_stem = utils.get_node_name(group)
+            if not any(o.type == "ARMATURE" for o in group.objects):
+                continue
+            doc = Document()
+            parent_material = doc.createElement("Material")
+            parent_material.setAttribute("MtlFlags", "524544")
+            parent_material.setAttribute("vertModifType", "0")
+            sub_material = doc.createElement("SubMaterials")
+            parent_material.appendChild(sub_material)
+            set_public_params(doc, None, parent_material)
+            doc.appendChild(parent_material)
+            filepath = os.path.join(output_directory, f"{node_stem}.mtl")
+            utils.generate_xml(filepath, doc, overwrite=True, ind=1)
+            utils.clear_xml_header(filepath)
+            generated_files.append(filepath)
+            bcPrint(f"'{node_stem}.mtl' material file has been generated.")
+        if not generated_files:
+            raise exceptions.BCryException("No material files were generated.")
 
     for filepath in generated_files:
         if not os.path.isfile(filepath) or os.path.getsize(filepath) == 0:
@@ -390,12 +482,15 @@ def sort_materials_by_names(unordered_materials):
     return materials
 
 
-def get_materials(just_selected=False, include_textures=True):
+def get_materials(just_selected=False, include_textures=True, only_node=None):
     """Extracts all active materials matched across geometries inside export collection bounds."""
     materials = OrderedDict()
     material_counter = {}
 
-    for group in utils.get_mesh_export_nodes(just_selected):
+    groups = utils.get_mesh_export_nodes(just_selected)
+    if only_node:
+        groups = [group for group in groups if group.name == only_node]
+    for group in groups:
         material_counter[group.name] = 0
         for object_ in group.objects:
             if object_.type != "MESH":
@@ -407,18 +502,26 @@ def get_materials(just_selected=False, include_textures=True):
                 if material is None:
                     continue
 
-                if material not in list(materials.values()):
-                    node_name = utils.get_node_name(group)
-
-                    node, index, name, physics = get_material_parts(
-                        node_name, material.name
-                    )
-
-                    if index == 0:
-                        material_counter[group.name] += 1
-                        index = material_counter[group.name]
-
-                    material_name = f"{node}__{index:02d}__{name}__{physics}"
+                node_name = utils.get_node_name(group)
+                node, index, name, physics = get_material_parts(
+                    node_name, material.name
+                )
+                if index == 0:
+                    # Numbered names are group-scoped: the same Blender
+                    # material in a .chr group and in its own .skin
+                    # group needs one exported name (and .mtl) per group,
+                    # otherwise the .skin group references a material
+                    # that only exists in the .chr group's .mtl and RC
+                    # refuses the whole document.
+                    if (group.name, material.name) in material_counter.setdefault(
+                        "_seen", set()
+                    ):
+                        continue
+                    material_counter["_seen"].add((group.name, material.name))
+                    material_counter[group.name] += 1
+                    index = material_counter[group.name]
+                material_name = f"{node}__{index:02d}__{name}__{physics}"
+                if material_name not in materials:
                     materials[material_name] = material
 
     return sort_materials_by_names(materials)
