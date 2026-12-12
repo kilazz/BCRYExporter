@@ -916,11 +916,6 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
     def _create_instance(self, group, object_):
         """Binds mesh layouts either as static helpers or rigged controllers."""
-        if getattr(self, "_skip_geometry_instances", False):
-            # Animation DAEs carry no `library_geometries`, so an
-            # `instance_geometry` there points at nothing and RC drops the
-            # whole animation track.
-            return None
         armature = utils.get_armature_for_object(object_)
         node_type = utils.get_node_type(group)
         instance = None

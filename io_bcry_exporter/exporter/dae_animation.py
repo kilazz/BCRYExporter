@@ -72,8 +72,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 
     def __init__(self, config):
         super().__init__(config)
-        # The animation DAE writes no mesh data, so it must not reference any.
-        self._skip_geometry_instances = True
 
     def export(self):
         """Prepares and compiles skeletal keyframe ranges into external animation tracks."""
