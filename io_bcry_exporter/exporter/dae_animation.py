@@ -7,7 +7,7 @@ import math
 import os
 
 import bpy
-from mathutils import Quaternion
+from mathutils import Quaternion, Vector
 
 _COLLADA_INTERPOLATION = {
     "CONSTANT": "STEP",
@@ -65,6 +65,76 @@ def _action_fcurves(action, object_=None):
                     continue
                 curves.extend(channelbag.fcurves)
     return curves
+
+
+_EULER_ORDERS = {"XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"}
+
+
+def _rotation_euler_order(object_):
+    """Return the Euler order implied by a pose bone/object rotation mode."""
+    mode = str(getattr(object_, "rotation_mode", "XYZ") or "XYZ").upper()
+    return mode if mode in _EULER_ORDERS else "XYZ"
+
+
+def _sampled_rotation_animation(
+    curves_by_index, object_, axis, anim_id, bone_name, kind
+):
+    """Sample rotation curves and write one Euler axis in degrees.
+
+    Quaternion and axis-angle curves are evaluated per frame, converted
+    through a quaternion, then split into the Euler order of the target
+    bone/object (`rotation_mode`); plain XYZ is the fallback.
+    """
+    frames = sorted(
+        {
+            point.co[0]
+            for curve in curves_by_index.values()
+            for point in curve.keyframe_points
+        }
+    )
+    if not frames:
+        return None
+
+    axis_index = AXES[axis]
+    order = _rotation_euler_order(object_)
+    sources = {
+        "input": [],
+        "output": [],
+        "interpolation": [],
+        "intangent": [],
+        "outangent": [],
+    }
+    for frame in frames:
+        if kind == "quaternion":
+            quaternion = Quaternion(
+                (
+                    curves_by_index[0].evaluate(frame) if 0 in curves_by_index else 1.0,
+                    curves_by_index[1].evaluate(frame) if 1 in curves_by_index else 0.0,
+                    curves_by_index[2].evaluate(frame) if 2 in curves_by_index else 0.0,
+                    curves_by_index[3].evaluate(frame) if 3 in curves_by_index else 0.0,
+                )
+            )
+        else:
+            angle = curves_by_index[0].evaluate(frame) if 0 in curves_by_index else 0.0
+            axis_vec = Vector(
+                (
+                    curves_by_index[1].evaluate(frame) if 1 in curves_by_index else 0.0,
+                    curves_by_index[2].evaluate(frame) if 2 in curves_by_index else 0.0,
+                    curves_by_index[3].evaluate(frame) if 3 in curves_by_index else 1.0,
+                )
+            )
+            quaternion = Quaternion(axis_vec, angle)
+        value = math.degrees(quaternion.to_euler(order)[axis_index])
+        time = utils.frame_to_time(frame)
+        sources["input"].append(time)
+        sources["output"].append(value)
+        sources["interpolation"].append("LINEAR")
+        sources["intangent"].extend([time, value])
+        sources["outangent"].extend([time, value])
+
+    id_prefix = f"{anim_id!s}-{object_.name!s}_rotation_{kind!s}_{axis!s}"
+    target = f"{bone_name!s}/rotation_{axis!s}.ANGLE"
+    return id_prefix, sources, target
 
 
 class CrytekDaeAnimationExporter(CrytekDaeExporter):
@@ -337,6 +407,10 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
             animation_element = self._get_quaternion_animation_rotation(
                 object_, bone_name, axis, anim_id
             )
+        if animation_element is None:
+            animation_element = self._get_axis_angle_animation_rotation(
+                object_, bone_name, axis, anim_id
+            )
         return animation_element
 
     def _get_animation_attribute(
@@ -402,43 +476,31 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         }
         if not curves:
             return None
-        frames = sorted(
-            {
-                point.co[0]
-                for curve in curves.values()
-                for point in curve.keyframe_points
-            }
+        sampled = _sampled_rotation_animation(
+            curves, object_, axis, anim_id, bone_name, "quaternion"
         )
-        if not frames:
+        if sampled is None:
             return None
+        id_prefix, sources, target = sampled
+        return self._build_animation_element(
+            id_prefix, f"#{id_prefix}", target, sources
+        )
 
-        axis_index = AXES[axis]
-        sources = {
-            "input": [],
-            "output": [],
-            "interpolation": [],
-            "intangent": [],
-            "outangent": [],
+    def _get_axis_angle_animation_rotation(self, object_, bone_name, axis, anim_id):
+        """Sample axis-angle curves and write the requested Euler axis."""
+        curves = {
+            curve.array_index: curve
+            for curve in _action_fcurves(object_.animation_data.action, object_)
+            if curve.data_path == "rotation_axis_angle"
         }
-        for frame in frames:
-            quaternion = Quaternion(
-                (
-                    curves[0].evaluate(frame) if 0 in curves else 1.0,
-                    curves[1].evaluate(frame) if 1 in curves else 0.0,
-                    curves[2].evaluate(frame) if 2 in curves else 0.0,
-                    curves[3].evaluate(frame) if 3 in curves else 0.0,
-                )
-            )
-            value = math.degrees(quaternion.to_euler("XYZ")[axis_index])
-            time = utils.frame_to_time(frame)
-            sources["input"].append(time)
-            sources["output"].append(value)
-            sources["interpolation"].append("LINEAR")
-            sources["intangent"].extend([time, value])
-            sources["outangent"].extend([time, value])
-
-        id_prefix = f"{anim_id!s}-{object_.name!s}_rotation_quaternion_{axis!s}"
-        target = f"{bone_name!s}/rotation_{axis!s}.ANGLE"
+        if not curves:
+            return None
+        sampled = _sampled_rotation_animation(
+            curves, object_, axis, anim_id, bone_name, "axis_angle"
+        )
+        if sampled is None:
+            return None
+        id_prefix, sources, target = sampled
         return self._build_animation_element(
             id_prefix, f"#{id_prefix}", target, sources
         )

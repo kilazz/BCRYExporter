@@ -13991,6 +13991,63 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(flags and flags[0], [i.format() for i in issues])
         self.assertTrue(any(not f for f in flags), [i.format() for i in issues])
 
+    def test_axis_angle_and_euler_order_rotation_sampling(self):
+        import math
+
+        from io_bcry_exporter.exporter.dae_animation import (
+            _rotation_euler_order,
+            _sampled_rotation_animation,
+        )
+
+        # Euler order comes from rotation_mode; unknown modes fall back.
+        self.assertEqual(
+            _rotation_euler_order(SimpleNamespace(rotation_mode="ZXY")), "ZXY"
+        )
+        self.assertEqual(
+            _rotation_euler_order(SimpleNamespace(rotation_mode="QUATERNION")), "XYZ"
+        )
+        self.assertEqual(_rotation_euler_order(SimpleNamespace()), "XYZ")
+
+        # A fake quaternion curve set: w=x=y=z=0.5 (120 deg about 111).
+        class _Curve:
+            def __init__(self, points):
+                self.keyframe_points = [SimpleNamespace(co=(f, v)) for f, v in points]
+
+            def evaluate(self, frame):
+                for point in self.keyframe_points:
+                    if point.co[0] == frame:
+                        return point.co[1]
+                return self.keyframe_points[-1].co[1]
+
+        quat_curves = {i: _Curve([(1, 0.5), (2, 0.5)]) for i in range(4)}
+        holder = SimpleNamespace(name="BoneA", rotation_mode="ZXY")
+        sampled = _sampled_rotation_animation(
+            quat_curves, holder, "X", "anim", "BoneA", "quaternion"
+        )
+        self.assertIsNotNone(sampled)
+        _id, _sources, _target = sampled
+        # ZXY split of (0.5,0.5,0.5,0.5): X ~ 0, Y ~ 90, Z ~ 90 (verified in probe).
+        sampled_y = _sampled_rotation_animation(
+            quat_curves, holder, "Y", "anim", "BoneA", "quaternion"
+        )
+        value_y = sampled_y[1]["output"][0]
+        self.assertAlmostEqual(value_y, 90.0, places=3)
+
+        # Axis-angle: 90 degrees about X -> X = 90 in XYZ.
+        aa_curves = {
+            0: _Curve([(1, math.radians(90.0)), (2, math.radians(90.0))]),
+            1: _Curve([(1, 1.0), (2, 1.0)]),
+            2: _Curve([(1, 0.0), (2, 0.0)]),
+            3: _Curve([(1, 0.0), (2, 0.0)]),
+        }
+        holder_xyz = SimpleNamespace(name="ObjA", rotation_mode="XYZ")
+        sampled_aa = _sampled_rotation_animation(
+            aa_curves, holder_xyz, "X", "anim", "ObjA", "axis_angle"
+        )
+        self.assertIsNotNone(sampled_aa)
+        self.assertAlmostEqual(sampled_aa[1]["output"][0], 90.0, places=3)
+        self.assertIn("rotation_axis_angle", sampled_aa[0])
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
