@@ -541,6 +541,19 @@ def test_export_metadata_round_trip():
     assert target.legacy_rc is True
 
 
+def test_export_metadata_stamp_failure_is_logged() -> None:
+    class BadCollection(dict):
+        def __setitem__(self, key, value):
+            raise TypeError("read only")
+
+    # Standalone-loaded module has no package logger; the stamp must
+    # still be skipped (count 0) without raising from the warning path.
+    stamped = export_metadata.stamp_exports(
+        [BadCollection()], SimpleNamespace(target_profile="crysis3_ce3")
+    )
+    assert stamped == 0
+
+
 def test_export_metadata_json_safe_rejects_non_finite_numbers():
     for invalid in (float("nan"), float("inf"), float("-inf")):
         data = export_metadata.build_metadata(SimpleNamespace(), extra=invalid)

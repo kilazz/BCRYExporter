@@ -42,6 +42,15 @@ EXPORT_FIELDS = (
 )
 
 
+def _warn(message):
+    """Log a metadata warning; logger import stays lazy for standalone use."""
+    try:
+        from ..core.logger import bcPrint
+    except Exception:  # noqa: BLE001 - metadata must never break export
+        return
+    bcPrint(message, "warning")
+
+
 def _json_safe(value):
     if isinstance(value, float) and not math.isfinite(value):
         return None
@@ -68,7 +77,8 @@ def stamp_exports(collections, operator, **extra):
     for collection in collections:
         try:
             collection[KEY] = json.dumps(data)
-        except Exception:  # noqa: BLE001, S112 - metadata must never break export
+        except Exception as exc:  # noqa: BLE001 - metadata must never break export
+            _warn(f"Could not stamp export metadata on {collection!r}: {exc}")
             continue
         count += 1
     return count
@@ -104,7 +114,8 @@ def apply_to_operator(metadata, operator):
         if field in metadata and hasattr(operator, field):
             try:
                 setattr(operator, field, metadata[field])
-            except Exception:  # noqa: BLE001, S112 - enum/float mismatch guard
+            except Exception as exc:  # noqa: BLE001 - enum/float mismatch guard
+                _warn(f"Could not restore export field {field!r}: {exc}")
                 continue
             applied.append(field)
     return applied
