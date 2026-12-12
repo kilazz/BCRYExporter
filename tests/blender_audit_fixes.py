@@ -16877,6 +16877,86 @@ class AuditFixTests(unittest.TestCase):
         bpy.data.materials.remove(opaque)
         bpy.data.materials.remove(translucent)
 
+    def test_t13_specular_gloss_comes_from_alpha_not_gray_rgb(self):
+        """Illum: fGloss *= smoothnessMap.a; spec RGB tints reflectance.
+
+        Regression (nanosuit glass): spec RGB gray 0.76 with alpha 1
+        fed smoothness, so Roughness became ~0.47 and the visor
+        rendered matte instead of glossy (Shininess 180).
+        """
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        def build(alpha_mode):
+            def fake_load(texture_path, _color_space="Non-Color"):
+                image = bpy.data.images.new(
+                    Path(texture_path).stem + "_t13_" + (alpha_mode or "none"),
+                    width=4,
+                    height=4,
+                    alpha=True,
+                )
+                image.alpha_mode = alpha_mode or "NONE"
+                return image
+
+            definition = {
+                "name": "GlossTest",
+                "diffuse": (1.0, 1.0, 1.0),
+                "specular": (0.35, 0.35, 0.35),
+                "emissive": (0.0, 0.0, 0.0),
+                "opacity": 1.0,
+                "shininess": 180.0,  # base smoothness = 180/255
+                "shader": "Illum",
+                "attributes": {},
+                "glow_amount": 0.0,
+                "public_params": {},
+                "texture_mods": {},
+                "textures": [
+                    ("Diffuse", "diff.tif"),
+                    ("Specular", "spec.tif"),
+                ],
+            }
+            original_load = importer._load_material_image
+            original_resolve = importer._resolve_material_texture
+            importer._load_material_image = fake_load
+            importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+            try:
+                return importer._create_blender_material(
+                    definition, Path("suit.mtl"), ()
+                )
+            finally:
+                importer._load_material_image = original_load
+                importer._resolve_material_texture = original_resolve
+
+        with_alpha = build("STRAIGHT")
+        without_alpha = build("NONE")
+
+        def roughness_driver(material):
+            shader = next(
+                n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"
+            )
+            return shader.inputs["Roughness"].links[0].from_node
+
+        def smoothness_source(material):
+            # Roughness <- SUBTRACT(1, MULTIPLY(smoothness, base_smooth))
+            sub = roughness_driver(material)
+            mul = sub.inputs[1].links[0].from_node
+            return mul.inputs[0].links[0].from_node, sub, mul
+
+        # With an alpha channel the smoothness factor is the texture
+        # Alpha socket of the specular node itself.
+        node, _sub, mul = smoothness_source(with_alpha)
+        self.assertEqual(node.type, "TEX_IMAGE")
+        self.assertEqual(mul.operation, "MULTIPLY")
+        self.assertAlmostEqual(mul.inputs[1].default_value, 180.0 / 255.0)
+        # Without alpha the old gray-RGB fallback stays.
+        node, _sub, _mul = smoothness_source(without_alpha)
+        self.assertEqual(node.type, "RGBTOBW")
+
+        for image in list(bpy.data.images):
+            if "_t13" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(with_alpha)
+        bpy.data.materials.remove(without_alpha)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)

@@ -584,12 +584,28 @@ def _create_blender_material(definition, mtl_path, search_roots):
         gray = node_tree.nodes.new("ShaderNodeRGBToBW")
         gray.location = (-300, -700)
         node_tree.links.new(spec_color, gray.inputs["Color"])
+        # Illum.cfx: gloss/smoothness come from the specular texture
+        # ALPHA (fGloss *= smoothnessMap.a), reflectance color from
+        # its RGB (cSpecularMap *= specTex.rgb -> PhysicalBRDF
+        # SpecCol). Using gray RGB for smoothness made glossy
+        # materials whose spec RGB is mid-gray but alpha=1 (nanosuit
+        # glass visor) render matte. Smoothness uses Alpha when the
+        # specular image has an alpha channel; reflectance keeps gray.
+        gloss_socket = gray.outputs["Val"]
+        _spec_image = getattr(_spec_node, "image", None)
+        if _spec_image is not None and getattr(_spec_image, "alpha_mode", "") in (
+            "STRAIGHT",
+            "PREMULTIPLIED",
+        ):
+            _alpha = _spec_node.outputs.get("Alpha")
+            if _alpha is not None:
+                gloss_socket = _alpha
         # smoothness' = base_smooth * spec
         smooth_mul = node_tree.nodes.new("ShaderNodeMath")
         smooth_mul.operation = "MULTIPLY"
         smooth_mul.location = (-150, -700)
         smooth_mul.inputs[1].default_value = base_smooth
-        node_tree.links.new(gray.outputs["Val"], smooth_mul.inputs[0])
+        node_tree.links.new(gloss_socket, smooth_mul.inputs[0])
         rough_sub = node_tree.nodes.new("ShaderNodeMath")
         rough_sub.operation = "SUBTRACT"
         rough_sub.location = (0, -700)

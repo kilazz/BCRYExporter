@@ -990,6 +990,16 @@ def _find_linked_texture(material, channel):
             # RGBToBW -> Math...; detail-gloss also feeds Roughness (via
             # SeparateColor), so prefer a chain through RGBToBW. Walk
             # that chain back to the image.
+            if channel == "specular":
+                # Importer-tagged Specular node wins: chain tracing
+                # cannot tell the specular branch from the detail
+                # gloss branch (both end in Multiply nodes).
+                for tagged_node in _nodes_with_map(material, "Specular"):
+                    tagged_image = getattr(tagged_node, "image", None)
+                    if tagged_image is not None and is_valid_image(tagged_image):
+                        diffuse_image = _find_linked_texture(material, "diffuse")
+                        if tagged_image is not diffuse_image:
+                            return tagged_image
             if channel == "specular" and input_socket.name == "Roughness":
                 image = _trace_specular_image(source, prefer_rgbtobw=True)
                 if image is not None:
@@ -1001,7 +1011,12 @@ def _find_linked_texture(material, channel):
                 # detail-gloss sits in front of the specular branch).
                 # _trace_image_via_rgbtobw stops at SeparateColor (the
                 # detail branch), so walk every input explicitly.
-                via_bw = _trace_any_rgbtobw_image(source)
+                # Prefer the RGBToBW branch (specular reflectance);
+                # the Alpha-branch (gloss) match is last resort only
+                # when no RGBToBW image exists in the chain.
+                via_bw = _trace_any_rgbtobw_image(source, prefer_alpha=False)
+                if via_bw is None:
+                    via_bw = _trace_any_rgbtobw_image(source, prefer_alpha=True)
                 if via_bw is not None:
                     diffuse_image = _find_linked_texture(material, "diffuse")
                     if via_bw is not diffuse_image:
@@ -1118,19 +1133,37 @@ def _reference_path_for_image(material, image):
     return ""
 
 
-def _trace_any_rgbtobw_image(node, _depth=0):
+def _nodes_with_map(material, map_name):
+    """Texture nodes the importer tagged with a CryEngine map name."""
+    found = []
+    if material is None or not hasattr(material, "node_tree") or not material.node_tree:
+        return found
+    for node in material.node_tree.nodes:
+        if getattr(node, "type", "") != "TEX_IMAGE":
+            continue
+        tagged = node.get("cryengine_texture_map") if hasattr(node, "get") else None
+        if tagged and str(tagged).casefold() == map_name.casefold():
+            found.append(node)
+    return found
+
+
+def _trace_any_rgbtobw_image(node, _depth=0, prefer_alpha=False):
     """Find an image reached through any RGBToBW in a node chain.
 
     Unlike _trace_image_via_rgbtobw this walks all inputs (the
     imported Roughness driver is a Math tree combining the detail
     gloss factor with the specular smoothness factor; the specular
-    branch is a sibling, not an ancestor).
+    branch is a sibling, not an ancestor). Imported gloss now comes
+    from the specular texture Alpha socket, so a TEX_IMAGE feeding
+    a Math MULTIPLY through its Alpha output also counts.
     """
     if _depth > 14 or node is None:
         return None
     node_type = getattr(node, "type", "")
     if node_type == "RGBTOBW":
         return _trace_specular_image(node)
+    if node_type == "TEX_IMAGE" and prefer_alpha:
+        return getattr(node, "image", None)
     inputs = getattr(node, "inputs", None)
     if inputs is None:
         return None
@@ -1138,7 +1171,7 @@ def _trace_any_rgbtobw_image(node, _depth=0):
         links = getattr(socket, "links", None)
         if not links:
             continue
-        image = _trace_any_rgbtobw_image(links[0].from_node, _depth + 1)
+        image = _trace_any_rgbtobw_image(links[0].from_node, _depth + 1, prefer_alpha)
         if image is not None:
             return image
     return None
