@@ -5,6 +5,8 @@
 
 import bpy
 
+from ...core.logger import bcPrint
+
 
 class ViewportOverlay:
     """Manage one View3D POST_VIEW draw handler."""
@@ -27,8 +29,11 @@ class ViewportOverlay:
         if self.handle is not None:
             try:
                 bpy.types.SpaceView3D.draw_handler_remove(self.handle, "WINDOW")
-            except (RuntimeError, ValueError):
-                pass
+            except (RuntimeError, ValueError) as remove_error:
+                bcPrint(
+                    f"Could not remove viewport draw handler: {remove_error}",
+                    "warning",
+                )
             finally:
                 self.handle = None
 

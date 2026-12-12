@@ -8876,6 +8876,39 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j48_overlay_hide_logs_draw_handler_remove_failure(self):
+        from io_bcry_exporter.operators.max_plugin_tools import (
+            overlay as _overlay48,
+        )
+
+        overlay_obj = _overlay48.ViewportOverlay(lambda: None)
+        overlay_obj.handle = object()
+
+        class FailingSpaceView3D:
+            @staticmethod
+            def draw_handler_remove(handle, space_type):
+                raise RuntimeError("handler already gone")
+
+        messages = []
+        original_print = _overlay48.bcPrint
+        _overlay48.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        real_space = _overlay48.bpy.types.SpaceView3D
+        try:
+            _overlay48.bpy.types.SpaceView3D = FailingSpaceView3D  # type: ignore[assignment]
+            overlay_obj.hide()
+        finally:
+            _overlay48.bpy.types.SpaceView3D = real_space  # type: ignore[assignment]
+            _overlay48.bcPrint = original_print
+        self.assertIsNone(overlay_obj.handle)
+        self.assertTrue(
+            any(
+                "Could not remove viewport draw handler" in msg for msg, _l in messages
+            ),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
