@@ -4,6 +4,7 @@
 # ------------------------------------------------------------------------------
 import os
 import os.path
+import struct
 from typing import ClassVar
 
 import bpy
@@ -1356,17 +1357,32 @@ class BCRY_OT_inspect_rc_output(bpy.types.Operator, ImportHelper):
 
     bl_label = "Inspect RC Output"
     bl_idname = "bcry.inspect_rc_output"
-    filter_glob: StringProperty(default="*.cgf;*.cga;*.chr;*.skin", options={"HIDDEN"})
+    filter_glob: StringProperty(
+        default="*.cgf;*.cga;*.chr;*.skin;*.caf", options={"HIDDEN"}
+    )
 
     def execute(self, context):
         from pathlib import Path as _Path
 
         from ..exporter.rc_inspect import inspect_rc_output
 
-        path = _Path(self.filepath)
         try:
+            raw_filepath = getattr(self, "filepath", None)
+            if raw_filepath is None or not str(raw_filepath).strip():
+                raise ValueError("No compiled CryEngine output file selected.")
+            path = _Path(raw_filepath)
             summary = inspect_rc_output(path)
-        except (OSError, RuntimeError) as exception:
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+            struct.error,
+        ) as exception:
             return _report_operator_cancelled(self, exception)
         bcPrint(summary["summary"], "info")
         self.report(

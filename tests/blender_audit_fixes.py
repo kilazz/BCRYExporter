@@ -11139,6 +11139,36 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(operator.filepath, original_filepath)
         self.assertNotEqual(operator.filepath, "Player_SDK.dae")
 
+    def test_inspect_rc_output_rejects_missing_and_injected_failures(self):
+        from io_bcry_exporter.operators import export_ops
+
+        class InspectOperator:
+            filepath = None
+
+            def report(self, level, message):
+                pass
+
+        with mock.patch.object(export_ops, "_report_operator_error"):
+            output = export_ops.BCRY_OT_inspect_rc_output.execute(
+                InspectOperator(), bpy.context
+            )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+
+        operator = SimpleNamespace(
+            filepath="Hero.cgf", report=lambda level, message: None
+        )
+        with (
+            mock.patch(
+                "io_bcry_exporter.exporter.rc_inspect.inspect_rc_output",
+                side_effect=ValueError("malformed output"),
+            ),
+            mock.patch.object(export_ops, "_report_operator_error"),
+        ):
+            output = export_ops.BCRY_OT_inspect_rc_output.execute(operator, bpy.context)
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+
     def test_restore_last_export_settings_requires_save(self):
         from io_bcry_exporter.exporter.export_metadata import stamp_exports
         from io_bcry_exporter.operators import export_ops
