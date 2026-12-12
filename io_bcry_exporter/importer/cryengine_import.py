@@ -154,7 +154,7 @@ def import_cga(cga_file, asset_root=None):
     return import_cgf(cga_file, asset_root)
 
 
-def import_cgf(cgf_file, asset_root=None):
+def import_cgf(cgf_file, asset_root=None, missing_bone_policy=None):
     cgf_path = Path(cgf_file).expanduser().resolve()
     LOGGER.info("=" * 72)
     asset_type = cgf_path.suffix[1:].upper()
@@ -1715,7 +1715,9 @@ def _configure_file_logging_impl(cdf_path):
             _attach_restoration_errors(original_exception, restoration_errors)
 
 
-def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
+def import_cdf(
+    cdf_file, asset_root=None, chr_path_override=None, missing_bone_policy=None
+):
     cdf_path = Path(cdf_file).expanduser().resolve()
     LOGGER.info("=" * 72)
     LOGGER.info("Starting CryEngine CDF import")
@@ -1832,6 +1834,7 @@ def import_cdf(cdf_file, asset_root=None, chr_path_override=None):
                 collection,
                 skin_data,
                 skin_materials,
+                missing_bone_policy=missing_bone_policy,
             )
             _apply_cdf_attachment(output, armature, bones, record)
             imported_objects.append(output)
@@ -1921,6 +1924,11 @@ def _apply_vertex_normals(mesh_data, source_normals):
 MISSING_WEIGHT_BONE_POLICY = "renormalize"  # "renormalize", "reject" or "remap"
 
 
+def skeleton_candidates_for_skin(skin_path, asset_root=None):
+    """Public wrapper: skeleton files a skin may bind to, best first."""
+    return _skeleton_candidates_for_skin(skin_path, asset_root)
+
+
 def _skeleton_candidates_for_skin(skin_path, asset_root=None):
     """List skeleton files a skin may bind to, most specific first.
 
@@ -1998,8 +2006,16 @@ def _remap_missing_bone(name, rig_bone_names):
 
 
 def _create_skin_mesh(
-    path, attachment_name, armature, bone_names, collection, skin_data, materials=()
+    path,
+    attachment_name,
+    armature,
+    bone_names,
+    collection,
+    skin_data,
+    materials=(),
+    missing_bone_policy=None,
 ):
+    policy = missing_bone_policy or MISSING_WEIGHT_BONE_POLICY
     LOGGER.info("Creating skin attachment '%s' from %s", attachment_name, path)
     (vertices, faces, influences, skin_bone_names, skin_uvs, face_material_ids, _) = (
         skin_data[:7]
@@ -2019,7 +2035,7 @@ def _create_skin_mesh(
     for skin_index, name in enumerate(skin_bone_names):
         index = _match_rig_bone(name, rig_group_by_name)
         if index is None and skin_index in used_skin_bones:
-            if MISSING_WEIGHT_BONE_POLICY == "reject":
+            if policy == "reject":
                 LOGGER.error(
                     "Weighted skin bone '%s' is missing from skeleton '%s'",
                     name,
@@ -2029,7 +2045,7 @@ def _create_skin_mesh(
                     f"Skin '{path}' has weighted bone '{name}' missing from "
                     f"skeleton '{armature.name}'"
                 )
-            if MISSING_WEIGHT_BONE_POLICY == "remap":
+            if policy == "remap":
                 remapped = _remap_missing_bone(name, bone_names)
                 if remapped is not None:
                     LOGGER.warning(
@@ -2814,7 +2830,9 @@ def _read_cdf(cdf_path):
     return model_reference, attachments
 
 
-def import_skin(skin_file, asset_root=None):
+def import_skin(
+    skin_file, asset_root=None, skeleton_override=None, missing_bone_policy=None
+):
     """Import a standalone CryEngine .skin with skeleton, mesh and skinning."""
 
     skin_path = Path(skin_file).expanduser().resolve()
@@ -2838,7 +2856,14 @@ def import_skin(skin_file, asset_root=None):
     ):
         render_mesh = _read_cgf_0745_from_chunks(chunks, skin_path)
 
-        skeleton_path = _find_skeleton_for_skin(skin_path, asset_root)
+        if skeleton_override:
+            skeleton_path = Path(skeleton_override).expanduser().resolve()
+            if not skeleton_path.is_file():
+                raise FileNotFoundError(
+                    f"Selected skeleton does not exist: {skeleton_path}"
+                )
+        else:
+            skeleton_path = _find_skeleton_for_skin(skin_path, asset_root)
         if skeleton_path is not None:
             bones = _read_bones(skeleton_path)
         else:
@@ -2909,6 +2934,7 @@ def import_skin(skin_file, asset_root=None):
         collection,
         skin_data,
         materials,
+        missing_bone_policy=missing_bone_policy,
     )
 
     bpy.context.view_layer.objects.active = armature

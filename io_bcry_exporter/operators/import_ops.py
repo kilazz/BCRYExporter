@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import EnumProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 
 from .. import importer
@@ -32,6 +32,34 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
         description="Optional game asset root used to resolve relative paths",
         default="",
     )
+    skeleton_override: StringProperty(
+        name="Skeleton (.chr)",
+        description="Optional explicit skeleton for a .skin import; "
+        "empty means auto-detect (own .chr first, then generic skeletons)",
+        default="",
+    )
+    missing_bone_policy: EnumProperty(
+        name="Missing Bone Weights",
+        description="What to do when a skin weights a bone the skeleton lacks",
+        items=(
+            (
+                "renormalize",
+                "Drop + Renormalize",
+                "Drop the missing bone and renormalize the remaining weights",
+            ),
+            (
+                "remap",
+                "Remap to Closest Bone",
+                "Rebind the weights to the closest rig bone by name",
+            ),
+            (
+                "reject",
+                "Reject Import",
+                "Fail the import when a weighted bone is missing",
+            ),
+        ),
+        default="renormalize",
+    )
 
     def execute(self, context):
         if context is None:
@@ -54,6 +82,15 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
             self.report({"ERROR"}, f"Invalid CryEngine asset path: {exception}")
             return {"CANCELLED"}
         asset_root = str(getattr(self, "asset_root", "") or "").strip() or None
+        skeleton_override = (
+            str(getattr(self, "skeleton_override", "") or "").strip() or None
+        )
+        missing_policy = (
+            str(getattr(self, "missing_bone_policy", "") or "").strip() or None
+        )
+        if missing_policy not in (None, "renormalize", "remap", "reject"):
+            self.report({"ERROR"}, f"Unknown missing-bone policy: {missing_policy!r}")
+            return {"CANCELLED"}
 
         data_collections = (
             ("objects", bpy.data.objects),
@@ -141,15 +178,26 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
 
         try:
             if extension == ".cdf":
-                importer.cryengine_import.import_cdf(str(path), asset_root)
+                importer.cryengine_import.import_cdf(
+                    str(path),
+                    asset_root,
+                    missing_bone_policy=missing_policy,
+                )
             elif extension in (".cga", ".cgf"):
-                importer.cryengine_import.import_cgf(str(path), asset_root)
+                importer.cryengine_import.import_cgf(
+                    str(path), asset_root, missing_bone_policy=missing_policy
+                )
             elif extension == ".chr":
                 bones = importer.cryengine_import._read_bones(path)
                 collection = importer.cryengine_import._create_collection(path.stem)
                 importer.cryengine_import._create_armature(path, bones, collection)
             elif extension == ".skin":
-                importer.cryengine_import.import_skin(str(path), asset_root)
+                importer.cryengine_import.import_skin(
+                    str(path),
+                    asset_root,
+                    skeleton_override=skeleton_override,
+                    missing_bone_policy=missing_policy,
+                )
             else:
                 raise ValueError(f"Unsupported CryEngine asset type: {extension}")
         except (

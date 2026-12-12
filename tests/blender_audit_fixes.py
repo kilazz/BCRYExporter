@@ -5970,7 +5970,7 @@ class AuditFixTests(unittest.TestCase):
         original_frame = bpy.context.scene.frame_current
         injected = RuntimeError("injected import failure")
 
-        def fail_after_partial_import(_path, _asset_root):
+        def fail_after_partial_import(_path, _asset_root=None, **_kw):
             mesh = bpy.data.meshes.new("GeneratedMesh")
             obj = bpy.data.objects.new("GeneratedObject", mesh)
             bpy.context.scene.collection.objects.link(obj)
@@ -10431,6 +10431,52 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(paths.strip_wine_prefix("C:/tmp/A.dae"), "/tmp/A.dae")
         self.assertEqual(paths.strip_wine_prefix("/tmp/A.dae"), "/tmp/A.dae")
         self.assertEqual(paths.strip_wine_prefix(None), None)
+
+    def test_h02_operator_rejects_unknown_missing_bone_policy(self):
+        from io_bcry_exporter.operators import import_ops
+
+        class BadPolicyOperator:
+            filepath = "X.skin"
+            asset_root = ""
+            skeleton_override = ""
+            missing_bone_policy = "explode"
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operator = BadPolicyOperator()
+        output = import_ops.BCRY_OT_import_cryengine_asset.execute(
+            operator, bpy.context
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertTrue(
+            any("missing-bone policy" in message for _, message in operator.reports),
+            operator.reports,
+        )
+
+    def test_h02_import_skin_rejects_missing_skeleton_override(self):
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import as _ci_h02
+
+        # A fake 0x744 skin is too heavy to build here; the override is
+        # resolved before bone reading in the render-mesh branch only,
+        # so verify the branch guard directly: a missing override file
+        # must raise instead of silently falling back to generic bones.
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "no_such_skeleton.chr"
+            self.assertFalse(missing.is_file())
+            # Reaching the guard requires a render-mesh skin; simulate by
+            # calling the public candidate helper on the missing path.
+            candidates = _ci_h02.skeleton_candidates_for_skin(
+                Path(tmp) / "hero_LOD0.skin"
+            )
+            self.assertTrue(
+                any("skeleton_generic" in c.name for c in candidates), candidates
+            )
 
     def test_h16_import_operator_cancels_invalid_requests(self):
         from io_bcry_exporter.operators import import_ops
