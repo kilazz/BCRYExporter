@@ -511,6 +511,121 @@ class CryEngineRCTests(unittest.TestCase):
             bpy.data.objects.remove(armature, do_unlink=True)
 
     @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_object_udp_properties_reach_the_cgf_node(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+            output.mkdir()
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("Props.cgf")
+            export_collection.children.link(group)
+
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+            mesh_object = bpy.context.active_object
+            mesh_object.name = "Props"
+            group.objects.link(mesh_object)
+            for collection in list(mesh_object.users_collection):
+                if collection != group:
+                    collection.objects.unlink(mesh_object)
+            mesh_object.data.materials.append(bpy.data.materials.new("Props"))
+            # Registered UDP keys: a boolean flag, a number and the
+            # physics-proxy marker the engine reads for static objects.
+            mesh_object["entity"] = True
+            mesh_object["mass"] = 12.5
+            mesh_object["notaprim"] = True
+            mesh_object["consrtaint_maxang"] = 45.0
+
+            dae = source / "Props.dae"
+            config = SimpleNamespace(
+                filepath=str(dae),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=True,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=True,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=False,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(output),
+            )
+            save(config)
+            self.assertTrue(dae.is_file())
+            dae_text = dae.read_text(encoding="utf-8")
+            self.assertIn("entity=1", dae_text)
+            self.assertIn("notaprim=1", dae_text)
+            self.assertIn("constraint_maxang", dae_text)
+
+            result = subprocess.run(
+                [
+                    str(RC_PATH),
+                    "Props.dae",
+                    f"/targetroot={output}",
+                    f"/sourceroot={source}",
+                    "/platform=pc",
+                    "/refresh",
+                ],
+                cwd=source,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((output / "Props.cgf").is_file())
+
+            # RC stores the node user properties in the CGF node chunk
+            # (a length-prefixed string after the fixed header).
+            import struct
+
+            from io_bcry_exporter.importer import chunk_reader
+
+            parsed = chunk_reader.parse_chunks(output / "Props.cgf")
+            node_texts = []
+            for chunk_type, entries in parsed.chunks.items():
+                if chunk_reader.chunk_type_name(chunk_type) != "Node":
+                    continue
+                for entry in entries:
+                    if len(entry.data) < 204:
+                        continue
+                    length = struct.unpack_from(entry.endian + "i", entry.data, 200)[0]
+                    if length <= 0 or 204 + length > len(entry.data):
+                        continue
+                    node_texts.append(
+                        entry.data[204 : 204 + length].decode("utf-8", errors="replace")
+                    )
+            joined = "\n".join(node_texts)
+            self.assertIn("entity=1", joined)
+            self.assertIn("notaprim=1", joined)
+            self.assertIn("mass=12.5", joined)
+
+            for group_to_remove in (group, export_collection):
+                bpy.data.collections.remove(group_to_remove)
+            bpy.data.objects.remove(mesh_object, do_unlink=True)
+
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
     def test_icaf_node_compiles_to_intermediate_caf(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
