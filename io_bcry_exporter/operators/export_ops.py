@@ -1404,19 +1404,35 @@ class BCRY_OT_restore_last_export_settings(bpy.types.Operator):
     def execute(self, context):
         from ..exporter.export_metadata import apply_to_operator, read_metadata
 
-        applied = []
-        for node in utils.get_export_nodes(False):
-            metadata = read_metadata(node)
-            if metadata:
-                applied = apply_to_operator(metadata, Configuration)
-                break
-        if not applied:
-            self.report({"WARNING"}, "No saved export settings on export nodes.")
-            return {"CANCELLED"}
-        if not Configuration.save():
-            return _report_operator_cancelled(
-                self, "Could not save restored export settings."
-            )
+        if context is None:
+            return _report_operator_cancelled(self, "No context.")
+
+        try:
+            applied = []
+            for node in utils.get_export_nodes(False):
+                metadata = read_metadata(node)
+                if metadata:
+                    applied = apply_to_operator(metadata, Configuration)
+                    break
+            if not applied:
+                self.report({"WARNING"}, "No saved export settings on export nodes.")
+                return {"CANCELLED"}
+            if not Configuration.save():
+                return _report_operator_cancelled(
+                    self, "Could not save restored export settings."
+                )
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ) as exception:
+            return _report_operator_cancelled(self, exception)
+
         self.report({"INFO"}, f"Restored {len(applied)} export setting(s).")
         return {"FINISHED"}
 

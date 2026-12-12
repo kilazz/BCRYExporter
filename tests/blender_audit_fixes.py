@@ -11226,6 +11226,30 @@ class AuditFixTests(unittest.TestCase):
         finally:
             Configuration.target_profile = original_target_profile
 
+    def test_restore_last_export_settings_invalid_context_and_injected_failure(self):
+        from io_bcry_exporter.operators import export_ops
+
+        class RestoreOperator:
+            def report(self, level, message):
+                pass
+
+        with mock.patch.object(export_ops, "_report_operator_error"):
+            output = export_ops.BCRY_OT_restore_last_export_settings.execute(
+                RestoreOperator(), None
+            )
+            self.assertEqual(output, {"CANCELLED"})
+
+            with mock.patch.object(
+                export_ops.utils,
+                "get_export_nodes",
+                side_effect=RuntimeError("injected restore failure"),
+            ):
+                output = export_ops.BCRY_OT_restore_last_export_settings.execute(
+                    RestoreOperator(), bpy.context
+                )
+            self.assertEqual(output, {"CANCELLED"})
+            self.assertNotIn("FINISHED", output)
+
     def test_target_profile_saved_restored_and_invoke(self):
         from io_bcry_exporter.core.config import Configuration
         from io_bcry_exporter.exporter.export_metadata import stamp_exports
