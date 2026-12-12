@@ -11915,6 +11915,8 @@ class AuditFixTests(unittest.TestCase):
             )
         group = source.vertex_groups.new(name="Weights")
         group.add([vertex.index for vertex in source.data.vertices], 0.5, "REPLACE")
+        source.data.edges[0].use_edge_sharp = True
+        source.data.edges[1].use_seam = True
         source_uvs = [layer.name for layer in source.data.uv_layers]
         source_colors = [item.name for item in source.data.color_attributes]
         source.select_set(True)
@@ -11935,6 +11937,10 @@ class AuditFixTests(unittest.TestCase):
                 [slot.material.name for slot in lod.material_slots], ["XMat"]
             )
             self.assertEqual([item.name for item in lod.vertex_groups], ["Weights"])
+            self.assertEqual(
+                sum(1 for edge in lod.data.edges if edge.use_edge_sharp), 1
+            )
+            self.assertEqual(sum(1 for edge in lod.data.edges if edge.use_seam), 1)
 
     def test_generate_lods_actual_face_counts_decrease_per_level(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
