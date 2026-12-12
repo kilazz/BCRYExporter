@@ -110,6 +110,10 @@ def _make_target_object(base, coords, name, collection, use_helper=False):
 def _key_blocks(obj, morph_filter=""):
     if not obj.data.shape_keys:
         return []
+    if morph_filter is None:
+        return []
+    if not isinstance(morph_filter, str):
+        raise TypeError("morph_filter must be a string.")
     requested = [name.strip() for name in morph_filter.split(",") if name.strip()]
     blocks = []
     basis = _basis_key(obj)
@@ -203,7 +207,15 @@ class BCRY_OT_bake_morphs(bpy.types.Operator):
         if base is None or base.type != "MESH":
             self.report({"ERROR"}, "Select a mesh with shape keys.")
             return {"CANCELLED"}
-        keys = _key_blocks(base, self.morph_filter)
+        morph_filter = getattr(self, "morph_filter", "")
+        collection_name = getattr(self, "collection_name", "")
+        if not isinstance(morph_filter, str):
+            self.report({"ERROR"}, "Morph filter must be a string.")
+            return {"CANCELLED"}
+        if not isinstance(collection_name, str):
+            self.report({"ERROR"}, "Collection name must be a string.")
+            return {"CANCELLED"}
+        keys = _key_blocks(base, morph_filter)
         if not keys:
             self.report({"ERROR"}, "No matching shape keys found.")
             return {"CANCELLED"}
@@ -263,7 +275,7 @@ class BCRY_OT_bake_morphs(bpy.types.Operator):
             return restoration_errors
 
         try:
-            name = self.collection_name.strip() or f"Morphs_{base.name}"
+            name = collection_name.strip() or f"Morphs_{base.name}"
             collection = bpy.data.collections.get(name)
             if collection is None:
                 collection = bpy.data.collections.new(name)
@@ -429,13 +441,25 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
             self.report({"ERROR"}, "Select a mesh with shape keys.")
             return {"CANCELLED"}
         axes = {"X": 0, "Y": 1, "Z": 2}
-        axis_index = axes[self.axis]
+        axis = getattr(self, "axis", "X")
+        direction = getattr(self, "direction", "R_TO_L")
+        morph_filter = getattr(self, "morph_filter", "")
+        if axis not in axes:
+            self.report({"ERROR"}, f"Invalid mirror axis: {axis!r}.")
+            return {"CANCELLED"}
+        if direction not in {"R_TO_L", "L_TO_R"}:
+            self.report({"ERROR"}, f"Invalid mirror direction: {direction!r}.")
+            return {"CANCELLED"}
+        if not isinstance(morph_filter, str):
+            self.report({"ERROR"}, "Morph filter must be a string.")
+            return {"CANCELLED"}
+        axis_index = axes[axis]
         basis = _basis_key(obj)
         if basis is None:
             self.report({"ERROR"}, "Shape keys have no basis key.")
             return {"CANCELLED"}
         base_coords = [point.co.copy() for point in basis.data]
-        source_sign = 1.0 if self.direction == "R_TO_L" else -1.0
+        source_sign = 1.0 if direction == "R_TO_L" else -1.0
         target_sign = -source_sign
 
         source_indices = [
@@ -458,7 +482,7 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
         tree.balance()
 
         changed = 0
-        for key in _key_blocks(obj, self.morph_filter):
+        for key in _key_blocks(obj, morph_filter):
             deltas = {}
             for source_index in source_indices:
                 reflected = base_coords[source_index].copy()
@@ -471,7 +495,7 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
 
             if self.create_new:
                 output = obj.shape_key_add(
-                    name=f"{key.name}_{self.direction}", from_mix=False
+                    name=f"{key.name}_{direction}", from_mix=False
                 )
                 for index in range(len(output.data)):
                     output.data[index].co = basis.data[index].co
@@ -502,11 +526,17 @@ class BCRY_OT_pose_morph_shape(bpy.types.Operator):
             self.report({"ERROR"}, "Object has no Armature modifier.")
             return {"CANCELLED"}
 
+        name = getattr(self, "name", None)
+        if not isinstance(name, str) or not name.strip():
+            self.report({"ERROR"}, "Shape name must be a non-empty string.")
+            return {"CANCELLED"}
+        name = name.strip()
+
         existing = obj.data.shape_keys
         if existing is not None and any(
-            block.name == self.name for block in existing.key_blocks
+            block.name == name for block in existing.key_blocks
         ):
-            self.report({"ERROR"}, f"Shape key '{self.name}' already exists.")
+            self.report({"ERROR"}, f"Shape key '{name}' already exists.")
             return {"CANCELLED"}
 
         # Evaluate the rest pose without other shape-key influence.
@@ -535,10 +565,10 @@ class BCRY_OT_pose_morph_shape(bpy.types.Operator):
             return {"CANCELLED"}
 
         _ensure_shape_keys(obj)
-        key = obj.shape_key_add(name=self.name, from_mix=False)
+        key = obj.shape_key_add(name=name, from_mix=False)
         for index, co in enumerate(coords):
             key.data[index].co = co
-        self.report({"INFO"}, f"Created pose shape '{self.name}'.")
+        self.report({"INFO"}, f"Created pose shape '{name}'.")
         return {"FINISHED"}
 
 

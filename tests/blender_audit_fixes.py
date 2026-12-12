@@ -8538,6 +8538,67 @@ class AuditFixTests(unittest.TestCase):
                     any(level == {"ERROR"} for level, _ in operator.reports)
                 )
 
+    def test_b04_morph_invalid_property_values_are_cancelled(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        obj = self._mesh("MorphProperties")
+        obj.shape_key_add(name="Basis", from_mix=False)
+        obj.shape_key_add(name="Smile", from_mix=False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+                self.morph_filter = ""
+                self.collection_name = ""
+                self.align_to_helpers = False
+                self.axis = "X"
+                self.direction = "R_TO_L"
+                self.create_new = True
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        cases = (
+            (morph_ops.BCRY_OT_bake_morphs, "morph_filter", None),
+            (morph_ops.BCRY_OT_bake_morphs, "morph_filter", 4),
+            (morph_ops.BCRY_OT_bake_morphs, "collection_name", None),
+            (morph_ops.BCRY_OT_mirror_morphs, "morph_filter", None),
+            (morph_ops.BCRY_OT_mirror_morphs, "axis", None),
+            (morph_ops.BCRY_OT_mirror_morphs, "direction", None),
+        )
+        for operator_class, property_name, invalid_value in cases:
+            with self.subTest(
+                operator=operator_class.__name__,
+                property_name=property_name,
+                invalid_value=invalid_value,
+            ):
+                operator = FakeOperator()
+                setattr(operator, property_name, invalid_value)
+                output = operator_class.execute(operator, bpy.context)
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+                self.assertTrue(
+                    any(level == {"ERROR"} for level, _ in operator.reports)
+                )
+
+        armature = self._armature("PoseRig")
+        modifier = obj.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+        bpy.context.view_layer.objects.active = obj
+        for invalid_name in (None, "", "   ", 4):
+            with self.subTest(property_name="name", invalid_value=invalid_name):
+                operator = FakeOperator()
+                operator.name = invalid_name
+                output = morph_ops.BCRY_OT_pose_morph_shape.execute(
+                    operator, bpy.context
+                )
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertTrue(
+                    any(level == {"ERROR"} for level, _ in operator.reports)
+                )
+
     def test_b32_edit_inverse_kinematics_invalid_context_and_exception_rollback(self):
         from unittest import mock
 
