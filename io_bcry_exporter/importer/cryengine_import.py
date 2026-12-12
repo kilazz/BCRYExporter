@@ -284,14 +284,25 @@ def _create_blender_material(definition, mtl_path, search_roots):
     _set_node_input(
         shader, ("Emission Color", "Emission"), (*definition["emissive"], 1.0)
     )
+    # CryEngine glow (GlowAmount) and any emissive color/map light up in
+    # Blender through the same Emission inputs.
+    glow_amount = float(definition.get("glow_amount", 0.0) or 0.0)
     has_emissive_texture = any(
         name.casefold() in ("emissive", "emittance")
         for name, _ in definition["textures"]
     )
-    if has_emissive_texture or any(
-        component > 0.0 for component in definition["emissive"]
-    ):
-        _set_node_input(shader, ("Emission Strength",), 1.0)
+    emissive_color = tuple(definition["emissive"])
+    if glow_amount > 0.0 and not any(emissive_color):
+        # A glow material without an Emissive color glows with its diffuse
+        # tint (e.g. nanosuit "glow": dark red diffuse, GlowAmount 0.2).
+        emissive_color = tuple(definition["diffuse"])
+    if has_emissive_texture or any(emissive_color):
+        _set_node_input(shader, ("Emission Color", "Emission"), (*emissive_color, 1.0))
+    if has_emissive_texture or any(emissive_color) or glow_amount > 0.0:
+        strength = glow_amount if glow_amount > 0.0 else 1.0
+        if has_emissive_texture and glow_amount <= 0.0:
+            strength = 1.0
+        _set_node_input(shader, ("Emission Strength",), strength)
     if definition["opacity"] < 1.0 or any(
         name.casefold() in ("opacity", "alpha") for name, _ in definition["textures"]
     ):
@@ -300,6 +311,16 @@ def _create_blender_material(definition, mtl_path, search_roots):
     uv_node.location = (-900, 0)
     diffuse_texture_nodes = []
     detail_texture_nodes = []
+    detail_normal_nodes = []
+    normal_map_nodes = []
+    height_bump_nodes = []
+    specular_nodes = []
+    custom_texture_nodes = []
+    texture_mods = definition.get("texture_mods") or {}
+    detail_diffuse_scale = _mtl_public_float(
+        definition, "DetailDiffuseScale", 1.0, 0.0, 1.0
+    )
+    detail_bump_scale = _mtl_public_float(definition, "DetailBumpScale", 1.0, 0.0, 1.0)
 
     for index, (map_name, reference) in enumerate(definition["textures"]):
         texture_path = _resolve_material_texture(reference, mtl_path, search_roots)
@@ -340,27 +361,29 @@ def _create_blender_material(definition, mtl_path, search_roots):
             map_name, reference, texture_path.name
         )
         texture_node.location = (-650, 300 - index * 260)
-        node_tree.links.new(uv_node.outputs["UV"], texture_node.inputs["Vector"])
+        vector_input = uv_node.outputs["UV"]
+        tex_mod = texture_mods.get((map_name, reference))
+        if tex_mod:
+            vector_input = _add_texmod_mapping(
+                node_tree, vector_input, tex_mod, (-900, 300 - index * 260)
+            )
+        node_tree.links.new(vector_input, texture_node.inputs["Vector"])
         color_output = texture_node.outputs["Color"]
 
         if normalized_map in ("diffuse", "albedo", "basecolor"):
             diffuse_texture_nodes.append(color_output)
         elif normalized_map == "detail":
-            detail_texture_nodes.append(color_output)
+            detail_texture_nodes.append((color_output, texture_node))
         elif normalized_map in ("bumpmap", "normalmap", "normal"):
             normal_node = node_tree.nodes.new("ShaderNodeNormalMap")
-            normal_node.location = (-300, 300 - index * 260)
+            normal_node.location = (-300, 300 - index * 130)
             node_tree.links.new(color_output, normal_node.inputs["Color"])
-            node_tree.links.new(normal_node.outputs["Normal"], shader.inputs["Normal"])
+            normal_map_nodes.append(normal_node)
         elif normalized_map in ("specular", "spec"):
-            grayscale = node_tree.nodes.new("ShaderNodeRGBToBW")
-            grayscale.location = (-300, 300 - index * 260)
-            node_tree.links.new(color_output, grayscale.inputs["Color"])
-            for socket_name in ("Specular IOR Level", "Specular"):
-                socket = shader.inputs.get(socket_name)
-                if socket is not None:
-                    node_tree.links.new(grayscale.outputs["Val"], socket)
-                    break
+            # CryEngine Specular is a gloss/specular-power map: bright means
+            # a tight, strong highlight. Principled has no such socket, so
+            # drive Roughness inversely and tint Specular with the map.
+            specular_nodes.append((color_output, texture_node))
         elif normalized_map in ("opacity", "alpha"):
             node_tree.links.new(texture_node.outputs["Alpha"], shader.inputs["Alpha"])
         elif normalized_map in ("emissive", "emittance"):
@@ -371,9 +394,11 @@ def _create_blender_material(definition, mtl_path, search_roots):
                 node_tree.links.new(color_output, emission_socket)
         elif normalized_map in ("heightmap", "height"):
             bump_node = node_tree.nodes.new("ShaderNodeBump")
-            bump_node.location = (-50, 300 - index * 260)
+            bump_node.location = (-150, 300 - index * 130)
             node_tree.links.new(color_output, bump_node.inputs["Height"])
-            node_tree.links.new(bump_node.outputs["Normal"], shader.inputs["Normal"])
+            height_bump_nodes.append(bump_node)
+        elif normalized_map == "custom" or normalized_map.endswith("custom"):
+            custom_texture_nodes.append((map_name, texture_node))
         else:
             LOGGER.warning(
                 "Material map '%s' in '%s' was loaded but has no Principled "
@@ -395,18 +420,157 @@ def _create_blender_material(definition, mtl_path, search_roots):
             )
             node_tree.links.new(base_color, tint_multiply.inputs["Color1"])
             base_color = tint_multiply.outputs["Color"]
-        for detail_color in detail_texture_nodes:
+        for detail_color, _detail_node in detail_texture_nodes:
+            if detail_diffuse_scale >= 1.0:
+                factor = 1.0
+            else:
+                factor = detail_diffuse_scale
             multiply = node_tree.nodes.new("ShaderNodeMixRGB")
             multiply.blend_type = "MULTIPLY"
             multiply.location = (-50, -300)
-            multiply.inputs["Fac"].default_value = 1.0
+            multiply.inputs["Fac"].default_value = factor
             node_tree.links.new(base_color, multiply.inputs["Color1"])
             node_tree.links.new(detail_color, multiply.inputs["Color2"])
             base_color = multiply.outputs["Color"]
         node_tree.links.new(base_color, shader.inputs["Base Color"])
     elif detail_texture_nodes:
-        node_tree.links.new(detail_texture_nodes[0], shader.inputs["Base Color"])
+        node_tree.links.new(detail_texture_nodes[0][0], shader.inputs["Base Color"])
+
+    # Normal detail: CryEngine blends the Detail map normal with the base
+    # normal map. In Blender a Bump node fed by the detail luminance and
+    # given the base normal as its Normal input composes both layers.
+    for detail_color, _detail_node in detail_texture_nodes:
+        if not normal_map_nodes and not height_bump_nodes:
+            break
+        bump = node_tree.nodes.new("ShaderNodeBump")
+        bump.location = (-150, -520)
+        bump.inputs["Strength"].default_value = detail_bump_scale
+        node_tree.links.new(detail_color, bump.inputs["Height"])
+        detail_normal_nodes.append(bump)
+
+    # Specular (gloss) map: bright areas are glossier (lower roughness)
+    # and reflect stronger. Drive Roughness by inverting the map around
+    # the material base roughness, and feed Specular IOR Level with the
+    # grayscale spec value scaled by the CryEngine Specular tint.
+    if specular_nodes:
+        base_rough = min(max(roughness, 0.0), 1.0)
+        spec_color, _spec_node = specular_nodes[0]
+        gray = node_tree.nodes.new("ShaderNodeRGBToBW")
+        gray.location = (-300, -700)
+        node_tree.links.new(spec_color, gray.inputs["Color"])
+        invert = node_tree.nodes.new("ShaderNodeInvert")
+        invert.location = (-150, -700)
+        node_tree.links.new(gray.outputs["Val"], invert.inputs["Color"])
+        # Roughness = base_rough * inverted_spec (glossy where spec is bright)
+        math_node = node_tree.nodes.new("ShaderNodeMath")
+        math_node.operation = "MULTIPLY"
+        math_node.location = (0, -700)
+        math_node.inputs[0].default_value = base_rough
+        node_tree.links.new(invert.outputs["Color"], math_node.inputs[1])
+        node_tree.links.new(math_node.outputs["Value"], shader.inputs["Roughness"])
+        spec_tint = definition.get("specular") or (1.0, 1.0, 1.0)
+        tint_gray = max(spec_tint) if spec_tint else 1.0
+        scale = node_tree.nodes.new("ShaderNodeMath")
+        scale.operation = "MULTIPLY"
+        scale.location = (-150, -820)
+        scale.inputs[1].default_value = min(max(float(tint_gray), 0.0), 1.0)
+        node_tree.links.new(gray.outputs["Val"], scale.inputs[0])
+        for socket_name in ("Specular IOR Level", "Specular"):
+            socket = shader.inputs.get(socket_name)
+            if socket is not None:
+                node_tree.links.new(scale.outputs["Value"], socket)
+                break
+
+    # Custom maps (e.g. nanosuit_mask, nanosuit_modes_grads) have no
+    # Principled equivalent: CryEngine uses them in its Illum shader for
+    # suit-mode effects. Keep the nodes for round-trip/export, label them
+    # clearly, and leave them unconnected rather than faking a link.
+    for map_name, custom_node in custom_texture_nodes:
+        custom_node.label = (
+            f"{map_name} ({custom_node.image.name if custom_node.image else 'missing'})"
+            " [CryEngine only - not connected in Blender]"
+        )
+
+    # Compose normals: base normal map first, then height bump, then
+    # detail bump. Each Bump node takes the previous normal as input, so
+    # no layer overwrites another (the old code linked every source
+    # straight to the shader and the last one silently won).
+    normal_input = None
+    if normal_map_nodes:
+        normal_input = normal_map_nodes[0].outputs["Normal"]
+    for bump_node in height_bump_nodes:
+        if normal_input is not None:
+            node_tree.links.new(normal_input, bump_node.inputs["Normal"])
+        normal_input = bump_node.outputs["Normal"]
+    for bump_node in detail_normal_nodes:
+        if normal_input is not None:
+            node_tree.links.new(normal_input, bump_node.inputs["Normal"])
+        normal_input = bump_node.outputs["Normal"]
+    if normal_input is not None:
+        node_tree.links.new(normal_input, shader.inputs["Normal"])
     return material
+
+
+def _mtl_public_float(definition, name, default, minimum, maximum):
+    """Parse a finite PublicParams float from a material definition."""
+    raw = (definition.get("public_params") or {}).get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        LOGGER.warning(
+            "Invalid MTL PublicParams %s value %r in '%s'; using %s",
+            name,
+            raw,
+            definition.get("name"),
+            default,
+        )
+        return default
+    if not math.isfinite(value):
+        LOGGER.warning(
+            "Non-finite MTL PublicParams %s value %r in '%s'; using %s",
+            name,
+            raw,
+            definition.get("name"),
+            default,
+        )
+        return default
+    return min(max(value, minimum), maximum)
+
+
+def _add_texmod_mapping(node_tree, vector_output, tex_mod, location):
+    """Insert a Mapping node for a CryEngine TexMod (TileU/TileV style).
+
+    CryEngine tiles Detail/Custom maps many times per UV cell (for
+    example TileU=40). Without the mapping the whole detail texture
+    stretches across the mesh. Only scale is translated; rotation and
+    projection modes have no safe default here and are ignored with the
+    raw values kept on the texture node custom properties.
+    """
+    try:
+        tile_u = float(tex_mod.get("TileU", 1) or 1)
+        tile_v = float(tex_mod.get("TileV", 1) or 1)
+    except (TypeError, ValueError, OverflowError):
+        LOGGER.warning("Invalid TexMod tiling %r; using UV as-is", tex_mod)
+        return vector_output
+    if not (math.isfinite(tile_u) and math.isfinite(tile_v)):
+        LOGGER.warning("Non-finite TexMod tiling %r; using UV as-is", tex_mod)
+        return vector_output
+    if tile_u == 1.0 and tile_v == 1.0:
+        return vector_output
+    mapping = node_tree.nodes.new("ShaderNodeMapping")
+    mapping.location = location
+    vector_type = getattr(mapping, "vector_type", "POINT")
+    try:
+        mapping.vector_type = vector_type
+    except (AttributeError, TypeError, ValueError):
+        LOGGER.debug("Mapping node has no vector_type in this Blender version")
+    scale_socket = mapping.inputs.get("Scale")
+    if scale_socket is not None:
+        scale_socket.default_value = (tile_u, tile_v, 1.0)
+    node_tree.links.new(vector_output, mapping.inputs["Vector"])
+    return mapping.outputs["Vector"]
 
 
 def _load_normal_map_image(texture_path):

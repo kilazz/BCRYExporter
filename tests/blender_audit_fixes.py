@@ -16065,6 +16065,144 @@ class AuditFixTests(unittest.TestCase):
                 config_module.templates_folder = original_folder
                 config_module.Configuration.save = original_save_method
 
+    def test_t03_nanosuit_import_wiring_and_roundtrip(self):
+
+        from io_bcry_exporter.exporter.materials import (
+            get_normal_texture,
+            get_specular_texture,
+        )
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        # Synthetic definition shaped like nanosuit_v2 body (Heightmap,
+        # Detail with TexMod, Custom maps, Specular map, glow).
+        definition = {
+            "name": "SuitTest",
+            "diffuse": (1.0, 1.0, 1.0),
+            "specular": (0.5, 0.5, 0.5),
+            "emissive": (0.0, 0.0, 0.0),
+            "opacity": 1.0,
+            "shininess": 160.0,
+            "shader": "Illum",
+            "attributes": {},
+            "glow_amount": 0.2,
+            "public_params": {"DetailDiffuseScale": "0.2", "DetailBumpScale": "0.8"},
+            "texture_mods": {
+                ("Detail", "detail.tif"): {"TileU": "40", "TileV": "40"},
+            },
+            "textures": [
+                ("Diffuse", "diff.tif"),
+                ("Bumpmap", "body_ddna.tif"),
+                ("Specular", "body_spec.tif"),
+                ("Detail", "detail.tif"),
+                ("Heightmap", "body_displ.tif"),
+                ("Custom", "mask.tif"),
+                ("[1] Custom", "grads.tif"),
+            ],
+        }
+
+        def fake_resolve(reference, _mtl_path, _roots):
+            return Path(reference)
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            image = bpy.data.images.new(
+                Path(texture_path).stem, width=4, height=4, alpha=True
+            )
+            return image
+
+        def fake_load_normal(texture_path):
+            image = bpy.data.images.new(
+                Path(texture_path).stem + "_blender_normal",
+                width=4,
+                height=4,
+                alpha=True,
+            )
+            return image
+
+        original_load = importer._load_material_image
+        original_normal = importer._load_normal_map_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._load_normal_map_image = fake_load_normal
+        importer._resolve_material_texture = fake_resolve
+        try:
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+        finally:
+            importer._load_material_image = original_load
+            importer._load_normal_map_image = original_normal
+            importer._resolve_material_texture = original_resolve
+
+        shader = next(
+            n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"
+        )
+        # Roughness is driven by the specular map chain, not a constant.
+        self.assertTrue(shader.inputs["Roughness"].links)
+        # Normal chain composes: shader <- Bump(detail) <- Bump(height) <- NormalMap
+        normal_link = shader.inputs["Normal"].links[0]
+        self.assertEqual(normal_link.from_node.type, "BUMP")
+        detail_bump = normal_link.from_node
+        self.assertTrue(detail_bump.inputs["Normal"].links)
+        height_bump = detail_bump.inputs["Normal"].links[0].from_node
+        self.assertEqual(height_bump.type, "BUMP")
+        self.assertTrue(height_bump.inputs["Normal"].links)
+        self.assertEqual(
+            height_bump.inputs["Normal"].links[0].from_node.type, "NORMAL_MAP"
+        )
+        # Detail bump strength follows DetailBumpScale.
+        self.assertAlmostEqual(detail_bump.inputs["Strength"].default_value, 0.8)
+        # TexMod tiling became a Mapping node with Scale 40.
+        mappings = [n for n in material.node_tree.nodes if n.type == "MAPPING"]
+        self.assertTrue(
+            any(
+                tuple(n.inputs["Scale"].default_value)[:2] == (40.0, 40.0)
+                for n in mappings
+            ),
+            [tuple(n.inputs["Scale"].default_value) for n in mappings],
+        )
+        # Custom maps stay as labelled nodes for round-trip, unconnected.
+        customs = [
+            n
+            for n in material.node_tree.nodes
+            if n.type == "TEX_IMAGE"
+            and "Custom" in (n.get("cryengine_texture_map") or "")
+        ]
+        self.assertEqual(len(customs), 2)
+        for node in customs:
+            self.assertIn("CryEngine only", node.label)
+            self.assertFalse(node.outputs["Color"].links)
+        # Glow without emissive color uses the diffuse tint * GlowAmount.
+        self.assertAlmostEqual(shader.inputs["Emission Strength"].default_value, 0.2)
+        # Export finds the specular and normal images through the chains.
+        self.assertEqual(get_specular_texture(material).name, "body_spec")
+        self.assertEqual(get_normal_texture(material).name, "body_ddna_blender_normal")
+        for image in list(bpy.data.images):
+            if image.name.startswith(("diff", "body_", "detail", "mask", "grads")):
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(material)
+
+    def test_t04_mtl_reader_glow_texmod_and_public_params(self):
+        from io_bcry_exporter.importer.mtl_reader import read_mtl_bytes
+
+        xml = (
+            "<Material><SubMaterials>"
+            '<Material Name="glow" Diffuse="0.1,0,0" Specular="0,0,0" '
+            'Emissive="0,0,0" GlowAmount="0.2">'
+            "<Textures>"
+            '<Texture Map="Diffuse" File="white.tif"/>'
+            '<Texture Map="Detail" File="detail.tif">'
+            '<TexMod TileU="40" TileV="40"/></Texture>'
+            "</Textures>"
+            '<PublicParams DetailDiffuseScale="0.2" DetailBumpScale="0.8"/>'
+            "</Material></SubMaterials></Material>"
+        )
+        definitions = read_mtl_bytes(xml.encode("utf-8"), "suit")
+        self.assertEqual(len(definitions), 1)
+        glow = definitions[0]
+        self.assertEqual(glow["glow_amount"], 0.2)
+        self.assertEqual(glow["texture_mods"][("Detail", "detail.tif")]["TileU"], "40")
+        self.assertEqual(glow["public_params"]["DetailBumpScale"], "0.8")
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)

@@ -66,11 +66,19 @@ def definitions_from_root(root, stem):
     for index, element in enumerate(materials):
         name = element.get("Name") or f"{stem}_Material_{index}"
         textures = []
+        texture_mods = {}
         for texture in element.findall("./Textures/Texture"):
             reference = (texture.get("File") or "").strip()
             map_name = (texture.get("Map") or "").strip()
             if reference:
                 textures.append((map_name, reference))
+                tex_mod = texture.find("TexMod")
+                if tex_mod is not None:
+                    texture_mods[(map_name, reference)] = dict(tex_mod.attrib)
+        public_params = {}
+        public_element = element.find("PublicParams")
+        if public_element is not None:
+            public_params = dict(public_element.attrib)
         definitions.append(
             {
                 "name": name,
@@ -97,6 +105,11 @@ def definitions_from_root(root, stem):
                     minimum=0.0,
                 ),
                 "shader": element.get("Shader", ""),
+                "glow_amount": parse_mtl_float(
+                    element.get("GlowAmount", "0"), 0.0, "GlowAmount", minimum=0.0
+                ),
+                "texture_mods": texture_mods,
+                "public_params": public_params,
                 # Keep every raw MTL attribute so engine metadata survives
                 # the import as material custom properties.
                 "attributes": {

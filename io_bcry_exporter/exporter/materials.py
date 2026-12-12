@@ -693,7 +693,7 @@ def _image_texture_nodes(material):
 # of auto-generated node/image names ("Image Texture.001" etc.).
 _PRINCIPLED_TEXTURE_SOCKETS = {
     "diffuse": ("Base Color",),
-    "specular": ("Specular IOR Level", "Specular Tint"),
+    "specular": ("Specular IOR Level", "Specular Tint", "Roughness"),
     "normal": ("Normal", "Coat Normal"),
 }
 
@@ -712,12 +712,38 @@ def _find_linked_texture(material, channel):
             source = input_socket.links[0].from_node
             if source.type == "TEX_IMAGE" and is_valid_image(source.image):
                 return source.image
+            # Imported CryEngine specular maps reach Roughness through
+            # RGBToBW -> Invert -> Math; walk that chain back to the image.
+            if channel == "specular" and input_socket.name == "Roughness":
+                image = _trace_specular_image(source)
+                if image is not None:
+                    return image
             if source.type == "NORMAL_MAP" and source.inputs.get("Color"):
                 color_link = source.inputs["Color"].links
                 if color_link and color_link[0].from_node.type == "TEX_IMAGE":
                     image = color_link[0].from_node.image
                     if is_valid_image(image):
                         return image
+    return None
+
+
+def _trace_specular_image(node, _depth=0):
+    """Walk a Roughness driver chain back to its source image, if any."""
+    if _depth > 8 or node is None:
+        return None
+    node_type = getattr(node, "type", "")
+    if node_type == "TEX_IMAGE":
+        image = getattr(node, "image", None)
+        return image if is_valid_image(image) else None
+    inputs = getattr(node, "inputs", None)
+    if inputs is None:
+        return None
+    for socket in inputs:
+        links = getattr(socket, "links", None)
+        if links:
+            image = _trace_specular_image(links[0].from_node, _depth + 1)
+            if image is not None:
+                return image
     return None
 
 
