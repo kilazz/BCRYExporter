@@ -99,6 +99,9 @@ def _find_twist_pairs(armature):
 
 
 def _normalize(name):
+    # Strip a trailing Blender duplicate suffix (weapon_bone.001) so the
+    # mirrored source is still found.
+    name = re.sub(r"\.[0-9]+$", "", name)
     return " ".join(name.replace("_", " ").lower().split())
 
 
@@ -199,6 +202,62 @@ def _copy_pose_constraints(armature, source_name, target_name):
                 setattr(copied, attribute, getattr(constraint, attribute))
             except (AttributeError, TypeError, ValueError):
                 pass
+
+
+def _free_name(base, existing):
+    """Return ``base`` or the first free ``base.NNN`` name in ``existing``."""
+    if base not in existing:
+        return base
+    for counter in range(1, 1000):
+        candidate = f"{base}.{counter:03d}"
+        if candidate not in existing:
+            return candidate
+    return base
+
+
+_MIRROR_SIDES = {
+    "l": "r",
+    "left": "right",
+    "r": "l",
+    "right": "left",
+}
+
+
+def _mirror_side_token(token):
+    """Return the opposite side token, preserving case (L -> R)."""
+    mirrored = _MIRROR_SIDES.get(token.lower())
+    if mirrored is None:
+        return None
+    if token.isupper():
+        return mirrored.upper()
+    if token[:1].isupper():
+        return mirrored[:1].upper() + mirrored[1:]
+    return mirrored
+
+
+def _mirror_parent_name(armature, parent_name):
+    """Existing bone that mirrors ``parent_name`` across X, or None.
+
+    Tokenized on ``_``/space/``.`` boundaries with the Blender ``.001``
+    suffix stripped, matched case/separator-insensitively. The first side
+    token (L/R, Left/Right) is flipped and looked up literally, then by
+    normalized form, so ``Bip01 L Hand`` finds ``Bip01 R Hand``.
+    """
+    parts = re.split(r"([_\s.]+)", parent_name)
+    for index, part in enumerate(parts):
+        mirrored = _mirror_side_token(part) if part else None
+        if mirrored is None:
+            continue
+        raw = "".join(parts[:index] + [mirrored] + parts[index + 1 :])
+        candidate = re.sub(r"\.[0-9]+$", "", raw)
+        if candidate in armature.data.bones:
+            return candidate
+        wanted = _normalize(candidate)
+        for bone in armature.data.bones:
+            if _normalize(bone.name) == wanted:
+                return bone.name
+        return None
+    return None
 
 
 def _copy_bone_metadata(armature, source_name, target_name):
@@ -410,23 +469,34 @@ class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
         if source is None:
             self.report({"ERROR"}, "No weapon_bone found.")
             return {"CANCELLED"}
-        if self.new_name in armature.data.bones:
-            self.report({"ERROR"}, f"'{self.new_name}' already exists.")
+        new_name = self.new_name.strip()
+        if not new_name:
+            self.report({"ERROR"}, "New bone name is empty.")
+            return {"CANCELLED"}
+        if new_name in armature.data.bones:
+            self.report({"ERROR"}, f"'{new_name}' already exists.")
             return {"CANCELLED"}
 
         # Cache the name: the Bone wrapper is invalid while Edit Mode is active.
         source_name = source.name
-        parent_name = source.parent.name if source.parent else None
         head = source.head_local.copy()
         tail = source.tail_local.copy()
         head.x *= -1.0
         tail.x *= -1.0
 
+        # Mirror the parent across X (Bip01 L Hand -> Bip01 R Hand) when the
+        # mirrored bone exists; otherwise keep the source parent.
+        parent_name = None
+        if source.parent is not None:
+            parent_name = _mirror_parent_name(armature, source.parent.name)
+            if parent_name is None:
+                parent_name = source.parent.name
+
         restore = _enter_edit(armature)
         try:
             edit_bones = armature.data.edit_bones
             roll = edit_bones[source_name].roll
-            new_bone = edit_bones.new(self.new_name)
+            new_bone = edit_bones.new(new_name)
             new_bone.head = head
             new_bone.tail = tail
             new_bone.roll = -roll
@@ -436,10 +506,10 @@ class BCRY_OT_mirror_weapon_bone(bpy.types.Operator):
         finally:
             restore.restore()
         try:
-            _copy_bone_metadata(armature, source_name, self.new_name)
+            _copy_bone_metadata(armature, source_name, new_name)
         except (AttributeError, ReferenceError, TypeError, ValueError) as exception:
             bcPrint(f"Could not copy weapon bone metadata: {exception}", "warning")
-        self.report({"INFO"}, f"Created mirrored bone '{self.new_name}'.")
+        self.report({"INFO"}, f"Created mirrored bone '{new_name}'.")
         return {"FINISHED"}
 
 
@@ -529,7 +599,13 @@ class BCRY_OT_bake_deformation_to_bones(bpy.types.Operator):
         original_active = context.view_layer.objects.active
         original_selected = list(context.selected_objects)
 
-        collection = bpy.data.collections.new("BakedDeformationBones")
+        # Collision-free output: a leftover collection must not silently
+        # merge runs; object names are de-duplicated by bpy.data itself.
+        indices = sorted(set(indices))
+        collection_name = "BakedDeformationBones"
+        if collection_name in bpy.data.collections:
+            collection_name = _free_name(collection_name, bpy.data.collections)
+        collection = bpy.data.collections.new(collection_name)
         scene.collection.children.link(collection)
         empties = []
         try:
@@ -554,8 +630,10 @@ class BCRY_OT_bake_deformation_to_bones(bpy.types.Operator):
                     evaluated.to_mesh_clear()
         except BaseException:
             for empty in empties:
-                bpy.data.objects.remove(empty, do_unlink=True)
-            bpy.data.collections.remove(collection)
+                if empty.name in bpy.data.objects:
+                    bpy.data.objects.remove(empty, do_unlink=True)
+            if collection.name in bpy.data.collections:
+                bpy.data.collections.remove(collection)
             raise
         finally:
             scene.frame_set(original_frame, subframe=original_subframe)

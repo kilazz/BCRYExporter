@@ -13139,6 +13139,44 @@ class AuditFixTests(unittest.TestCase):
                 chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
                 self.assertEqual(chosen.name, "scene_1.dae", sidecar)
 
+    def test_d10_bake_deformation_collision_free_collection(self):
+        armature = self._armature("BakeCollRig")
+        mesh = self._mesh("BakeCollBody")
+        modifier = mesh.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+        mesh.parent = armature
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 2
+        scene.frame_set(1)
+
+        # Leftover bake output from a previous run must not be merged.
+        leftover = bpy.data.collections.new("BakedDeformationBones")
+        scene.collection.children.link(leftover)
+        stale = bpy.data.objects.new("bakeBone_0", None)
+        leftover.objects.link(stale)
+
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.context.view_layer.objects.active = mesh
+        bpy.ops.mesh.select_all(action="SELECT")
+        result = bpy.ops.bcry.bake_deformation_to_bones("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        self.assertEqual(len(leftover.objects), 1)
+        created = [
+            collection
+            for collection in bpy.data.collections
+            if collection.name.startswith("BakedDeformationBones")
+        ]
+        self.assertGreaterEqual(len(created), 2)
+        # Evaluated vertex count matches the source mesh.
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated = mesh.evaluated_get(depsgraph)
+        self.assertEqual(len(evaluated.data.vertices), len(mesh.data.vertices))
+        # Keyframes land on the baked empties for every frame in range.
+        new_collection = max(created, key=lambda c: len(c.objects))
+        self.assertEqual(len(new_collection.objects), len(mesh.data.vertices))
+
     def test_d10_bake_deformation_bakes_frames_and_restores_range(self):
         armature = self._armature("Rig")
         mesh = self._mesh("Body")
@@ -13249,6 +13287,56 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertIsNotNone(mirrored_constraint)
         self.assertAlmostEqual(mirrored_constraint.influence, 0.7)
+
+    def test_d09_mirror_weapon_bone_variants_and_parent(self):
+        def build(parent_name, other_name, weapon_name):
+            armature = self._armature("MirrorRig")
+            bpy.context.view_layer.objects.active = armature
+            armature.select_set(True)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bone = armature.data.edit_bones.new(weapon_name)
+            bone.head = (1.0, 0.0, 1.0)
+            bone.tail = (1.0, 0.0, 1.1)
+            if parent_name is not None:
+                parent = armature.data.edit_bones["Root"]
+                parent.name = parent_name
+                bone.parent = parent
+            if other_name is not None:
+                other = armature.data.edit_bones.new(other_name)
+                other.head = (-1.0, 0.0, 0.0)
+                other.tail = (-1.0, 0.0, 1.0)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            return armature
+
+        # Left/Right parent is mirrored when the opposite bone exists.
+        armature = build("Bip01 L Hand", "Bip01 R Hand", "weapon_bone")
+        result = bpy.ops.bcry.mirror_weapon_bone("EXEC_DEFAULT")
+        self.assertIn("FINISHED", result)
+        mirrored = armature.data.bones["alt_weapon_bone01"]
+        self.assertEqual(mirrored.parent.name, "Bip01 R Hand")
+        self.assertAlmostEqual(mirrored.head_local.x, -1.0)
+
+        # No mirrored parent present -> keep the source parent.
+        armature = build("Bip01 L Hand", None, "Weapon Bone")
+        result = bpy.ops.bcry.mirror_weapon_bone(
+            "EXEC_DEFAULT", new_name="alt_weapon_bone02"
+        )
+        self.assertIn("FINISHED", result)
+        mirrored = armature.data.bones["alt_weapon_bone02"]
+        self.assertEqual(mirrored.parent.name, "Bip01 L Hand")
+
+        # Blender .001 duplicate suffix on the source name still matches,
+        # and an empty new_name is rejected without creating a bone.
+        armature = build(None, None, "weapon_bone.001")
+        before = set(armature.data.bones.keys())
+        with self.assertRaises(RuntimeError):
+            bpy.ops.bcry.mirror_weapon_bone("EXEC_DEFAULT", new_name="   ")
+        self.assertEqual(set(armature.data.bones.keys()), before)
+        result = bpy.ops.bcry.mirror_weapon_bone(
+            "EXEC_DEFAULT", new_name="alt_weapon_bone03"
+        )
+        self.assertIn("FINISHED", result)
+        self.assertIn("alt_weapon_bone03", armature.data.bones)
 
     def test_e11_batch_output_names_follow_subfolders_and_collisions(self):
         import tempfile
