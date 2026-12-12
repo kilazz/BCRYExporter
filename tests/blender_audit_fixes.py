@@ -8848,6 +8848,112 @@ class AuditFixTests(unittest.TestCase):
             for name in generated_names:
                 self.assertNotIn(name, opened)
 
+    def test_e02_batch_empty_source_policy(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = True
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            output = Path(temp_dir) / "output"
+            source.mkdir()
+            output.mkdir()
+            (source / "X.blend").write_bytes(b"")
+            context = SimpleNamespace(
+                active_object=None,
+                selected_objects=[],
+                scene=bpy.context.scene,
+                view_layer=bpy.context.view_layer,
+                mode="OBJECT",
+            )
+            patched_bpy = SimpleNamespace(
+                data=SimpleNamespace(is_dirty=False, filepath=""),
+                context=bpy.context,
+                path=bpy.path,
+                ops=SimpleNamespace(
+                    wm=SimpleNamespace(open_mainfile=lambda **_kwargs: {"FINISHED"})
+                ),
+            )
+
+            for check_only in (True, False):
+                with self.subTest(check_only=check_only):
+                    operator = FakeOperator()
+                    operator.source_dir = str(source)
+                    operator.check_only = check_only
+                    if not check_only:
+                        operator.output_dir = str(output)
+                    with (
+                        mock.patch.object(batch_ops, "bpy", patched_bpy),
+                        mock.patch.object(batch_ops, "_write_batch_report"),
+                    ):
+                        result = batch_ops.BCRY_OT_batch_export.execute(
+                            operator, context
+                        )
+                    self.assertEqual(result, {"FINISHED"})
+                    expected_summary = (
+                        "0 passed, 1 skipped" if check_only else "0 exported, 1 skipped"
+                    )
+                    self.assertTrue(
+                        any(
+                            level == {"INFO"} and expected_summary in message
+                            for level, message in operator.reports
+                        ),
+                        operator.reports,
+                    )
+                    self.assertFalse(
+                        any("EXPORTED:" in message for _, message in operator.reports)
+                    )
+
+            export_root = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_root)
+            node = bpy.data.collections.new("X.cgf")
+            export_root.children.link(node)
+            mesh = bpy.data.meshes.new("EmptyBatchMesh")
+            mesh.materials.append(bpy.data.materials.new("X__physNone"))
+            obj = bpy.data.objects.new("X", mesh)
+            node.objects.link(obj)
+            operator = FakeOperator()
+            operator.source_dir = str(source)
+            operator.check_only = False
+            operator.output_dir = str(output)
+            with (
+                mock.patch.object(batch_ops, "bpy", patched_bpy),
+                mock.patch.object(batch_ops, "_write_batch_report"),
+            ):
+                result = batch_ops.BCRY_OT_batch_export.execute(operator, context)
+            self.assertEqual(result, {"FINISHED"})
+            self.assertTrue(
+                any(
+                    level == {"INFO"} and "1 failed" in message
+                    for level, message in operator.reports
+                ),
+                operator.reports,
+            )
+            self.assertFalse(
+                any("EXPORTED:" in message for _, message in operator.reports)
+            )
+
     def test_geometry_export_rejects_empty_nodes_before_rc(self):
         from io_bcry_exporter.exporter import dae_geometry
 

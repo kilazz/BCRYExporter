@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **71** `[x]`, **112** `[~]`, **0** `[ ]`, **5** `[!]`, **0** `[-]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **72** `[x]`, **111** `[~]`, **0** `[ ]`, **5** `[!]`, **0** `[-]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (23 tests), and the Blender 5.2 headless suites in `tests/` (the audit suite runs 262 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (23 tests), and the Blender 5.2 headless suites in `tests/` (the audit suite runs 263 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -128,7 +128,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 ## E. Batch export
 
 - [~] **E01** `_detect_bone`, `use_bone_detection`, `bone_names`, `detected`, `bcry_batch_detected_bone`, `_detect_bone` output no consumer; implement original `Detect`, `+`, `-`, bone selection / output rigging or remove misleading UI + docs. *(original `+` / `-` filters; scene key + detection; output bone selection not yet wired)*
-- [~] **E02** No export node + empty + non-mesh + no mesh accepted + counted `exported`; check-only no issue; explicit empty policy. *(no-export-node rejected; `save()` rejects no mesh + no faces for geometry export; Batch check-only skip/count policy for empty sources still pending)*
+- [x] **E02** No export node + empty + non-mesh + no mesh accepted + counted `exported`; check-only no issue; explicit empty policy. *(no-export-node + empty-mesh sources skipped in check-only with `0 passed, 1 skipped`; never counted `EXPORTED`; export mode skips no-export-node + reports `1 failed` for empty mesh via `save()` precondition; verified)*
 - [~] **E03** `keep_subfolders=false` output collision + sidecar collision; `X` vs `X.001`; case; duplicate stems; output preexisting; output inside source; symlink; atomic no-overwrite. *(claimed-output + case collision checks; sidecars + preexisting + atomic pending)*
 - [x] **E04** *(`PASSED`/`SKIPPED`/`FAILED`/`EXPORTED` per-file lines, missing file-list entries and a summary are written to `batch_report.txt`; regression covers missing entries and report writing; check-only exception policy shares per-file handling)* `check_only` no per-file `checked/pass`, `failed`, `exported`, `skipped`, `missing`; no log report file; check-only exception policy; restore output.
 - [x] **E05** No file-list input; only recursive folder + pattern; no pre-export script; no `Check` + `Batch` separation parity; no `Plus` / `Minus`. *(file list + pre-export + `check_only` + `+`/`-`; per-file listed `.blend`; not full Max UI parity)*
