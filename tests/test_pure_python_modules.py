@@ -308,6 +308,20 @@ def test_chunk_reader_rejects_malformed(tmp_path):
         chunk_reader.parse_chunks(path)
 
 
+def test_rc_inspect_legacy_mesh_stats():
+    payload = struct.pack("<2B2x4i", 0, 0, 4, 4, 2, 0)
+    parsed = chunk_reader.ChunkFile(
+        path=Path("Legacy.cgf"),
+        file_version=0x745,
+        chunks={
+            chunk_reader.CHUNK_MESH: [
+                chunk_reader.ChunkEntry(payload, "<", 1, 0x745),
+            ]
+        },
+    )
+    assert rc_inspect._mesh_stats(parsed) == (1, 4, 6)
+
+
 def test_rc_inspect_reads_back_export(tmp_path):
     data = make_crch(
         [

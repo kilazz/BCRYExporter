@@ -54,7 +54,21 @@ def _mesh_stats(parsed):
     vertices = 0
     indices = 0
     for entry in parsed.entries(CHUNK_MESH):
-        if entry.version in (0x744, 0x745) or len(entry.data) < 92:
+        if entry.version in (0x744, 0x745):
+            if len(entry.data) < 20:
+                continue
+            # MESH_CHUNK_DESC_0745: two byte flags + two padding bytes,
+            # vertex count, UV count, triangulated face count, vertex-anim id.
+            _flags1, _flags2, vertex_count, _uv_count, face_count, _vert_anim_id = (
+                struct.unpack_from(entry.endian + "2B2x4i", entry.data)
+            )
+            if vertex_count <= 0 or face_count <= 0:
+                continue
+            mesh_count += 1
+            vertices += vertex_count
+            indices += face_count * 3
+            continue
+        if len(entry.data) < 92:
             continue
         values = struct.unpack_from(entry.endian + "7i16i", entry.data)
         flags, _flags2, vertex_count, index_count = values[:4]
