@@ -864,7 +864,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         self, object_, parent_node, group, origin_objects=None, parent_object=None
     ):
         """Assembles visual nodes representing Level of Detail steps."""
-        prop_name = utils.changed_lod_name(object_.name)
+        prop_name = utils.lod_node_name(object_.name)
         node_type = utils.get_node_type(group)
         if node_type in ("chr", "skin"):
             prop_name = f"{object_.name}{self._create_properties_name(object_, group)}"

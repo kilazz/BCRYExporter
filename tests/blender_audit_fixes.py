@@ -12459,6 +12459,10 @@ class AuditFixTests(unittest.TestCase):
             ["X_LOD1", "X_LOD2", "X_LOD10"],
         )
         self.assertEqual(en.changed_lod_name("X_LOD10"), "_lod10_X")
+        # CryEngine reads a LOD only from a `$lod` node name
+        # (`CGF_NODE_NAME_LOD_PREFIX`), with the level from `atoi(name + 4)`.
+        self.assertEqual(en.lod_node_name("X_LOD1"), "$lod1_X")
+        self.assertEqual(en.lod_node_name("X_LOD10"), "$lod10_X")
 
     def test_generate_lods_each_from_base_with_fresh_decimate(self):
         export_root = bpy.data.collections.new("cry_export_nodes")

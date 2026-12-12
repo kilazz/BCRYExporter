@@ -116,6 +116,7 @@ class CryToolsTests(unittest.TestCase):
             _lod_match,
             changed_lod_name,
             get_lod_geometries,
+            lod_node_name,
         )
 
         for name in ("X_LOD1", "X_LOD2", "X_LOD10", "Body_LOD3"):
@@ -132,6 +133,7 @@ class CryToolsTests(unittest.TestCase):
             self.assertIsNone(_lod_match(name), name)
 
         self.assertEqual(changed_lod_name("X_LOD10"), "_lod10_X")
+        self.assertEqual(lod_node_name("X_LOD10"), "$lod10_X")
         with self.assertRaises(ValueError):
             changed_lod_name("X_LODA")
 

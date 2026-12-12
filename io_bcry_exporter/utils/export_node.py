@@ -496,11 +496,24 @@ def is_has_lod(object_):
 
 
 def changed_lod_name(lod_name):
-    """Transforms strict `X_LODn` names into CryEngine `_lodn_X` names."""
+    """Transforms strict `X_LODn` names into `_lodn_X` geometry names."""
     match = _lod_match(lod_name)
     if match is None:
         raise ValueError(f"Invalid LOD name: {lod_name!r}")
     return f"_lod{match.group('index')}_{match.group('base')}"
+
+
+def lod_node_name(lod_name):
+    """Builds the `$lodn_X` node name that CryEngine reads as a LOD step.
+
+    `CGF_NODE_NAME_LOD_PREFIX` is `$lod` and `CStatObj` takes the level from
+    `atoi(node->name + 4)`, so a node without the prefix is drawn as a plain
+    sub-object at every distance.
+    """
+    match = _lod_match(lod_name)
+    if match is None:
+        raise ValueError(f"Invalid LOD name: {lod_name!r}")
+    return f"$lod{match.group('index')}_{match.group('base')}"
 
 
 def get_lod_geometries(object_):

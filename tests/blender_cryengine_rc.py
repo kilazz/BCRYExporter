@@ -54,6 +54,7 @@ io_bcry_exporter.register()
 
 from io_bcry_exporter.exporter.dae_animation import save as save_animation
 from io_bcry_exporter.exporter.dae_geometry import save
+from io_bcry_exporter.exporter.rc_inspect import inspect_rc_output
 
 
 class CryEngineRCTests(unittest.TestCase):
@@ -80,6 +81,15 @@ class CryEngineRCTests(unittest.TestCase):
                 if collection != group:
                     collection.objects.unlink(mesh_object)
             mesh_object.data.materials.append(bpy.data.materials.new("X"))
+
+            bpy.ops.mesh.primitive_cube_add(size=0.5)
+            lod_object = bpy.context.active_object
+            lod_object.name = "X_LOD1"
+            group.objects.link(lod_object)
+            for collection in list(lod_object.users_collection):
+                if collection != group:
+                    collection.objects.unlink(lod_object)
+            lod_object.data.materials.append(bpy.data.materials.new("X"))
 
             dae = source / "X.dae"
             config = SimpleNamespace(
@@ -129,6 +139,16 @@ class CryEngineRCTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((output / "X.cgf").is_file())
+
+            # CryEngine only reads a LOD from a `$lod` node name.
+            nodes = inspect_rc_output(str(output / "X.cgf"))["nodes"]
+            self.assertIn("X", nodes)
+            self.assertIn("$lod1_X", nodes)
+
+            bpy.data.objects.remove(lod_object, do_unlink=True)
+            bpy.data.collections.remove(group)
+            bpy.data.collections.remove(export_collection)
+            bpy.data.objects.remove(mesh_object, do_unlink=True)
 
     @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
     def test_anm_node_compiles_to_animation_file(self):
