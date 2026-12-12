@@ -8226,6 +8226,56 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_f10_animation_export_keeps_timeline_on_success(self):
+        import tempfile
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("Walk.i_caf")
+        root.children.link(node)
+
+        armature_data = bpy.data.armatures.new("Rig")
+        armature = bpy.data.objects.new("Rig", armature_data)
+        node.objects.link(armature)
+        bpy.context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = armature_data.edit_bones.new("Bip01")
+        bone.head = (0.0, 0.0, 0.0)
+        bone.tail = (0.0, 0.0, 1.0)
+        bpy.ops.object.mode_set(mode="POSE")
+        pose_bone = armature.pose.bones["Bip01"]
+        pose_bone.rotation_mode = "XYZ"
+        pose_bone.keyframe_insert("rotation_euler", frame=1)
+        pose_bone.rotation_euler = (0.0, 0.0, 1.0)
+        pose_bone.keyframe_insert("rotation_euler", frame=10)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 10
+        scene.frame_set(5)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "Walk.dae"
+            try:
+                result = bpy.ops.bcry.export_animations(
+                    "EXEC_DEFAULT",
+                    filepath=str(target),
+                    disable_rc=True,
+                    save_dae=True,
+                )
+            finally:
+                bpy.data.collections.remove(root)
+            self.assertEqual(result, {"FINISHED"})
+            self.assertTrue(target.is_file())
+            contents = target.read_text(encoding="utf-8")
+            self.assertIn("animation_clip", contents)
+            self.assertIn("Bip01", contents)
+
+        self.assertEqual(scene.frame_start, 1)
+        self.assertEqual(scene.frame_end, 10)
+        self.assertEqual(scene.frame_current, 5)
+
     def test_b32_failed_animation_track_restores_timeline_and_fakebones(self):
         import tempfile
 
