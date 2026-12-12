@@ -72,6 +72,8 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 
     def __init__(self, config):
         super().__init__(config)
+        # The animation DAE writes no mesh data, so it must not reference any.
+        self._skip_geometry_instances = True
 
     def export(self):
         """Prepares and compiles skeletal keyframe ranges into external animation tracks."""
@@ -127,7 +129,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     if node_type == "i_caf":
                         utils.add_fakebones(group)
                     try:
-                        self._export_library_animation_clips_and_animations(
+                        animated = self._export_library_animation_clips_and_animations(
                             libanmcl, libanm, group
                         )
                     except RuntimeError:
@@ -139,6 +141,14 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                             utils.recover_bone_layers(object_, layers)
 
                         bcPrint("Animation track generated.")
+
+                    if node_type == "anm" and not animated:
+                        # RC writes no `.anm` for a clip without animation, so
+                        # name the real cause instead of an output file error.
+                        raise exceptions.BCryException(
+                            f"Export node {group.name!r} has no animated objects. "
+                            "Add keyframes to the objects inside the node."
+                        )
                 finally:
                     # A failed track must not leave the timeline changed.
                     bpy.context.scene.frame_set(
@@ -182,7 +192,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                 and object_.animation_data.action
             ):
                 is_animation = True
-                bone_name = self._get_dae_bone_name(object_, group)
+                bone_name = self._animation_target_name(object_, group)
 
                 for axis in iter(AXES):
                     animation = self._get_animation_location(
@@ -211,6 +221,24 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 
         if is_animation:
             libanmcl.appendChild(animation_clip)
+        return is_animation
+
+    def _animation_target_name(self, object_, group):
+        """Return the node id that the visual scene writes for `object_`.
+
+        The visual scene names `.cgf` and `.cga` nodes with the plain object
+        name, but adds the BCRY property suffix for `.chr` and `.skin`. A
+        channel target with a different id makes RC drop the animation.
+        """
+        for export_node in utils.get_mesh_export_nodes(
+            getattr(self._config, "export_selected_nodes", False)
+        ):
+            if not utils.is_object_in_group(object_, export_node):
+                continue
+            if utils.get_node_type(export_node) in ("chr", "skin"):
+                return f"{object_.name}{self._create_properties_name(object_, export_node)}"
+            return object_.name
+        return self._get_dae_bone_name(object_, group)
 
     def _export_instance_animation_parameters(self, object_, animation_clip, anim_id):
         """Binds location, rotation and scale parameters inside the clip node."""

@@ -350,10 +350,12 @@ def is_export_node(node):
 
 
 def are_duplicate_nodes():
-    """Asserts if there are multiple active export nodes sharing identical names."""
-    node_names = []
-    for group in get_export_nodes():
-        node_names.append(get_node_name(group))
+    """Return True when two export nodes would write the same output file.
+
+    `X.cga` and `X.anm` are a normal pair, so compare the full names, and
+    ignore case because Windows output folders are case-insensitive.
+    """
+    node_names = [group.name.casefold() for group in get_export_nodes()]
     unique_node_names = set(node_names)
     return len(unique_node_names) < len(node_names)
 

@@ -83,6 +83,76 @@ class CryToolsTests(unittest.TestCase):
         self.assertGreater(output.data.vertices[0].co.x, base.data.vertices[0].co.x)
         self.assertEqual(len(output.data.materials), 1)
 
+    def test_animation_target_uses_visual_scene_node_ids(self):
+        from io_bcry_exporter.exporter.dae_animation import (
+            CrytekDaeAnimationExporter,
+        )
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        mesh = self._mesh("Dust")
+        skinned = self._mesh("Body")
+        cga = bpy.data.collections.new("Dust.cga")
+        root.children.link(cga)
+        cga.objects.link(mesh)
+        chr_node = bpy.data.collections.new("Dust.chr")
+        root.children.link(chr_node)
+        chr_node.objects.link(skinned)
+        exporter = SimpleNamespace(
+            _config=SimpleNamespace(export_selected_nodes=False),
+            _create_properties_name=lambda obj, group: f"%{group.name}%--props",
+        )
+        try:
+            self.assertEqual(
+                CrytekDaeAnimationExporter._animation_target_name(exporter, mesh, cga),
+                "Dust",
+            )
+            self.assertEqual(
+                CrytekDaeAnimationExporter._animation_target_name(
+                    exporter, skinned, chr_node
+                ),
+                "Body%Dust.chr%--props",
+            )
+        finally:
+            bpy.data.collections.remove(root)
+
+    def test_animation_node_without_keys_reports_clear_error(self):
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("Still.anm")
+        root.children.link(node)
+        mesh = self._mesh("Still")
+        for coll in list(mesh.users_collection):
+            coll.objects.unlink(mesh)
+        node.objects.link(mesh)
+        try:
+            with self.assertRaises(RuntimeError) as context:
+                bpy.ops.bcry.export_animations(
+                    "EXEC_DEFAULT", filepath="//still.dae", disable_rc=True
+                )
+            self.assertIn("has no animated objects", str(context.exception))
+        finally:
+            bpy.data.collections.remove(root)
+
+    def test_duplicate_export_nodes_compare_full_type_names(self):
+        from io_bcry_exporter import utils
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        obj = self._mesh()
+        for name in ("Dust.cga", "Dust.anm"):
+            node = bpy.data.collections.new(name)
+            root.children.link(node)
+            node.objects.link(obj)
+        try:
+            self.assertFalse(utils.are_duplicate_nodes())
+            sibling = bpy.data.collections.new("dust.cga")
+            root.children.link(sibling)
+            sibling.objects.link(obj)
+            self.assertTrue(utils.are_duplicate_nodes())
+        finally:
+            bpy.data.collections.remove(root)
+
     def test_bake_morphs_registers_outputs_in_export_node(self):
         root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(root)
