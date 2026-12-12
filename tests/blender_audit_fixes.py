@@ -8970,6 +8970,57 @@ class AuditFixTests(unittest.TestCase):
             )
             self.assertIsNone(_resolve_material_texture("Missing", mtl_path, [root]))
 
+    def test_h05_texture_resolution_finds_normal_map_variants(self):
+        import tempfile
+
+        from io_bcry_exporter.importer.cryengine_import import (
+            _resolve_material_texture,
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            mtl_path = root / "X.mtl"
+            mtl_path.write_text("", encoding="utf-8")
+            textures = root / "Textures"
+            textures.mkdir()
+            ddna = textures / "Hero_ddna.dds"
+            ddna.write_text("dds", encoding="utf-8")
+            ddn = textures / "Hero_ddn.dds"
+            ddn.write_text("dds", encoding="utf-8")
+
+            self.assertEqual(
+                _resolve_material_texture("Hero_ddna.tif", mtl_path, [root]),
+                ddna.resolve(),
+            )
+            self.assertEqual(
+                _resolve_material_texture("Textures/Hero_ddn.tif", mtl_path, [root]),
+                ddn.resolve(),
+            )
+            self.assertEqual(
+                _resolve_material_texture("hero_DDNA.tif", mtl_path, [root]),
+                ddna.resolve(),
+            )
+
+    def test_h05_truncated_mtl_recovers_complete_materials(self):
+        import tempfile
+
+        from io_bcry_exporter.importer.mtl_reader import read_mtl
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            mtl = Path(temp_dir) / "X.mtl"
+            mtl.write_text(
+                '<Material MtlFlags="0">\n'
+                "<SubMaterials>\n"
+                '<Material Name="a" MtlFlags="0"><SubMaterials>'
+                '<Material Name="a1" MtlFlags="0"/></SubMaterials></Material>\n'
+                '<Material Name="b" MtlFlags="0"><SubMat',
+                encoding="utf-8",
+            )
+            definitions = read_mtl(mtl)
+        self.assertEqual(len(definitions), 1)
+        self.assertEqual(definitions[0]["name"], "a")
+        self.assertEqual(definitions[0]["attributes"]["MtlFlags"], "0")
+
     def test_g06_tif_converter_saves_tiffs_and_checks_dds(self):
         import tempfile
 
