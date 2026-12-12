@@ -8848,6 +8848,23 @@ class AuditFixTests(unittest.TestCase):
             for name in generated_names:
                 self.assertNotIn(name, opened)
 
+    def test_b20_close_vertex_finding_uses_geometry_category(self):
+        from io_bcry_exporter.exporter.validation import _check_close_vertices
+
+        obj = self._mesh("CloseVertices")
+        first = obj.data.vertices[0].co.copy()
+        second = first.copy()
+        second.x += 0.001
+        obj.data.vertices[1].co = second
+        obj.data.update()
+        issues = []
+        _check_close_vertices(obj, 0.01, 10, issues)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].category, "Geometry")
+        self.assertEqual(issues[0].object_name, obj.name)
+        self.assertIn("rest mesh", issues[0].message)
+        self.assertFalse(issues[0].blocking)
+
     def test_e02_batch_empty_source_policy(self):
         import tempfile
 
