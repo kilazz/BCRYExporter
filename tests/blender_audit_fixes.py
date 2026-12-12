@@ -8226,6 +8226,63 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_a02_failed_export_keeps_materials_images_and_modifiers(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import dae_geometry
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("X.cgf")
+        root.children.link(node)
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        obj = bpy.context.active_object
+        obj.name = "X"
+        obj.data.name = "Mesh X"
+        for collection in list(obj.users_collection):
+            collection.objects.unlink(obj)
+        node.objects.link(obj)
+
+        material = bpy.data.materials.new("Mat")
+        material.use_nodes = True
+        tree = material.node_tree
+        image = bpy.data.images.new("Tex", width=4, height=4)
+        image_node = tree.nodes.new("ShaderNodeTexImage")
+        image_node.image = image
+        material.node_tree.nodes.active = image_node
+        obj.data.materials.append(material)
+        obj.modifiers.new(name="Subdiv", type="SUBSURF")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+        original_objects = {item.name for item in bpy.data.objects}
+        original_names = (obj.name, obj.data.name, material.name, image.name)
+        original_nodes = [item.name for item in tree.nodes]
+        original_modifiers = [item.name for item in obj.modifiers]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = str(Path(temp_dir) / "X.dae")
+            with (
+                mock.patch.object(
+                    dae_geometry.CrytekDaeExporter,
+                    "_write_triangle_list",
+                    side_effect=RuntimeError("injected geometry failure"),
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                bpy.ops.bcry.export_to_game(
+                    "EXEC_DEFAULT", filepath=target, disable_rc=True, save_dae=True
+                )
+
+        self.assertEqual(
+            (obj.name, obj.data.name, material.name, image.name), original_names
+        )
+        self.assertEqual([item.name for item in tree.nodes], original_nodes)
+        self.assertEqual([item.name for item in obj.modifiers], original_modifiers)
+        self.assertEqual([slot.material.name for slot in obj.material_slots], ["Mat"])
+        self.assertEqual({item.name for item in bpy.data.objects}, original_objects)
+        bpy.data.collections.remove(root)
+
     def test_f10_animation_export_keeps_timeline_on_success(self):
         import tempfile
 
