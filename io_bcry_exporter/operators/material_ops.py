@@ -101,13 +101,17 @@ class BCRY_OT_add_material(bpy.types.Operator):
             if not isinstance(self.physics_type, str) or not self.physics_type:
                 return cancelled("Material physics type cannot be empty.")
 
+            node_objects = list(getattr(self.exportNode, "objects", []) or [])
             selected_meshes = [
                 obj
                 for obj in selected_objects
-                if obj is not None and obj.type == "MESH" and obj.data is not None
+                if obj is not None
+                and obj.type == "MESH"
+                and obj.data is not None
+                and any(obj == node_obj for node_obj in node_objects)
             ]
             if not selected_meshes:
-                return cancelled("No mesh objects selected.")
+                return cancelled("No selected mesh belongs to the export node.")
 
             unique_meshes = []
             seen_mesh_data = set()

@@ -3264,6 +3264,7 @@ class AuditFixTests(unittest.TestCase):
             {"material_name": "X", "exportNode": export_node, "physics_type": None},
         )
         mesh = self._mesh("X")
+        export_node.objects = [mesh]
         selected_context = SimpleNamespace(selected_objects=[mesh])
         for kwargs in invalid_cases:
             operator = FakeOperator(**kwargs)
@@ -3309,6 +3310,30 @@ class AuditFixTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertTrue(mesh.data.materials)
         self.assertIn("X__01__X__physDefault", mesh.data.materials.keys())
+
+    def test_b31_add_material_rejects_mesh_outside_export_node(self):
+        from io_bcry_exporter.operators import material_ops
+
+        mesh = self._mesh("OutsideNode")
+        original_materials = list(mesh.data.materials)
+        operator = SimpleNamespace(
+            material_name="X",
+            physics_type="physDefault",
+            exportNode=SimpleNamespace(name="X.cgf", objects=[]),
+            reports=[],
+        )
+
+        def report(level, message):
+            operator.reports.append((level, message))
+
+        operator.report = report
+        output = material_ops.BCRY_OT_add_material.execute(
+            operator, SimpleNamespace(selected_objects=[mesh])
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        self.assertEqual(list(mesh.data.materials), original_materials)
+        self.assertTrue(any(level == {"ERROR"} for level, _ in operator.reports))
 
     def test_b31_add_material_shared_mesh_is_extended_once(self):
         from io_bcry_exporter.operators import material_ops
