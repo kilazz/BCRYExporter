@@ -8226,6 +8226,52 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_b04_mesh_operators_handle_empty_mesh(self):
+        import io_bcry_exporter.operators  # noqa: F401 - ensure registration
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("Empty.cgf")
+        root.children.link(node)
+        mesh = bpy.data.meshes.new("Empty")
+        obj = bpy.data.objects.new("Empty", mesh)
+        node.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+
+        operator_names = (
+            "add_uv_texture",
+            "apply_transforms",
+            "create_decal",
+            "feet_on_floor",
+            "find_degenerate_faces",
+            "find_multiface_lines",
+            "find_no_uvs",
+            "find_weightless",
+            "fix_wheel_transforms",
+            "generate_lod_meshes",
+            "remove_unused_vertex_groups",
+            "super_array",
+        )
+        failures = []
+        try:
+            for name in operator_names:
+                try:
+                    bpy.ops.bcry.__getattribute__(name)("EXEC_DEFAULT")
+                except RuntimeError:
+                    pass
+                except BaseException as exc:  # noqa: BLE001 - report the operator
+                    failures.append(f"bcry.{name}: {type(exc).__name__}: {exc}")
+                obj.select_set(True)
+                bpy.context.view_layer.objects.active = obj
+        finally:
+            bpy.data.collections.remove(root)
+            if obj.name in bpy.data.objects:
+                bpy.data.objects.remove(obj, do_unlink=True)
+            if mesh.name in bpy.data.meshes:
+                bpy.data.meshes.remove(mesh)
+        self.assertEqual(failures, [])
+
     def test_b04_operators_with_empty_scene_do_not_crash(self):
         import io_bcry_exporter.operators  # noqa: F401 - ensure registration
 

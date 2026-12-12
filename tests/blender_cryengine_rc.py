@@ -6,6 +6,7 @@ Run:
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,9 +15,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RC_PATH = Path(
-    r"F:\Applications\CRYENGINE Launcher\Engines\crytek\cryengine-57-lts\5.7.1\Tools\rc\rc.exe"
-)
+RC_CANDIDATES = [
+    Path(r"E:\_BlackBox\CE_Test\C3_37_Edit\Bin64\rc\rc.exe"),
+    Path(
+        r"F:\Applications\CRYENGINE Launcher\Engines\crytek\cryengine-57-lts\5.7.1\Tools\rc\rc.exe"
+    ),
+]
+RC_PATH = Path(os.environ.get("BCRY_RC_PATH") or "")
+if not RC_PATH.is_file():
+    RC_PATH = next(
+        (path for path in RC_CANDIDATES if path.is_file()), RC_CANDIDATES[-1]
+    )
 sys.path.insert(0, str(REPO_ROOT))
 
 import bpy
