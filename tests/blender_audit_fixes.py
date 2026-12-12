@@ -14217,6 +14217,47 @@ class AuditFixTests(unittest.TestCase):
                 if obj is not None:
                     bpy.data.objects.remove(obj, do_unlink=True)
 
+    def test_copy_mesh_data_preserves_custom_normals_and_slots(self):
+        from io_bcry_exporter.operators.morph_ops import _copy_mesh_data
+
+        base = self._mesh("CopyBase")
+        base.data.materials.append(bpy.data.materials.new("CopyM1"))
+        base.data.materials.append(bpy.data.materials.new("CopyM2"))
+        base.data.polygons[0].material_index = 1
+        base.data.polygons[0].use_smooth = True
+        base.data.edges[0].use_edge_sharp = True
+        base.data.edges[0].use_seam = True
+        # Custom split normals on the base mesh.
+        normals = [tuple(n.vector) for n in base.data.corner_normals]
+        normals[0] = (1.0, 0.0, 0.0)
+        base.data.normals_split_custom_set(normals)
+        base.data.update()
+        self.assertTrue(base.data.has_custom_normals)
+
+        target = bpy.data.meshes.new("CopyTarget")
+        self.addCleanup(bpy.data.meshes.remove, target)
+        coords = [vertex.co.copy() for vertex in base.data.vertices]
+        coords[0].x += 0.5
+        _copy_mesh_data(base.data, target, coords)
+
+        self.assertEqual(
+            [m.name if m else None for m in target.materials],
+            ["CopyM1", "CopyM2"],
+        )
+        self.assertEqual(target.polygons[0].material_index, 1)
+        self.assertTrue(target.polygons[0].use_smooth)
+        self.assertTrue(target.edges[0].use_edge_sharp)
+        self.assertTrue(target.edges[0].use_seam)
+        self.assertAlmostEqual(
+            target.vertices[0].co.x, base.data.vertices[0].co.x + 0.5
+        )
+        self.assertTrue(target.has_custom_normals)
+        self.assertEqual(len(target.corner_normals), len(base.data.corner_normals))
+        for actual, expected in zip(target.corner_normals, base.data.corner_normals):
+            for a, e in zip(actual.vector, expected.vector):
+                self.assertAlmostEqual(a, e, delta=1e-3)
+        bpy.data.objects.remove(base, do_unlink=True)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
