@@ -299,6 +299,68 @@ class CryToolsTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Smile_R_TO_L"))
 
+    def test_mirror_morphs_exception_restores_shape_keys_and_created_keys(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        base = self._mesh()
+        base.shape_key_add(name="Basis", from_mix=False)
+        source_key = base.shape_key_add(name="Smile", from_mix=False)
+        source_point = source_key.data[0].co.copy()
+        source_point.x += 0.1
+        source_key.data[0].co = source_point
+        original_keys = [
+            (key.name, [vertex.co.copy() for vertex in key.data])
+            for key in base.data.shape_keys.key_blocks
+        ]
+        original_key_names = {name for name, _coordinates in original_keys}
+        injected = RuntimeError("injected mirror morph failure")
+        real_shape_key_add = base.shape_key_add
+        real_shape_key_remove = base.shape_key_remove
+
+        class BaseProxy:
+            type = "MESH"
+
+            def __init__(self, real):
+                self.real = real
+
+            @property
+            def data(self):
+                return self.real.data
+
+            @property
+            def name(self):
+                return self.real.name
+
+            def shape_key_add(self, name, from_mix=False):
+                real_shape_key_add(name=name, from_mix=from_mix)
+                raise injected
+
+            def shape_key_remove(self, key):
+                real_shape_key_remove(key)
+
+        class FakeOperator:
+            axis = "X"
+            direction = "R_TO_L"
+            morph_filter = ""
+            create_new = True
+
+            def report(self, level, message):
+                pass
+
+        output = morph_ops.BCRY_OT_mirror_morphs.execute(
+            FakeOperator(), SimpleNamespace(active_object=BaseProxy(base))
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        current_keys = base.data.shape_keys.key_blocks
+        self.assertEqual({key.name for key in current_keys}, original_key_names)
+        for key_name, original_coordinates in original_keys:
+            key = current_keys.get(key_name)
+            self.assertIsNotNone(key)
+            for key_vertex, original in zip(key.data, original_coordinates):
+                self.assertEqual(key_vertex.co, original)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_pose_morph_shape(self):
         mesh = self._mesh()
         armature = self._armature(("Root",))

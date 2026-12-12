@@ -536,29 +536,74 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
             tree.insert(base_coords[vertex_index], local_index)
         tree.balance()
 
-        changed = 0
-        for key in _key_blocks(obj, morph_filter):
-            deltas = {}
-            for source_index in source_indices:
-                reflected = base_coords[source_index].copy()
-                reflected[axis_index] *= -1.0
-                _co, local_index, _distance = tree.find(reflected)
-                target_index = target_indices[local_index]
-                delta = (key.data[source_index].co - basis.data[source_index].co).copy()
-                delta[axis_index] *= -1.0
-                deltas[target_index] = basis.data[target_index].co + delta
+        original_key_names = {key.name for key in obj.data.shape_keys.key_blocks}
+        original_key_coordinates = [
+            (key.name, [vertex.co.copy() for vertex in key.data])
+            for key in obj.data.shape_keys.key_blocks
+        ]
 
-            if self.create_new:
-                output = obj.shape_key_add(
-                    name=f"{key.name}_{direction}", from_mix=False
-                )
-                for index in range(len(output.data)):
-                    output.data[index].co = basis.data[index].co
-            else:
-                output = key
-            for index, co in deltas.items():
-                output.data[index].co = co
-            changed += 1
+        try:
+            changed = 0
+            for key in _key_blocks(obj, morph_filter):
+                deltas = {}
+                for source_index in source_indices:
+                    reflected = base_coords[source_index].copy()
+                    reflected[axis_index] *= -1.0
+                    _co, local_index, _distance = tree.find(reflected)
+                    target_index = target_indices[local_index]
+                    delta = (
+                        key.data[source_index].co - basis.data[source_index].co
+                    ).copy()
+                    delta[axis_index] *= -1.0
+                    deltas[target_index] = basis.data[target_index].co + delta
+
+                if self.create_new:
+                    output = obj.shape_key_add(
+                        name=f"{key.name}_{direction}", from_mix=False
+                    )
+                    for index in range(len(output.data)):
+                        output.data[index].co = basis.data[index].co
+                else:
+                    output = key
+                for index, co in deltas.items():
+                    output.data[index].co = co
+                changed += 1
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            current_keys = obj.data.shape_keys
+
+            def restore_original_keys():
+                if current_keys is None:
+                    return
+                for key_name, coordinates in original_key_coordinates:
+                    key = current_keys.key_blocks.get(key_name)
+                    if key is None:
+                        continue
+                    for key_vertex, original in zip(key.data, coordinates):
+                        key_vertex.co = original
+
+            def remove_created_keys():
+                if current_keys is None:
+                    return
+                for key in list(current_keys.key_blocks):
+                    if key.name in original_key_names:
+                        continue
+                    obj.shape_key_remove(key)
+
+            _restore_step(
+                "restore original shape keys", restore_original_keys, restoration_errors
+            )
+            _restore_step(
+                "remove created shape keys", remove_created_keys, restoration_errors
+            )
+            _restore_step("update shape keys", obj.data.update, restoration_errors)
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            self.report({"ERROR"}, rendered_message)
+            return {"CANCELLED"}
+
         self.report({"INFO"}, f"Mirrored {changed} shape key(s).")
         return {"FINISHED"}
 
