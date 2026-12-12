@@ -8268,6 +8268,87 @@ class AuditFixTests(unittest.TestCase):
         )
         self.assertEqual(len(abnormals._ADDON_KEYMAPS), 4)
 
+    def test_j28_geom_decal_keeps_uv_layer_without_reproject(self):
+        target = self._mesh("DecalUVTarget", size=2.0)
+        projector = self._mesh("DecalUVProjector", size=1.0)
+        if not target.data.uv_layers:
+            target.data.uv_layers.new(name="UVMap")
+        bpy.ops.object.select_all(action="DESELECT")
+        target.select_set(True)
+        projector.select_set(True)
+        bpy.context.view_layer.objects.active = projector
+
+        output = None
+        try:
+            result = bpy.ops.bcry.geom_decal(
+                "EXEC_DEFAULT",
+                mesh_push=0.0,
+                uv_reproject=False,
+                projection_anglecutoff=90.0,
+            )
+            self.assertIn("FINISHED", result)
+            output = bpy.data.objects.get("GeomDecal")
+            self.assertIsNotNone(output)
+            self.assertGreater(len(output.data.polygons), 0)
+            self.assertTrue(len(output.data.uv_layers) >= 1)
+        finally:
+            if output is not None:
+                output_mesh = output.data
+                bpy.data.objects.remove(output, do_unlink=True)
+                if output_mesh.users == 0:
+                    bpy.data.meshes.remove(output_mesh)
+
+    def test_j29_abnormals_restores_mode_on_chamfer_failure(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("AbnormalModeFail")
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        self.assertEqual(obj.mode, "EDIT")
+        with (
+            mock.patch.object(
+                abnormals,
+                "_apply_auto_chamfer",
+                side_effect=RuntimeError("boom"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            bpy.ops.bcry.abnormals(
+                "EXEC_DEFAULT",
+                group_type="1",
+                save_to="VERTEX_COLOR",
+                load_from="NONE",
+                auto_chamfer=True,
+                chamfer_source="HARD_EDGES",
+                chamfer_method="STANDARD",
+                chamfer_radius=0.05,
+                chamfer_segments=1,
+            )
+        self.assertEqual(obj.mode, "EDIT")
+
+    def test_j30_select_abnormal_group_reports_and_restores(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        obj = self._mesh("SelectGroupObj")
+        mesh = obj.data
+        attr = mesh.color_attributes.new(
+            name=abnormals.ABNORMALS_LAYER, type="BYTE_COLOR", domain="CORNER"
+        )
+        for data in attr.data:
+            data.color = (0.1, 0.1, 0.1, 1.0)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+
+        result = bpy.ops.bcry.select_abnormal_group(
+            "EXEC_DEFAULT", group_type="1", save_to="VERTEX_COLOR"
+        )
+        self.assertIn("FINISHED", result)
+        self.assertEqual(obj.mode, "EDIT")
+        selected = [poly for poly in mesh.polygons if poly.select]
+        self.assertEqual(len(selected), len(mesh.polygons))
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

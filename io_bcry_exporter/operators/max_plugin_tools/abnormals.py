@@ -681,23 +681,33 @@ class BCRY_OT_select_abnormal_group(bpy.types.Operator):
     def execute(self, context):
         obj = context.active_object
         if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Please select a mesh object.")
             return {"CANCELLED"}
         original_mode = obj.mode
-        if original_mode != "OBJECT":
-            bpy.ops.object.mode_set(mode="OBJECT")
         mesh = obj.data
-        value = ABNORMALS_GROUPS[self.group_type]
-        for poly in mesh.polygons:
-            poly.select = math.isclose(
-                _read_group_value(mesh, poly, self.save_to, self.uv_channel),
-                value,
-                abs_tol=COLOR_VALUE_TOLERANCE,
+        try:
+            if original_mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            value = ABNORMALS_GROUPS[self.group_type]
+            selected = 0
+            for poly in mesh.polygons:
+                poly.select = math.isclose(
+                    _read_group_value(mesh, poly, self.save_to, self.uv_channel),
+                    value,
+                    abs_tol=COLOR_VALUE_TOLERANCE,
+                )
+                if poly.select:
+                    selected += 1
+            mesh.update()
+            self.report(
+                {"INFO"},
+                f"Selected {selected} face(s) in Abnormal Group {self.group_type}.",
             )
-        mesh.update()
-        if original_mode == "EDIT":
-            bpy.ops.object.mode_set(mode="EDIT")
-        elif original_mode != "OBJECT":
-            bpy.ops.object.mode_set(mode=original_mode)
+        finally:
+            if original_mode != "OBJECT" and getattr(obj, "mode", "OBJECT") == "OBJECT":
+                with suppress(RuntimeError):
+                    bpy.ops.object.mode_set(mode=original_mode)
+        return {"FINISHED"}
         return {"FINISHED"}
 
 

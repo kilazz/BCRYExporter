@@ -127,6 +127,24 @@ def _reproject_uvs(obj, target, projector, tiling, offset):
     mesh.update()
 
 
+def _copy_uv_values(source_mesh, output_mesh, output_layer):
+    """Copy per-loop UVs from source to output where loop counts match.
+
+    After a Boolean the loop counts usually differ, so this only seeds the
+    layer when counts match exactly; otherwise the layer stays zero-filled
+    but present under the source name.
+    """
+    source_layer = source_mesh.uv_layers.active
+    if source_layer is None and source_mesh.uv_layers:
+        source_layer = source_mesh.uv_layers[0]
+    if source_layer is None:
+        return
+    if len(source_layer.data) != len(output_layer.data):
+        return
+    for source_data, output_data in zip(source_layer.data, output_layer.data):
+        output_data.uv = tuple(source_data.uv)
+
+
 class BCRY_OT_geom_decal(bpy.types.Operator):
     """Create projected GeomDecal mesh with UV reprojection and projection controls."""
 
@@ -258,6 +276,22 @@ class BCRY_OT_geom_decal(bpy.types.Operator):
                     )
                     for face in output_mesh.polygons:
                         face.material_index = material_index
+
+                # Boolean intersection may drop UV topology; if the target
+                # had a UV layer, keep a layer under the same name so the
+                # output is not silently UV-less when reproject is off.
+                if (
+                    not self.uv_reproject
+                    and target.data.uv_layers
+                    and not output_mesh.uv_layers
+                ):
+                    active_layer = target.data.uv_layers.active
+                    if active_layer is not None:
+                        source_layer_name = active_layer.name
+                    else:
+                        source_layer_name = target.data.uv_layers[0].name
+                    copied_layer = output_mesh.uv_layers.new(name=source_layer_name)
+                    _copy_uv_values(target.data, output_mesh, copied_layer)
 
                 if self.uv_reproject:
                     _reproject_uvs(
