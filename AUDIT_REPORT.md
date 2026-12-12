@@ -6,9 +6,9 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 ## Status summary
 
-Counts after the latest audit pass: **89** `[x]`, **94** `[~]`, **0** `[ ]`, **5** `[!]`, **0** `[-]`. The `[~]` items list what is still open in their note; do not read them as complete.
+Counts after the latest audit pass: **91** `[x]`, **92** `[~]`, **0** `[ ]`, **5** `[!]`, **0** `[-]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence (Blender 5.3.1, embedded Python 3.13.13): `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (23 tests), and the Blender 5.3 headless suites in `tests/` (the audit suite runs 279 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
+Test evidence (Blender 5.3.1, embedded Python 3.13.13): `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (23 tests), and the Blender 5.3 headless suites in `tests/` (the audit suite runs 279 tests, the crytools suite runs 19 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 
@@ -95,7 +95,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 - [~] *(not ported; listed in the README limitations)* Original `CryMorphTools` unimplemented: `Delete Faces From Targets`, `Mirror Eye Animation`, `Morph Transfer addSuffix`, `moveAside`, `compile`, `compile2`, original dirty/layer/organize; full `FacialTools`.
 - [~] *(not ported; listed in the README limitations)* Original `Pose Driven Morphs`: head `Look_*`, `Tilt_*`, shoulder + eye shapes; `CreateBindPoseMorph`, keyframes, pose save/restore, extraction, morpher insertion.
 - [~] *(not ported; listed in the README limitations; `bake_deformation_to_bones` is a different rigging tool)* Original `Bake Deformation to Morphs`: timeline range + interval + `bakeName`; `#` sanitization; sequence output.
-- [~] *(morph outputs are not auto-registered in `cry_export_nodes`; the README tells the user to add them; automatic registration is not implemented)* `_make_target_object`, morph tools no `cry_export_nodes` output registration; user cannot immediately export morphs.
+- [x] *(bake output objects are now linked into the CryExportNode collection of the base object, including child collections of the node; a base outside `cry_export_nodes` keeps its outputs in the morph collection only; both cases regression-tested)* `_make_target_object`, morph tools no `cry_export_nodes` output registration; user cannot immediately export morphs.
 - [x] **C16** *(warning now states the DAE exporter skips non-zero keys and points to Morph Tools baking)* `_check_shape_keys`, Morph Tools `_check` warning says non-zero keys aren't exported; clarify separate Morph Tools path.
 
 ---
@@ -228,7 +228,7 @@ External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine 
 ### GeomDecal
 
 - [x] *(projector visibility restored on success and failure; created outputs and their meshes removed on failure; original selection and active object restored on failure; regression covers success + injected failure)* Original projector `hide_viewport`, `hide_render`, selection + active not restored; original projector remains hidden; partial outputs on exception.
-- [~] *(UV projection runs in projector space with local bounds and is covered by an end-to-end decal test; tiling/offset/rotation/asymmetric cases still pending)* `_reproject_uvs` local bbox vs `matrix_world`, scale, `projection_size`, `use_projection_size`, `_create_temp_projector`, `proj_min`, `proj_max`, `size_x`, `size_y`, tiling + offset + rotation + asymmetric + translated + nonuniform.
+- [x] *(UV projection runs in projector space with local bounds; a regression rotates the projector 90° with an asymmetric `projection_size` of (2, 4, 1) and tiling (2, 3) with offset (0.25, 0.5), then checks every loop UV against the projector-space formula and the expected U/V spans)* `_reproject_uvs` local bbox vs `matrix_world`, scale, `projection_size`, `use_projection_size`, `_create_temp_projector`, `proj_min`, `proj_max`, `size_x`, `size_y`, tiling + offset + rotation + asymmetric + translated + nonuniform.
 - [~] *(face filtering now uses the inverse-transpose normal matrix; a failed modifier apply and an empty Boolean result raise instead of producing an empty decal; end-to-end decal test covers the normal path)* `_filter_by_angle` normal inverse-transpose + reflection + projector scaling + `proj_z_world` + side + order; `_apply_modifier` return `CANCELLED` + empty output; `mesh_push`, `mesh_matid` `1` vs `0`, material assignment; output normals + UV.
 - [x] *(regression injects a filter failure: output objects, copied meshes and the temporary projector are removed, hide flags and selection are restored)* `_get...`, temporary projector + mesh + modifier cleanup + output on failure; original Boolean + attributes + custom normals.
 

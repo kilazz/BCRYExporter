@@ -6,6 +6,7 @@ Run:
 
 from __future__ import annotations
 
+import math
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bpy
+from mathutils import Euler, Matrix, Vector
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -153,6 +155,67 @@ class MaxPluginToolsTests(unittest.TestCase):
         self.assertIsNotNone(output)
         self.assertGreater(len(output.data.vertices), 0)
         self.assertGreater(len(output.data.uv_layers.active.data), 0)
+
+    def test_geom_decal_uv_rotation_asymmetric_tiling_offset(self):
+        bpy.ops.mesh.primitive_plane_add(size=4.0)
+        target = bpy.context.active_object
+        target.name = "Target"
+        target.data.uv_layers.new(name="UVMap")
+        projector = make_mesh("Projector", kind="cube")
+        angle = math.radians(90.0)
+        projector.rotation_euler = (0.0, 0.0, angle)
+        projector.location = (0.0, 0.0, 0.0)
+        projection_size = (2.0, 4.0, 1.0)
+        target.select_set(True)
+        projector.select_set(True)
+        bpy.context.view_layer.objects.active = projector
+
+        bpy.ops.bcry.geom_decal(
+            projection_anglecutoff=90.0,
+            mesh_push=0.0,
+            mesh_matid=1,
+            uv_reproject=True,
+            uv_tiling=(2.0, 3.0),
+            uv_offset=(0.25, 0.5),
+            use_projection_size=True,
+            projection_size=projection_size,
+            output_name="RotatedDecal",
+        )
+        output = bpy.context.active_object
+        mesh = output.data
+        self.assertGreater(len(mesh.polygons), 0)
+
+        # The temporary projector is a unit cube placed with the operator size.
+        projector_matrix = Matrix.LocRotScale(
+            Vector((0.0, 0.0, 0.0)),
+            Euler((0.0, 0.0, angle)),
+            Vector(projection_size),
+        )
+        projector_inv = projector_matrix.inverted()
+        uv_layer = mesh.uv_layers.active
+        us = []
+        vs = []
+        for poly in mesh.polygons:
+            for loop_index in poly.loop_indices:
+                vertex = mesh.vertices[mesh.loops[loop_index].vertex_index]
+                local = projector_inv @ (output.matrix_world @ vertex.co)
+                self.assertAlmostEqual(
+                    uv_layer.data[loop_index].uv[0],
+                    (local.x + 0.5) * 2.0 + 0.25,
+                    places=4,
+                )
+                self.assertAlmostEqual(
+                    uv_layer.data[loop_index].uv[1],
+                    (local.y + 0.5) * 3.0 + 0.5,
+                    places=4,
+                )
+                us.append(uv_layer.data[loop_index].uv[0])
+                vs.append(uv_layer.data[loop_index].uv[1])
+        # Rotation swaps the axes, so U spans the Y size and V spans the X size.
+        self.assertAlmostEqual(max(us) - min(us), 2.0, places=3)
+        self.assertAlmostEqual(max(vs) - min(vs), 3.0, places=3)
+        self.assertAlmostEqual(min(us), 0.25, places=3)
+        self.assertAlmostEqual(min(vs), 0.5, places=3)
 
     def test_cryengine_player_sdk_import(self):
         root = REPO_ROOT / "examples" / "Player SDK"

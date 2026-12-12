@@ -66,6 +66,21 @@ def _copy_mesh_data(base_mesh, target_mesh, coords):
     target_mesh.update()
 
 
+def _export_node_for(base):
+    """Return the CryExportNode collection that holds `base`, if any."""
+    for candidate in bpy.data.collections:
+        if not utils.is_export_node(candidate):
+            continue
+        if any(item == candidate for item in base.users_collection):
+            return candidate
+        if any(
+            any(child == item for item in base.users_collection)
+            for child in candidate.children
+        ):
+            return candidate
+    return None
+
+
 def _make_target_object(base, coords, name, collection, use_helper=False):
     safe_name = utils.replace_invalid_rc_characters(name) or "Morph"
     mesh = bpy.data.meshes.new(safe_name + "_Mesh")
@@ -87,6 +102,11 @@ def _make_target_object(base, coords, name, collection, use_helper=False):
         obj = bpy.data.objects.new(safe_name, mesh)
     if obj.name not in collection.objects:
         collection.objects.link(obj)
+    # Register the morph output next to the base so the user can export it
+    # right away. Morph tools only add links, they never move the base.
+    export_node = _export_node_for(base)
+    if export_node is not None and obj.name not in export_node.objects:
+        export_node.objects.link(obj)
     obj.matrix_world = base.matrix_world.copy()
     if use_helper:
         helper = bpy.data.objects.get(f"Dummy_{name}")

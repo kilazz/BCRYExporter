@@ -83,6 +83,41 @@ class CryToolsTests(unittest.TestCase):
         self.assertGreater(output.data.vertices[0].co.x, base.data.vertices[0].co.x)
         self.assertEqual(len(output.data.materials), 1)
 
+    def test_bake_morphs_registers_outputs_in_export_node(self):
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("X.cgf")
+        root.children.link(node)
+        base = self._mesh()
+        for coll in list(base.users_collection):
+            coll.objects.unlink(base)
+        node.objects.link(base)
+        self._shape_key(base, "Smile", (0.1, 0.0, 0.0))
+        try:
+            result = bpy.ops.bcry.bake_morphs(
+                "EXEC_DEFAULT", morph_filter="Smile", align_to_helpers=False
+            )
+            self.assertIn("FINISHED", result)
+            output = bpy.data.objects.get("Base_Smile")
+            self.assertIsNotNone(output)
+            self.assertIn(output.name, node.objects)
+            self.assertIn(base.name, node.objects)
+        finally:
+            bpy.data.collections.remove(root)
+
+    def test_bake_morphs_without_export_node_keeps_output_local(self):
+        base = self._mesh()
+        self._shape_key(base, "Smile", (0.1, 0.0, 0.0))
+        result = bpy.ops.bcry.bake_morphs(
+            "EXEC_DEFAULT", morph_filter="Smile", align_to_helpers=False
+        )
+        self.assertIn("FINISHED", result)
+        output = bpy.data.objects.get("Base_Smile")
+        self.assertIsNotNone(output)
+        self.assertEqual(
+            [coll.name for coll in output.users_collection], [f"Morphs_{base.name}"]
+        )
+
     def test_extract_morph(self):
         base = self._mesh()
         target = self._mesh("Target")

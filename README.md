@@ -39,7 +39,7 @@ LOD nodes use numeric suffixes: `X_LOD1`, `X_LOD2`, …; `.skin` LODs are siblin
 - Export Check: transforms, materials, close vertices, shape keys, bones, twist parents, weapon children and target-game profiles.
 - Inspect RC Output: read compiled assets without importing them.
 - Restore Last Export Settings from stamping on export nodes.
-- Morph tools: bake, extract, transfer, LOD transfer, mirror, pose shape.
+- Morph tools: bake, extract, transfer, LOD transfer, mirror, pose shape. Bake links its outputs into the export node of the base object, so they export right away.
 - Batch export with check-only, subfolders, file lists, hooks and bone detection filters.
 - Rigging helpers: root/locator bones, bone orientation restore, helper/nub cleanup, twist reparent, weapon mirror, proxies and physicalization.
 - MaxPluginTools ports: Abnormals, FlowPaint, GeomDecal, SuperArray.
