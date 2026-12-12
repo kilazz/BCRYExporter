@@ -7,6 +7,7 @@ import math
 import os
 import random
 import re
+import tempfile
 from xml.dom.minidom import Document, parseString
 
 import bpy
@@ -777,10 +778,25 @@ def generate_file_contents(type_):
 
 
 def generate_file(filepath, contents, overwrite=False):
-    """Low-level file generation writer."""
-    if not os.path.exists(filepath) or overwrite:
-        with open(filepath, "w", encoding="utf-8") as file:
+    """Write a text file in one step.
+
+    The text goes to a temporary file in the same folder and then replaces the
+    target. A crash or a full disk therefore never leaves a half written file,
+    and an existing file stays intact when the write fails.
+    """
+    if os.path.exists(filepath) and not overwrite:
+        return
+
+    folder = os.path.dirname(os.path.abspath(filepath)) or "."
+    handle, temp_path = tempfile.mkstemp(prefix=".bcry-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
             file.write(contents)
+        os.replace(temp_path, filepath)
+    except BaseException:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise
 
 
 def generate_xml(filepath, contents, overwrite=False, ind=4):
@@ -806,8 +822,7 @@ def clear_xml_header(filepath):
         return filepath
 
     lines = lines[1:]
-    with open(filepath, "w", encoding="utf-8") as file:
-        file.writelines(lines)
+    generate_file(filepath, "".join(lines), overwrite=True)
 
 
 def remove_file(filepath):

@@ -10441,6 +10441,30 @@ class AuditFixTests(unittest.TestCase):
         finally:
             bpy.data.collections.remove(root)
 
+    def test_generate_file_replaces_atomically_and_keeps_originals(self):
+        import tempfile
+
+        from io_bcry_exporter import utils
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "sidecar.chrparams"
+            target.write_text("original", encoding="utf-8")
+
+            utils.generate_file(str(target), "ignored")
+            self.assertEqual(target.read_text(encoding="utf-8"), "original")
+
+            utils.generate_file(str(target), "replaced", overwrite=True)
+            self.assertEqual(target.read_text(encoding="utf-8"), "replaced")
+
+            # A failed write must keep the old bytes and leave no leftovers.
+            with self.assertRaises(TypeError):
+                utils.generate_file(str(target), None, overwrite=True)
+            self.assertEqual(target.read_text(encoding="utf-8"), "replaced")
+            self.assertEqual(
+                [path.name for path in Path(temp_dir).iterdir()],
+                [target.name],
+            )
+
     def test_animation_dae_writes_a_node_for_every_channel_target(self):
         import tempfile
 
