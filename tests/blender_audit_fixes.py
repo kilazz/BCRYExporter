@@ -8510,6 +8510,34 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(output, {"CANCELLED"})
         self.assertEqual(armature.mode, original_mode)
 
+    def test_b04_morph_operators_invalid_none_context_is_cancelled(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        operators = (
+            morph_ops.BCRY_OT_bake_morphs,
+            morph_ops.BCRY_OT_extract_morph,
+            morph_ops.BCRY_OT_transfer_morphs,
+            morph_ops.BCRY_OT_lod_morphs,
+            morph_ops.BCRY_OT_mirror_morphs,
+            morph_ops.BCRY_OT_pose_morph_shape,
+        )
+        for operator_class in operators:
+            with self.subTest(operator=operator_class.__name__):
+                operator = FakeOperator()
+                output = operator_class.execute(operator, None)
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+                self.assertTrue(
+                    any(level == {"ERROR"} for level, _ in operator.reports)
+                )
+
     def test_b32_edit_inverse_kinematics_invalid_context_and_exception_rollback(self):
         from unittest import mock
 

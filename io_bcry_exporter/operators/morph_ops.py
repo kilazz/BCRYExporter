@@ -195,7 +195,7 @@ class BCRY_OT_bake_morphs(bpy.types.Operator):
     align_to_helpers: BoolProperty(name="Align to Dummy Helpers", default=True)
 
     def execute(self, context):
-        base = context.active_object
+        base = context.active_object if context is not None else None
         if base is None or base.type != "MESH":
             self.report({"ERROR"}, "Select a mesh with shape keys.")
             return {"CANCELLED"}
@@ -231,11 +231,11 @@ class BCRY_OT_extract_morph(bpy.types.Operator):
     remove_source: BoolProperty(name="Remove Source Objects", default=False)
 
     def execute(self, context):
-        base = context.active_object
+        base = context.active_object if context is not None else None
         sources = [
             obj
-            for obj in context.selected_objects
-            if obj != base and obj.type == "MESH"
+            for obj in ((context.selected_objects if context is not None else []) or [])
+            if obj is not None and obj != base and obj.type == "MESH"
         ]
         if base is None or base.type != "MESH" or not sources:
             self.report({"ERROR"}, "Select base mesh first, then morph meshes.")
@@ -289,11 +289,11 @@ class BCRY_OT_transfer_morphs(bpy.types.Operator):
     )
 
     def execute(self, context):
-        source = context.active_object
+        source = context.active_object if context is not None else None
         targets = [
             obj
-            for obj in context.selected_objects
-            if obj != source and obj.type == "MESH"
+            for obj in ((context.selected_objects if context is not None else []) or [])
+            if obj is not None and obj != source and obj.type == "MESH"
         ]
         if source is None or source.type != "MESH" or not targets:
             self.report({"ERROR"}, "Select source mesh first, then target meshes.")
@@ -328,6 +328,9 @@ class BCRY_OT_lod_morphs(bpy.types.Operator):
     bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}
 
     def execute(self, context):
+        if context is None:
+            self.report({"ERROR"}, "No context.")
+            return {"CANCELLED"}
         return bpy.ops.bcry.transfer_morphs(nearest=True)
 
 
@@ -352,7 +355,7 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
     create_new: BoolProperty(name="Create New Keys", default=True)
 
     def execute(self, context):
-        obj = context.active_object
+        obj = context.active_object if context is not None else None
         if obj is None or obj.type != "MESH" or obj.data.shape_keys is None:
             self.report({"ERROR"}, "Select a mesh with shape keys.")
             return {"CANCELLED"}
@@ -422,7 +425,7 @@ class BCRY_OT_pose_morph_shape(bpy.types.Operator):
     name: StringProperty(name="Shape Name", default="PoseShape")
 
     def execute(self, context):
-        obj = context.active_object
+        obj = context.active_object if context is not None else None
         if obj is None or obj.type != "MESH":
             self.report({"ERROR"}, "Select a mesh object.")
             return {"CANCELLED"}
