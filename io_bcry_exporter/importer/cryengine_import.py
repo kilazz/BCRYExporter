@@ -265,6 +265,20 @@ def _create_blender_material(definition, mtl_path, search_roots):
     material["cryengine_shader"] = definition["shader"] or "Illum"
     for key, value in definition.get("attributes", {}).items():
         material[f"cryengine_{key}"] = value
+    # Round-trip stash: full public params + raw attributes, so export
+    # can restore Detail*Scale/IndirectColor/GenMask/SurfaceType etc.
+    # instead of writing invented defaults (see exporter materials).
+    import json as _json
+
+    material["cryengine_public_params_json"] = _json.dumps(
+        definition.get("public_params") or {}
+    )
+    material["cryengine_mtl_diffuse"] = ",".join(
+        repr(float(v)) for v in definition.get("diffuse", (1.0, 1.0, 1.0))
+    )
+    material["cryengine_mtl_specular"] = ",".join(
+        repr(float(v)) for v in definition.get("specular", (1.0, 1.0, 1.0))
+    )
     # `use_nodes` is deprecated and is scheduled for removal in Blender 6.0.
     if hasattr(material, "use_nodes"):
         material.use_nodes = True
@@ -402,6 +416,8 @@ def _create_blender_material(definition, mtl_path, search_roots):
         vector_input = uv_node.outputs["UV"]
         tex_mod = texture_mods.get((map_name, reference))
         if tex_mod:
+            for mod_key, mod_value in tex_mod.items():
+                texture_node[f"cryengine_texmod_{mod_key}"] = mod_value
             vector_input = _add_texmod_mapping(
                 node_tree, vector_input, tex_mod, (-900, 300 - index * 260)
             )

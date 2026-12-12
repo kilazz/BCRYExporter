@@ -154,13 +154,19 @@ class CrytekMaterialExporter:
         emission = self._create_color_node(material, "emission")
         ambient = self._create_color_node(material, "ambient")
 
-        if images[0]:
-            diffuse = self._create_texture_node(images[0].name, "diffuse")
+        # images is the deduplicated owned-texture list (may be short
+        # or empty); index defensively instead of assuming [diffuse,
+        # specular, normal] slots.
+        diffuse_image = get_diffuse_texture(material)
+        specular_image = get_specular_texture(material)
+
+        if diffuse_image:
+            diffuse = self._create_texture_node(diffuse_image.name, "diffuse")
         else:
             diffuse = self._create_color_node(material, "diffuse")
 
-        if images[1]:
-            specular = self._create_texture_node(images[1].name, "specular")
+        if specular_image:
+            specular = self._create_texture_node(specular_image.name, "specular")
         else:
             specular = self._create_color_node(material, "specular")
 
@@ -174,8 +180,9 @@ class CrytekMaterialExporter:
         phong.appendChild(shininess)
         phong.appendChild(index_refraction)
 
-        if images[2]:
-            normal = self._create_texture_node(images[2].name, "normal")
+        normal_image = get_normal_texture(material)
+        if normal_image:
+            normal = self._create_texture_node(normal_image.name, "normal")
             phong.appendChild(normal)
 
         parent_node.appendChild(phong)
@@ -487,6 +494,71 @@ def _color3(value, fallback=(1.0, 1.0, 1.0)):
         raise TypeError(f"Unsupported color value: {value!r}") from exc
 
 
+def _stashed_color(material, prop):
+    """Parse an 'r,g,b' material custom property, or None."""
+    raw = material.get(prop) if material else None
+    if not raw:
+        return None
+    try:
+        parts = [float(part) for part in str(raw).split(",")]
+    except (TypeError, ValueError):
+        return None
+    return tuple(parts[:3]) if len(parts) >= 3 else None
+
+
+def _tint_multiply_color(bsdf):
+    """MTL Diffuse tint from the importer MixRGB MULTIPLY, if present."""
+    socket = bsdf.inputs.get("Base Color") if hasattr(bsdf.inputs, "get") else None
+    if socket is None or not socket.links:
+        return None
+    seen = set()
+    stack = [socket.links[0].from_node]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if (
+            node.type in ("MIX_RGB", "MIX")
+            and getattr(node, "blend_type", "") == "MULTIPLY"
+        ):
+            for name in ("Color2", "B"):
+                inp = node.inputs.get(name) if hasattr(node.inputs, "get") else None
+                if inp is not None and not inp.links:
+                    value = inp.default_value
+                    try:
+                        return (float(value[0]), float(value[1]), float(value[2]))
+                    except (TypeError, IndexError):
+                        return None
+            return None
+        for inp in getattr(node, "inputs", []):
+            for link in getattr(inp, "links", []):
+                stack.append(link.from_node)
+    return None
+
+
+def _specular_tint_gray(bsdf):
+    """MTL Specular gray from the RGBToBW scaling Math constant."""
+    socket = None
+    for name in ("Specular IOR Level", "Specular"):
+        candidate = bsdf.inputs.get(name) if hasattr(bsdf.inputs, "get") else None
+        if candidate is not None and candidate.links:
+            socket = candidate
+            break
+    if socket is None:
+        return None
+    node = socket.links[0].from_node
+    if getattr(node, "operation", "") != "MULTIPLY":
+        return None
+    for inp in node.inputs:
+        if not inp.links:
+            try:
+                return max(0.0, min(1.0, float(inp.default_value)))
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
 def set_material_attributes(material, material_name, material_node):
     """Maps custom physical material parameters to target XML properties.
 
@@ -497,14 +569,18 @@ def set_material_attributes(material, material_name, material_node):
     classic material properties are used.
     """
     material_node.setAttribute("Name", get_material_name(material_name))
-    material_node.setAttribute("MtlFlags", "524416")
+    material_node.setAttribute(
+        "MtlFlags", str(material.get("cryengine_MtlFlags", "524416") or "524416")
+    )
 
-    shader = "Illum"
+    shader = str(material.get("cryengine_shader", "") or "") or "Illum"
     if "physProxyNoDraw" == get_material_physic(material_name):
         shader = "Nodraw"
 
     material_node.setAttribute("Shader", shader)
-    material_node.setAttribute("GenMask", "60400000")
+    imported_gen_mask = str(material.get("cryengine_GenMask", "") or "")
+    imported_string_mask = str(material.get("cryengine_StringGenMask", "") or "")
+    material_node.setAttribute("GenMask", imported_gen_mask or "60400000")
     # CE 5.7 reads the names in `StringGenMask` and builds the mask itself, so
     # unknown names cost the feature and an empty result clears the mask. The
     # shipped 5.7 materials name the bump and gloss maps this way.
@@ -514,7 +590,9 @@ def set_material_attributes(material, material_name, material_node):
     if get_specular_texture(material) is not None:
         gen_tokens.append("%GLOSS_MAP")
     gen_tokens.append("%SUBSURFACE_SCATTERING")
-    material_node.setAttribute("StringGenMask", "".join(gen_tokens))
+    material_node.setAttribute(
+        "StringGenMask", imported_string_mask or "".join(gen_tokens)
+    )
     # CryEngine surface types are named `mat_<name>` (see the shipped
     # C3/EngineAssets materials). When the BCRY material name carries
     # such a name, write it as the SurfaceType instead of leaving it
@@ -523,6 +601,8 @@ def set_material_attributes(material, material_name, material_node):
     parsed_name = get_material_name(material_name)
     if parsed_name.startswith("mat_"):
         surface_type = parsed_name
+    elif material.get("cryengine_SurfaceType"):
+        surface_type = str(material["cryengine_SurfaceType"])
     material_node.setAttribute("SurfaceType", surface_type)
     material_node.setAttribute("MatTemplate", "")
 
@@ -547,6 +627,33 @@ def set_material_attributes(material, material_name, material_node):
             return default if value is None else value
 
         diffuse = Color(_color3(sock("Base Color", (1.0, 1.0, 1.0))))
+        # Imported materials multiply the diffuse texture by the MTL
+        # Diffuse tint through a MixRGB MULTIPLY whose Color2 is a
+        # constant. The texture link hides that constant (sock returns
+        # the 0.5 default), so recover the tint factor from the chain.
+        tint = _tint_multiply_color(bsdf)
+        if tint is not None:
+            diffuse = Color(tint)
+        elif get_diffuse_texture(material) is not None:
+            # Texture-driven Base Color. When the socket carries a
+            # meaningful constant default (user-authored material with
+            # a texture plugged in), that constant is the tint. Only
+            # when the default is the meaningless 0-all grey of a
+            # linked MixRGB output (imported materials) does the
+            # stashed MTL Diffuse (or white) apply.
+            base_socket = (
+                bsdf.inputs.get("Base Color") if hasattr(bsdf.inputs, "get") else None
+            )
+            source_type = ""
+            if base_socket is not None and base_socket.links:
+                source_type = base_socket.links[0].from_node.type
+            default_rgb = tuple(diffuse)
+            is_meaningless_default = all(
+                component == 0.5 for component in default_rgb
+            ) and source_type in ("MIX_RGB", "MIX")
+            if is_meaningless_default:
+                stashed = _stashed_color(material, "cryengine_mtl_diffuse")
+                diffuse = Color(stashed if stashed is not None else (1.0, 1.0, 1.0))
         roughness = _clamp01(sock("Roughness", 0.5))
         opacity = _clamp01(sock("Alpha", 1.0))
         shininess = (1.0 - roughness) * 255.0
@@ -570,6 +677,17 @@ def set_material_attributes(material, material_name, material_node):
         )
         spec_rgb = tuple(max(0.0, min(1.0, v)) for v in spec_rgb)
         specular = Color(spec_rgb)
+        # Imported specular tint: the Math constant scaling the
+        # RGBToBW specular gray (tint_gray = max MTL Specular). When a
+        # specular texture branch exists, that constant IS the MTL
+        # Specular value; Specular IOR Level is texture-driven then.
+        spec_tint_gray = _specular_tint_gray(bsdf)
+        if spec_tint_gray is not None:
+            specular = Color((spec_tint_gray, spec_tint_gray, spec_tint_gray))
+        else:
+            stashed_spec = _stashed_color(material, "cryengine_mtl_specular")
+            if stashed_spec is not None and get_specular_texture(material) is None:
+                specular = Color(stashed_spec)
 
         # Emission Strength can exceed 1 (CryEngine glow migrates to
         # Emittance = pow(glow*2,2)*10, e.g. glow 0.2 -> 1.6). Clamping
@@ -624,17 +742,76 @@ def set_material_attributes(material, material_name, material_node):
             material_node.setAttribute("GlowAmount", repr(float(glow_amount)))
     material_node.setAttribute("Opacity", str(opacity))
     material_node.setAttribute("Shininess", str(shininess))
-    material_node.setAttribute("vertModifType", "0")
+    if material.get("cryengine_HeatAmountScaled"):
+        material_node.setAttribute(
+            "HeatAmountScaled", str(material["cryengine_HeatAmountScaled"])
+        )
+    material_node.setAttribute(
+        "vertModifType", str(material.get("cryengine_vertModifType", "0") or "0")
+    )
     material_node.setAttribute("LayerAct", "1")
 
 
 def set_public_params(doc, material, material_node):
-    """Creates a basic standard placeholder XML node for custom CryEngine material parameters."""
+    """Write PublicParams, restoring imported values when present.
+
+    Imported materials carry the full original parameter set in
+    ``cryengine_public_params_json`` (DetailDiffuseScale,
+    DetailBumpScale, DetailGlossScale, IndirectColor, SSSIndex, ...).
+    Restore it verbatim so a round trip keeps the detail scales and
+    tint; otherwise fall back to the historical defaults.
+    """
     public_params = doc.createElement("PublicParams")
-    public_params.setAttribute("EmittanceMapGamma", "1")
-    public_params.setAttribute("SSSIndex", "0")
-    public_params.setAttribute("IndirectColor", "0.25, 0.25, 0.25")
+    restored = None
+    raw = material.get("cryengine_public_params_json") if material else None
+    if raw:
+        try:
+            import json as _json
+
+            parsed = _json.loads(str(raw))
+            if isinstance(parsed, dict) and parsed:
+                restored = parsed
+        except (TypeError, ValueError) as parse_error:
+            bcPrint(
+                f"Could not parse stored public params for "
+                f"'{getattr(material, 'name', material)}': {parse_error}; "
+                "using defaults",
+                "warning",
+            )
+    if restored:
+        for key in sorted(restored):
+            public_params.setAttribute(str(key), str(restored[key]))
+        public_params.setAttribute("EmittanceMapGamma", "1")
+    else:
+        public_params.setAttribute("EmittanceMapGamma", "1")
+        public_params.setAttribute("SSSIndex", "0")
+        public_params.setAttribute("IndirectColor", "0.25, 0.25, 0.25")
     material_node.appendChild(public_params)
+
+
+def _append_texmod_for_image(doc, material, image, texture_node):
+    """Write TexMod from the texture node owning `image`, if any."""
+    if material is None or getattr(material, "node_tree", None) is None:
+        return
+    for node in material.node_tree.nodes:
+        if node.type == "TEX_IMAGE" and getattr(node, "image", None) is image:
+            _append_texmod(doc, node, texture_node)
+            return
+
+
+def _append_texmod(doc, tex_node, texture_node):
+    """Write the TexMod tiling stored on an imported texture node."""
+    mods = {
+        str(key)[len("cryengine_texmod_") :]: value
+        for key, value in tex_node.items()
+        if str(key).startswith("cryengine_texmod_")
+    }
+    if not mods:
+        return
+    tex_mod = doc.createElement("TexMod")
+    for key in sorted(mods):
+        tex_mod.setAttribute(str(key), str(mods[key]))
+    texture_node.appendChild(tex_mod)
 
 
 def add_textures(doc, material, material_node, config):
@@ -648,8 +825,9 @@ def add_textures(doc, material, material_node, config):
     if diffuse:
         texture_node = doc.createElement("Texture")
         texture_node.setAttribute("Map", "Diffuse")
-        path = get_image_path_for_game(diffuse, config.game_dir)
+        path = get_image_path_for_game(diffuse, config.game_dir, material)
         texture_node.setAttribute("File", path)
+        _append_texmod_for_image(doc, material, diffuse, texture_node)
         textures_node.appendChild(texture_node)
         bcPrint(f"Diffuse Path: {path}.")
     else:
@@ -664,7 +842,7 @@ def add_textures(doc, material, material_node, config):
     if specular:
         texture_node = doc.createElement("Texture")
         texture_node.setAttribute("Map", "Specular")
-        path = get_image_path_for_game(specular, config.game_dir)
+        path = get_image_path_for_game(specular, config.game_dir, material)
         texture_node.setAttribute("File", path)
         textures_node.appendChild(texture_node)
         bcPrint(f"Specular Path: {path}.")
@@ -673,7 +851,7 @@ def add_textures(doc, material, material_node, config):
     if emissive:
         texture_node = doc.createElement("Texture")
         texture_node.setAttribute("Map", "Emissive")
-        path = get_image_path_for_game(emissive, config.game_dir)
+        path = get_image_path_for_game(emissive, config.game_dir, material)
         texture_node.setAttribute("File", path)
         textures_node.appendChild(texture_node)
         bcPrint(f"Emissive Path: {path}.")
@@ -681,13 +859,59 @@ def add_textures(doc, material, material_node, config):
     if normal:
         texture_node = doc.createElement("Texture")
         texture_node.setAttribute("Map", "Normal")
-        path = get_image_path_for_game(normal, config.game_dir)
+        path = get_image_path_for_game(normal, config.game_dir, material)
         texture_node.setAttribute("File", path)
         textures_node.appendChild(texture_node)
         bcPrint(f"Normal Path: {path}.")
 
+    # Every other texture node owned by the material (Detail,
+    # Heightmap, Custom/[1] Custom, Opacity) must survive the round
+    # trip too: write each remaining image node once, with its TexMod.
+    written_paths = {
+        t.getAttribute("File") for t in textures_node.getElementsByTagName("Texture")
+    }
+    extra_images = []
+    for tex_node in _image_texture_nodes(material):
+        image = tex_node.image
+        if not is_valid_image(image):
+            continue
+        map_name = str(tex_node.get("cryengine_texture_map", "") or "")
+        if not map_name:
+            map_name = _wired_channel(material, tex_node) or ""
+            map_name = {
+                "diffuse": "Diffuse",
+                "specular": "Specular",
+                "normal": "Normal",
+                "emissive": "Emissive",
+            }.get(map_name, "")
+        if not map_name:
+            # Unwired user texture: keep by node label prefix if any.
+            map_name = str(tex_node.label or "").split(" (")[0].strip() or "Custom"
+        path = get_image_path_for_game(image, config.game_dir, material)
+        if path in written_paths:
+            continue
+        written_paths.add(path)
+        extra_images.append(image)
+        texture_node = doc.createElement("Texture")
+        texture_node.setAttribute("Map", map_name)
+        texture_node.setAttribute("File", path)
+        _append_texmod(doc, tex_node, texture_node)
+        textures_node.appendChild(texture_node)
+
     if config.convert_textures:
-        convert_image_to_dds([diffuse, specular, normal, emissive], config)
+        convert_image_to_dds(
+            [diffuse, specular, normal, emissive] + extra_images, config
+        )
+    # Deduplicate Map entries: if the standard pass wrote an image
+    # under a channel it does not belong to (duplicate path), keep the
+    # first occurrence per (Map, File) and drop exact duplicates.
+    seen_entries = set()
+    for tex_el in list(textures_node.getElementsByTagName("Texture")):
+        key = (tex_el.getAttribute("Map"), tex_el.getAttribute("File"))
+        if key in seen_entries:
+            textures_node.removeChild(tex_el)
+        else:
+            seen_entries.add(key)
 
     material_node.appendChild(textures_node)
 
@@ -699,11 +923,28 @@ def convert_image_to_dds(images, config):
 
 
 def get_textures(material):
-    """Gathers all standard mapped texture channels for the material."""
+    """Gathers all mapped texture channels for the material.
+
+    Includes every owned texture node image (detail/height/custom
+    included), deduplicated, so RC conversion covers the full set
+    that add_textures writes to the MTL.
+    """
     images = []
-    images.append(get_diffuse_texture(material))
-    images.append(get_specular_texture(material))
-    images.append(get_normal_texture(material))
+    seen = set()
+    for candidate in (
+        get_diffuse_texture(material),
+        get_specular_texture(material),
+        get_normal_texture(material),
+        _find_linked_texture(material, "emissive"),
+    ):
+        if candidate is not None and id(candidate) not in seen:
+            seen.add(id(candidate))
+            images.append(candidate)
+    for node in _image_texture_nodes(material):
+        image = node.image
+        if image is not None and is_valid_image(image) and id(image) not in seen:
+            seen.add(id(image))
+            images.append(image)
     return images
 
 
@@ -738,6 +979,13 @@ def _find_linked_texture(material, channel):
             source = input_socket.links[0].from_node
             if source.type == "TEX_IMAGE" and is_valid_image(source.image):
                 return source.image
+            # Imported materials wire diffuse through tint/detail MixRGB
+            # chains (and specular through RGBToBW/Math). Walk the chain
+            # back to its image instead of giving up at the first node.
+            if channel in ("diffuse", "emissive"):
+                image = _trace_chain_image(source)
+                if image is not None:
+                    return image
             # Imported CryEngine specular maps reach Roughness through
             # RGBToBW -> Math...; detail-gloss also feeds Roughness (via
             # SeparateColor), so prefer a chain through RGBToBW. Walk
@@ -745,7 +993,19 @@ def _find_linked_texture(material, channel):
             if channel == "specular" and input_socket.name == "Roughness":
                 image = _trace_specular_image(source, prefer_rgbtobw=True)
                 if image is not None:
-                    return image
+                    diffuse_image = _find_linked_texture(material, "diffuse")
+                    if diffuse_image is None or image is not diffuse_image:
+                        return image
+                # Fallback: the image reached through an RGBToBW node
+                # anywhere in the chain (covers imported chains where
+                # detail-gloss sits in front of the specular branch).
+                # _trace_image_via_rgbtobw stops at SeparateColor (the
+                # detail branch), so walk every input explicitly.
+                via_bw = _trace_any_rgbtobw_image(source)
+                if via_bw is not None:
+                    diffuse_image = _find_linked_texture(material, "diffuse")
+                    if via_bw is not diffuse_image:
+                        return via_bw
             if source.type == "NORMAL_MAP" and source.inputs.get("Color"):
                 color_link = source.inputs["Color"].links
                 if color_link and color_link[0].from_node.type == "TEX_IMAGE":
@@ -811,6 +1071,76 @@ def _trace_image_via_rgbtobw(node, _depth=0):
             image = _trace_image_via_rgbtobw(source, _depth + 1)
             if image is not None:
                 return image
+    return None
+
+
+def _trace_chain_image(node, _depth=0):
+    """Walk a color chain back to a TEX_IMAGE, skipping utility nodes.
+
+    Used for diffuse/emissive: tint-multiply and detail-add MixRGB
+    nodes sit between the diffuse texture and Base Color in imported
+    materials, so a direct TEX_IMAGE check misses the texture.
+    """
+    if _depth > 12 or node is None:
+        return None
+    node_type = getattr(node, "type", "")
+    if node_type == "TEX_IMAGE":
+        image = getattr(node, "image", None)
+        return image if is_valid_image(image) else None
+    inputs = getattr(node, "inputs", None)
+    if inputs is None:
+        return None
+    for socket in inputs:
+        links = getattr(socket, "links", None)
+        if not links:
+            continue
+        image = _trace_chain_image(links[0].from_node, _depth + 1)
+        if image is not None:
+            return image
+    return None
+
+
+def _reference_path_for_image(material, image):
+    """Source texture path for an in-memory image (imported normals)."""
+    if material is None or getattr(material, "node_tree", None) is None:
+        return ""
+    for node in material.node_tree.nodes:
+        if node.type != "TEX_IMAGE":
+            continue
+        node_image = getattr(node, "image", None)
+        if node_image is not image and (
+            node_image is None or node_image.name != getattr(image, "name", None)
+        ):
+            continue
+        reference = str(node.get("cryengine_texture_reference", "") or "")
+        if reference:
+            return reference
+    return ""
+
+
+def _trace_any_rgbtobw_image(node, _depth=0):
+    """Find an image reached through any RGBToBW in a node chain.
+
+    Unlike _trace_image_via_rgbtobw this walks all inputs (the
+    imported Roughness driver is a Math tree combining the detail
+    gloss factor with the specular smoothness factor; the specular
+    branch is a sibling, not an ancestor).
+    """
+    if _depth > 14 or node is None:
+        return None
+    node_type = getattr(node, "type", "")
+    if node_type == "RGBTOBW":
+        return _trace_specular_image(node)
+    inputs = getattr(node, "inputs", None)
+    if inputs is None:
+        return None
+    for socket in inputs:
+        links = getattr(socket, "links", None)
+        if not links:
+            continue
+        image = _trace_any_rgbtobw_image(links[0].from_node, _depth + 1)
+        if image is not None:
+            return image
     return None
 
 
@@ -1163,9 +1493,18 @@ def is_valid_image(image):
 
     File-backed, packed and generated images with data are all usable;
     requiring a `filepath` would silently drop packed/generated textures.
+    A file-backed texture whose pixels were never loaded into memory
+    (``has_data`` False right after import, the common case for real
+    TIF/DDS files) is still usable: its filepath names real pixels on
+    disk, and export only needs the path. Treating it as invalid
+    dropped every imported diffuse/specular/detail texture.
     """
     try:
-        return bool(image and image.has_data)
+        if not image:
+            return False
+        if image.filepath:
+            return True
+        return bool(image.has_data)
     except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as error:
         bcPrint(
             f"Could not check image {getattr(image, 'name', image)!r} for pixel "
@@ -1175,16 +1514,28 @@ def is_valid_image(image):
         return False
 
 
-def get_image_path_for_game(image, game_dir):
+def get_image_path_for_game(image, game_dir, material=None):
     """Constructs absolute paths to DDS textures, mapping them relatively inside game root directory.
 
     A texture on another drive cannot be relative to the game folder;
     return its absolute path instead of raising ``ValueError``.
+    Imported CryEngine normal maps are in-memory green-inverted copies
+    with no filepath; their source file is kept on the texture node
+    (cryengine_texture_reference), resolved through `material` when the
+    caller passes it. Without it the path falls back to the image name.
     """
     if not game_dir or not os.path.isdir(game_dir):
         raise exceptions.NoGameDirectorySelected()
 
-    image_path = os.path.normpath(bpy.path.abspath(image.filepath))
+    raw_path = image.filepath if getattr(image, "filepath", "") else ""
+    if not raw_path and material is not None and getattr(image, "name", ""):
+        raw_path = _reference_path_for_image(material, image)
+    if raw_path:
+        image_path = os.path.normpath(bpy.path.abspath(raw_path))
+    else:
+        image_path = os.path.normpath(
+            os.path.join(game_dir, image.name if image else "texture")
+        )
     image_path = f"{os.path.splitext(image_path)[0]}.dds"
     try:
         image_path = os.path.relpath(image_path, game_dir)

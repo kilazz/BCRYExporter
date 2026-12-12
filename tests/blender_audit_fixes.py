@@ -16674,6 +16674,144 @@ class AuditFixTests(unittest.TestCase):
                 bpy.data.images.remove(image)
         bpy.data.materials.remove(material)
 
+    def test_t10_roundtrip_preserves_masks_params_texmods_and_textures(self):
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter import materials as exp_materials
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        definition = {
+            "name": "Body",
+            "diffuse": (1.0, 1.0, 1.0),
+            "specular": (1.0, 1.0, 1.0),
+            "emissive": (0.0, 0.0, 0.0),
+            "opacity": 1.0,
+            "shininess": 160.0,
+            "shader": "Illum",
+            "attributes": {
+                "StringGenMask": "%DETAIL_MAPPING%ALPHAMASK_DETAILMAP%NORMAL_MAP%SPECULAR_MAP",
+                "GenMask": "C1000085",
+                "SurfaceType": "mat_nanosuit",
+                "MtlFlags": "524416",
+                "HeatAmountScaled": "38",
+            },
+            "glow_amount": 0.0,
+            "public_params": {
+                "DetailDiffuseScale": "0.2",
+                "DetailBumpScale": "0.8",
+                "IndirectColor": "0.25,0.25,0.25",
+            },
+            "texture_mods": {("Detail", "detail.tif"): {"TileU": "30", "TileV": "30"}},
+            "textures": [
+                ("Diffuse", "diff.tif"),
+                ("Bumpmap", "body_ddna.tif"),
+                ("Specular", "spec.tif"),
+                ("Detail", "detail.tif"),
+                ("Heightmap", "displ.tif"),
+                ("Custom", "mask.tif"),
+                ("[1] Custom", "modes.tif"),
+            ],
+        }
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_t10", width=4, height=4, alpha=True
+            )
+
+        def fake_load_normal(texture_path):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_t10_blender_normal",
+                width=4,
+                height=4,
+                alpha=True,
+            )
+
+        original_load = importer._load_material_image
+        original_normal = importer._load_normal_map_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._load_normal_map_image = fake_load_normal
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+        finally:
+            importer._load_material_image = original_load
+            importer._load_normal_map_image = original_normal
+            importer._resolve_material_texture = original_resolve
+
+        # Export texture lookup must find imported textures (file-less
+        # generated images are valid; linked chains are walked).
+        self.assertIsNotNone(exp_materials.get_diffuse_texture(material))
+        self.assertIsNotNone(exp_materials.get_specular_texture(material))
+        self.assertIsNotNone(exp_materials.get_normal_texture(material))
+        spec_img = exp_materials.get_specular_texture(material)
+        diff_img = exp_materials.get_diffuse_texture(material)
+        self.assertIsNot(spec_img, diff_img)
+
+        doc = Document()
+        node = doc.createElement("Material")
+        exp_materials.set_material_attributes(material, "Hero__01__Body__default", node)
+        # Masks/SurfaceType restored from import props, not invented.
+        self.assertIn("%DETAIL_MAPPING%", node.getAttribute("StringGenMask"))
+        self.assertIn("%ALPHAMASK_DETAILMAP%", node.getAttribute("StringGenMask"))
+        self.assertEqual(node.getAttribute("SurfaceType"), "mat_nanosuit")
+        self.assertEqual(node.getAttribute("HeatAmountScaled"), "38")
+
+        exp_materials.set_public_params(doc, material, node)
+        params = node.getElementsByTagName("PublicParams")[0]
+        self.assertEqual(params.getAttribute("DetailDiffuseScale"), "0.2")
+        self.assertEqual(params.getAttribute("DetailBumpScale"), "0.8")
+        self.assertEqual(params.getAttribute("IndirectColor"), "0.25,0.25,0.25")
+
+        class Cfg:
+            game_dir = str(Path.cwd())
+            convert_textures = False
+
+        exp_materials.add_textures(doc, material, node, Cfg())
+        maps = {
+            t.getAttribute("Map"): t.getAttribute("File")
+            for t in node.getElementsByTagName("Texture")
+        }
+        for expected in (
+            "Diffuse",
+            "Specular",
+            "Normal",
+            "Detail",
+            "Heightmap",
+            "Custom",
+            "[1] Custom",
+        ):
+            self.assertIn(expected, maps, f"missing texture channel {expected}")
+        detail_el = next(
+            t
+            for t in node.getElementsByTagName("Texture")
+            if t.getAttribute("Map") == "Detail"
+        )
+        texmods = detail_el.getElementsByTagName("TexMod")
+        self.assertTrue(texmods, "Detail TexMod must be exported")
+        self.assertEqual(texmods[0].getAttribute("TileU"), "30")
+
+        for image in list(bpy.data.images):
+            if "_t10" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(material)
+
+    def test_t11_file_backed_texture_without_pixels_is_valid(self):
+        from io_bcry_exporter.exporter import materials as exp_materials
+
+        image = bpy.data.images.new("t11_probe", width=4, height=4, alpha=True)
+        image.filepath = r"C:\tmp\t11_probe.tif"
+        # File-backed images have no pixels loaded yet; export only
+        # needs the path, so this must count as valid.
+        self.assertTrue(exp_materials.is_valid_image(image))
+        image.filepath = ""
+        image.pixels.foreach_set([0.0] * (4 * 4 * 4))
+        image.update()
+        self.assertTrue(exp_materials.is_valid_image(image))
+        bpy.data.images.remove(image)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)
