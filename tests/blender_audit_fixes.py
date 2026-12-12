@@ -12073,6 +12073,51 @@ class AuditFixTests(unittest.TestCase):
             {"R UpperArm", "Bip01 R UpperArm"},
         )
 
+    def test_d08_reparent_twist_preserves_rest_and_avoids_cycles(self):
+        armature = self._armature("Rig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        edit_bones = armature.data.edit_bones
+        twist = edit_bones.new("Bip01 R ForeTwist")
+        twist.head = (0.0, 0.0, 2.0)
+        twist.tail = (0.0, 1.0, 2.0)
+        forearm = edit_bones.new("Bip01 R Forearm")
+        forearm.head = (0.0, 0.0, 0.0)
+        forearm.tail = (0.0, 1.0, 0.0)
+        twist_matrix = twist.matrix.copy()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.assertIn("FINISHED", bpy.ops.bcry.reparent_twist_bones("EXEC_DEFAULT"))
+        self.assertEqual(
+            armature.data.bones["Bip01 R ForeTwist"].parent.name,
+            "Bip01 R Forearm",
+        )
+        restored = armature.data.bones["Bip01 R ForeTwist"].matrix_local
+        for row in range(4):
+            for column in range(4):
+                self.assertAlmostEqual(
+                    restored[row][column], twist_matrix[row][column], places=5
+                )
+
+        cyclic = self._armature("CyclicRig")
+        bpy.context.view_layer.objects.active = cyclic
+        cyclic.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        cyclic_bones = cyclic.data.edit_bones
+        cyclic_twist = cyclic_bones.new("Bip01 R ForeTwist")
+        cyclic_twist.head = (0.0, 0.0, 1.0)
+        cyclic_twist.tail = (0.0, 1.0, 1.0)
+        cyclic_forearm = cyclic_bones.new("Bip01 R Forearm")
+        cyclic_forearm.head = (0.0, 0.0, 0.0)
+        cyclic_forearm.tail = (0.0, 1.0, 0.0)
+        cyclic_forearm.parent = cyclic_twist
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.assertIn("FINISHED", bpy.ops.bcry.reparent_twist_bones("EXEC_DEFAULT"))
+        self.assertEqual(
+            cyclic.data.bones["Bip01 R Forearm"].parent.name,
+            "Bip01 R ForeTwist",
+        )
+
     def test_d07_rigging_operations_restore_selection_active_and_mode(self):
         from io_bcry_exporter.operators import rigging_ops
 

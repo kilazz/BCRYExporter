@@ -459,11 +459,25 @@ class BCRY_OT_reparent_twist_bones(bpy.types.Operator):
             for child_name, parent_name in pairs:
                 child = edit_bones.get(child_name)
                 parent = edit_bones.get(parent_name)
-                if child is None or parent is None:
+                if child is None or parent is None or child.parent == parent:
                     continue
-                if child.parent != parent:
-                    child.parent = parent
-                    changed += 1
+
+                # Never create a cycle; skip a candidate that descends from
+                # the twist bone being reparented.
+                ancestor = parent
+                cyclic = False
+                while ancestor is not None:
+                    if ancestor == child:
+                        cyclic = True
+                        break
+                    ancestor = ancestor.parent
+                if cyclic:
+                    continue
+
+                saved_matrix = child.matrix.copy()
+                child.parent = parent
+                child.matrix = saved_matrix
+                changed += 1
             bpy.ops.object.mode_set(mode="OBJECT")
         finally:
             restore.restore()
