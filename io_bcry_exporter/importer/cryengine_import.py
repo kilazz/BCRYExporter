@@ -2082,6 +2082,38 @@ def _apply_cdf_attachment_metadata(attachment_object, record):
         ):
             continue
         attachment_object[f"cryengine_cdf_{key}"] = value
+    attachment_object["cryengine_attachment_binding"] = record.get("binding", "")
+    attachment_object["cryengine_attachment_material"] = record.get("material", "")
+
+    # Stash the whole record so a later CDF export restores every
+    # attachment verbatim (CA_BONE sockets included), not just the skins.
+    import json as _json
+
+    try:
+        record_json = _json.dumps(
+            {
+                "name": record.get("name", ""),
+                "type": record.get("type", ""),
+                "binding": record.get("binding", ""),
+                "bone_name": record.get("bone_name", ""),
+                "position": list(record.get("position") or (0.0, 0.0, 0.0)),
+                "rotation": list(record.get("rotation") or (1.0, 0.0, 0.0, 0.0)),
+                "rel_position": list(record.get("rel_position") or ()),
+                "rel_rotation": list(record.get("rel_rotation") or ()),
+                "has_rel_position": bool(record.get("has_rel_position")),
+                "has_rel_rotation": bool(record.get("has_rel_rotation")),
+                "flags": int(record.get("flags") or 0),
+                "material": record.get("material", ""),
+                "raw": {k: v for k, v in (record.get("raw") or {}).items()},
+            }
+        )
+    except (TypeError, ValueError) as error:
+        LOGGER.warning(
+            "Could not stash CDF attachment record %r: %s", record.get("name"), error
+        )
+        return
+
+    attachment_object["cryengine_attachment_record_json"] = record_json
 
     flags = record["flags"]
     hide = bool(flags & FLAGS_ATTACH_HIDE_ATTACHMENT)

@@ -15921,6 +15921,127 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(hasattr(bpy.ops.bcry, "inspect_rc_output"))
         self.assertTrue(hasattr(bpy.ops.bcry, "restore_last_export_settings"))
 
+    def test_t15_default_template_and_cdf_contents(self):
+        from io_bcry_exporter.exporter import export_templates
+        from io_bcry_exporter.utils import export_node as en
+
+        self.assertTrue(
+            export_templates.BUILTIN_TEMPLATES["cryengine_character"]["make_cdf"]
+        )
+
+        cdf = en.generate_file_contents(
+            "cdf",
+            name="hero",
+            skin_files=[r"C:\games\hero\hero_body.skin"],
+            game_dir=r"C:\games",
+        )
+        self.assertIn('<Model File="hero.chr" Material="hero"/>', cdf)
+        self.assertIn('AName="hero_body" Type="CA_SKIN"', cdf)
+        self.assertIn('Binding="hero_body.skin"', cdf)
+
+        records = {
+            "upper": {
+                "name": "upper",
+                "type": "CA_SKIN",
+                "binding": "characters/hero/hero_body.skin",
+                "bone_name": "",
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [1.0, 0.0, 0.0, 0.0],
+                "flags": 0,
+                "material": "",
+                "raw": {},
+            },
+            "weapon": {
+                "name": "weapon",
+                "type": "CA_BONE",
+                "binding": "",
+                "bone_name": "weapon_bone",
+                "position": [0.1, 0.2, 0.3],
+                "rotation": [0.9, 0.1, 0.0, 0.0],
+                "flags": 2,
+                "material": "",
+                "raw": {},
+            },
+        }
+        cdf = en.generate_cdf_contents(
+            "hero",
+            skin_files=[r"C:\games\hero\hero_body.skin"],
+            attachment_records=records,
+            game_dir=r"C:\games",
+        )
+        # The imported skin record wins; the export pass must not add
+        # a second CA_SKIN for the same file.
+        self.assertEqual(cdf.count('AName="upper"'), 1)
+        self.assertEqual(cdf.count('AName="hero_body"'), 0)
+        self.assertIn('AName="weapon" Type="CA_BONE"', cdf)
+        self.assertIn('BoneName="weapon_bone"', cdf)
+
+    def test_t16_chr_import_operator_registers_export_node(self):
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import as ci
+        from io_bcry_exporter.operators import import_ops as import_operators
+
+        for collection in list(bpy.data.collections):
+            bpy.data.collections.remove(collection)
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj)
+
+        def fake_read_bones(path):
+            return [
+                {
+                    "name": "root",
+                    "parent": -1,
+                    "matrix": (
+                        1.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                        0.0,
+                    ),
+                }
+            ]
+
+        original_read = ci._read_bones
+        original_register = ci._register_export_node
+        registered = []
+        try:
+            ci._read_bones = fake_read_bones
+            ci._register_export_node = lambda name, type_, objects: registered.append(
+                (name, type_, [o.name for o in objects])
+            )
+
+            class FakeOperator(SimpleNamespace):
+                def report(self, types, message):
+                    return None
+
+            operator = FakeOperator()
+            operator.filepath = str(
+                Path(tempfile.mkdtemp(prefix="chr_op_test_")) / "hero.chr"
+            )
+            operator.asset_root = ""
+            operator.skeleton_candidates_for_skin = []
+            operator.missing_bone_policy = "renormalize"
+            operator.skeleton_override = ""
+            result = import_operators.BCRY_OT_import_cryengine_asset.execute(
+                operator, bpy.context
+            )
+            self.assertEqual(result, {"FINISHED"})
+            self.assertEqual(len(registered), 1)
+            self.assertEqual(registered[0][0], "hero")
+            self.assertEqual(registered[0][1], "chr")
+            self.assertTrue(registered[0][2])
+        finally:
+            ci._read_bones = original_read
+            ci._register_export_node = original_register
+
     def test_t01_export_templates_save_load_apply_delete(self):
         import tempfile
 

@@ -767,13 +767,297 @@ def _random_hex_sector(length):
 # ------------------------------------------------------------------------------
 
 
-def generate_file_contents(type_, name="", folder="."):
+def _cdf_float_text(value):
+    """Format one CDF float the way shipped CDF files do."""
+    return f"{float(value):.9g}"
+
+
+def _cdf_vector_text(values, count=None):
+    values = list(values)
+    if count is not None:
+        values = (values + [0.0] * count)[:count]
+    return ",".join(_cdf_float_text(value) for value in values)
+
+
+def cdf_attachment_records():
+    """Collect CDF attachment records stashed on imported objects.
+
+    The CDF importer stores the full record of every attachment
+    (CA_SKIN meshes and CA_BONE sockets alike) as JSON on the created
+    object, so a re-export restores the list verbatim. Records are
+    keyed by attachment name; duplicates are dropped with a warning.
+    """
+    import json as _json
+
+    from ..core.logger import bcPrint
+
+    records = {}
+    for obj in bpy.data.objects:
+        raw = obj.get("cryengine_attachment_record_json")
+        if not raw:
+            continue
+        try:
+            record = _json.loads(str(raw))
+        except (TypeError, ValueError) as error:
+            bcPrint(
+                f"Skipping broken CDF attachment record on {obj.name!r}: {error}",
+                "warning",
+            )
+            continue
+        name = str(
+            record.get("name") or obj.get("cryengine_attachment_name") or obj.name
+        )
+        if name in records:
+            bcPrint(
+                f"Duplicate CDF attachment name {name!r}; keeping the first.", "warning"
+            )
+            continue
+        records[name] = record
+    return records
+
+
+def _cdf_path_for_game(filepath, game_dir):
+    """Path of an exported file relative to the game folder, forward slashes."""
+    if not filepath:
+        return ""
+    path = str(filepath).replace("\\", "/")
+    if game_dir and os.path.isdir(game_dir):
+        try:
+            relative = os.path.relpath(str(filepath), game_dir)
+        except ValueError:
+            # Different drives (C: export vs E: game folder): relpath
+            # cannot cross drives on Windows; fall back to the file name.
+            return os.path.basename(path)
+        relative = relative.replace("\\", "/")
+        if not relative.startswith(".."):
+            return relative
+    return os.path.basename(path)
+
+
+def generate_cdf_contents(
+    model_name,
+    model_file="",
+    material="",
+    skin_files=(),
+    attachment_records=None,
+    game_dir="",
+):
+    """Build a real CharacterDefinition (.cdf) document.
+
+    `Model` names the exported skeleton .chr. Skin attachments are
+    written from `skin_files` (exported .skin paths), one CA_SKIN per
+    file named after its stem. When `attachment_records` carry the
+    original list from an imported CDF, those records win verbatim:
+    skins keep their original binding (re-rooted to the game folder
+    when the exported file sits there), and CA_BONE sockets keep their
+    bone, position, rotation and flags. Without records the exported
+    skins alone form the list, so a hand-made character still gets a
+    usable CDF.
+    """
+    from xml.dom.minidom import Document
+
+    doc = Document()
+    root = doc.createElement("CharacterDefinition")
+    doc.appendChild(root)
+
+    model = doc.createElement("Model")
+    model.setAttribute("File", model_file or f"{model_name}.chr")
+    model.setAttribute("Material", material or model_name)
+    root.appendChild(model)
+
+    attachment_list = doc.createElement("AttachmentList")
+    root.appendChild(attachment_list)
+
+    def add_attachment(attrs):
+        node = doc.createElement("Attachment")
+        for key, value in attrs:
+            if value is None:
+                continue
+            node.setAttribute(key, str(value))
+        attachment_list.appendChild(node)
+
+    skin_by_stem = {}
+    for skin_path in skin_files or ():
+        stem = os.path.splitext(os.path.basename(str(skin_path)))[0]
+        skin_by_stem.setdefault(stem, skin_path)
+
+    # The attachment name of an imported skin usually matches its
+    # export node/group name ("upper_body"), while the binding file
+    # keeps the original name ("nanosuit_v2_body"): map both ways so
+    # the same skin is never written twice.
+    def _skin_key_for_record(record):
+        name = str(record.get("name") or "").strip()
+        if name and name in skin_by_stem:
+            return name
+        binding = str(record.get("binding") or "")
+        stem = (
+            os.path.splitext(os.path.basename(binding.replace("\\", "/")))[0]
+            if binding
+            else ""
+        )
+        return stem if stem in skin_by_stem else None
+
+    written_skins = set()
+    if attachment_records:
+        for record in attachment_records.values():
+            raw = dict(record.get("raw") or {})
+            binding = str(
+                record.get("binding") or raw.get("binding") or raw.get("Binding") or ""
+            )
+            binding_stem = _skin_key_for_record(record)
+            if binding and binding_stem in skin_by_stem:
+                # The exported skin file may live under the game
+                # folder; only rewrite the binding then. Otherwise the
+                # original game path still resolves to the same file.
+                exported_path = skin_by_stem[binding_stem]
+                if game_dir and os.path.isdir(game_dir):
+                    try:
+                        relative = os.path.relpath(str(exported_path), game_dir)
+                    except ValueError:
+                        relative = ".."
+                    if not relative.startswith(".."):
+                        binding = relative.replace("\\", "/")
+                written_skins.add(binding_stem)
+            attrs = []
+            # original attribute order first, then the parsed fields
+            seen = set()
+            for key in (
+                "AName",
+                "Type",
+                "Rotation",
+                "Position",
+                "BoneName",
+                "Binding",
+                "Flags",
+                "Material",
+                "RelPosition",
+                "RelRotation",
+            ):
+                if key == "Binding":
+                    value = binding
+                elif key == "AName":
+                    value = record.get("name") or raw.get("AName", "")
+                elif key == "Type":
+                    value = record.get("type") or raw.get("Type", "CA_BONE")
+                elif key == "BoneName":
+                    value = record.get("bone_name") or raw.get("BoneName", "")
+                elif key == "Flags":
+                    value = str(record.get("flags", raw.get("Flags", 0)))
+                elif key == "Position":
+                    value = (
+                        _cdf_vector_text(
+                            record.get("position") or raw.get("Position", "0,0,0"), 3
+                        )
+                        if not isinstance(raw.get("Position"), str)
+                        else raw.get("Position")
+                    )
+                elif key == "Rotation":
+                    value = (
+                        record.get("rotation")
+                        if isinstance(record.get("rotation"), (list, tuple))
+                        else raw.get("Rotation", "1,0,0,0")
+                    )
+                    value = (
+                        _cdf_vector_text(value, 4)
+                        if isinstance(value, (list, tuple))
+                        else value
+                    )
+                elif key == "Material":
+                    value = record.get("material") or raw.get("Material", "")
+                    if not value:
+                        continue
+                elif key == "RelPosition":
+                    if not record.get("has_rel_position"):
+                        continue
+                    value = record.get("rel_position")
+                    value = (
+                        _cdf_vector_text(value, 3)
+                        if isinstance(value, (list, tuple))
+                        else (value or raw.get("RelPosition", ""))
+                    )
+                else:  # RelRotation
+                    if not record.get("has_rel_rotation"):
+                        continue
+                    value = record.get("rel_rotation")
+                    value = (
+                        _cdf_vector_text(value, 4)
+                        if isinstance(value, (list, tuple))
+                        else (value or raw.get("RelRotation", ""))
+                    )
+                if value is None or value == "":
+                    if key in ("Binding", "BoneName"):
+                        value = value or ""
+                    else:
+                        continue
+                attrs.append((key, value))
+                seen.add(key)
+            for key, value in raw.items():
+                if key not in seen and key not in (
+                    "AName",
+                    "Type",
+                    "Binding",
+                    "BoneName",
+                    "Position",
+                    "Rotation",
+                    "RelPosition",
+                    "RelRotation",
+                    "Flags",
+                    "Material",
+                ):
+                    attrs.append((key, value))
+            if not any(k == "AName" for k, _v in attrs):
+                attrs.insert(0, ("AName", record.get("name", "Attachment")))
+            if not any(k == "Type" for k, _v in attrs):
+                attrs.insert(1, ("Type", record.get("type", "CA_BONE")))
+            add_attachment(attrs)
+
+    for stem, skin_path in skin_by_stem.items():
+        if stem in written_skins:
+            continue
+        add_attachment(
+            [
+                ("AName", stem),
+                ("Type", "CA_SKIN"),
+                ("Rotation", "1,0,0,0"),
+                ("Position", "0,0,0"),
+                ("BoneName", ""),
+                ("Binding", _cdf_path_for_game(skin_path, game_dir)),
+                ("Flags", "0"),
+            ]
+        )
+
+    shape = doc.createElement("ShapeDeformation")
+    for index in range(8):
+        shape.setAttribute(f"COL{index}", "0")
+    root.appendChild(shape)
+
+    lines = []
+
+    def render(node, depth):
+        indent = " " * depth
+        attrs = "".join(f' {key}="{value}"' for key, value in node.attributes.items())
+        if not node.childNodes:
+            lines.append(f"{indent}<{node.tagName}{attrs}/>")
+            return
+        lines.append(f"{indent}<{node.tagName}{attrs}>")
+        for child in node.childNodes:
+            render(child, depth + 1)
+        lines.append(f"{indent}</{node.tagName}>")
+
+    render(root, 0)
+    return "\n".join(lines) + "\n"
+
+
+def generate_file_contents(
+    type_, name="", folder=".", attachments=None, skin_files=(), game_dir=""
+):
     """Returns a valid starter layout for a CryEngine sidecar file.
 
     CryEngine resolves every entry by name, so the exporter never writes a
     placeholder such as `???`. A `.chrparams` points at the export folder and
     its `.caf` files, the way the shipped Crysis animation folders do. A `.cdf`
-    names the exported `.chr` and starts with an empty attachment list.
+    names the exported `.chr` and lists the exported skins (plus any
+    attachments restored from an imported CDF).
     """
     folder = (folder or ".").replace("\\", "/")
     if type_ == "chrparams":
@@ -786,13 +1070,11 @@ def generate_file_contents(type_, name="", folder="."):
             "</Params>"
         )
     elif type_ == "cdf":
-        model = name or ""
-        return (
-            "<CharacterDefinition>\n"
-            f'\t<Model File="{model}.chr" Material="{model}"/>\n'
-            "\t<AttachmentList>\n"
-            "\t</AttachmentList>\n"
-            "</CharacterDefinition>"
+        return generate_cdf_contents(
+            name,
+            skin_files=skin_files,
+            attachment_records=attachments,
+            game_dir=game_dir,
         )
 
 

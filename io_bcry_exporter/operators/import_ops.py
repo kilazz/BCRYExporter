@@ -190,7 +190,12 @@ class BCRY_OT_import_cryengine_asset(bpy.types.Operator, ImportHelper):
             elif extension == ".chr":
                 bones = importer.cryengine_import._read_bones(path)
                 collection = importer.cryengine_import._create_collection(path.stem)
-                importer.cryengine_import._create_armature(path, bones, collection)
+                armature, _bone_names = importer.cryengine_import._create_armature(
+                    path, bones, collection
+                )
+                importer.cryengine_import._register_export_node(
+                    path.stem, "chr", [armature]
+                )
             elif extension == ".skin":
                 importer.cryengine_import.import_skin(
                     str(path),

@@ -22,6 +22,21 @@ from .materials import (
 )
 
 
+def output_directory_glob(directory, filename):
+    """Yield paths in `directory` whose name matches `filename` case-insensitively."""
+    import glob as _glob
+
+    exact = os.path.join(directory, filename)
+    if os.path.isfile(exact):
+        yield exact
+        return
+    stem = os.path.splitext(filename)[0]
+    suffix = os.path.splitext(filename)[1]
+    for candidate in _glob.glob(os.path.join(directory, f"{stem}*{suffix}")):
+        if os.path.basename(candidate).casefold() == filename.casefold():
+            yield candidate
+
+
 def _snapshot_export_names(just_selected=False):
     """Snapshot source names that `clean_file()` may rename."""
     groups = list(utils.get_export_nodes(just_selected))
@@ -214,15 +229,29 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
             utils.fix_weights()
 
     def _write_scripts(self):
-        """Triggers standard base configurations on complete operations."""
+        """Triggers standard base configurations on complete operations.
+
+        Per-node passes (chr/skin groups exported one document at a
+        time) skip sidecars entirely: `_export_geometry_nodes` writes
+        them once with the main config, which sees every group.
+        """
         config = self._config
+        if getattr(config, "is_geometry_node_pass", False):
+            return
         filepath = utils.strip_extension_from_path(config.filepath)
 
         model_name = ""
         for group in self._export_nodes():
-            if utils.get_node_type(group) in ("chr", "skin"):
+            # The CDF Model must name the skeleton .chr; a skin group
+            # is a part, never the character model itself.
+            if utils.get_node_type(group) == "chr":
                 model_name = utils.get_node_name(group)
                 break
+        if not model_name:
+            for group in self._export_nodes():
+                if utils.get_node_type(group) in ("chr", "skin"):
+                    model_name = utils.get_node_name(group)
+                    break
         folder = os.path.basename(os.path.dirname(os.path.abspath(config.filepath)))
 
         if config.make_chrparams:
@@ -232,8 +261,30 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
 
         if config.make_cdf:
             cdf_path = f"{filepath}.cdf"
-            cdf_contents = utils.generate_file_contents("cdf", name=model_name)
+            output_directory = os.path.dirname(os.path.abspath(config.filepath))
+            skin_files = []
+            for group in self._export_nodes():
+                if utils.get_node_type(group) != "skin":
+                    continue
+                candidate = os.path.join(output_directory, group.name)
+                if not os.path.isfile(candidate):
+                    matches = sorted(
+                        output_directory_glob(output_directory, group.name)
+                    )
+                    candidate = matches[0] if matches else candidate
+                skin_files.append(candidate)
+            cdf_contents = utils.generate_file_contents(
+                "cdf",
+                name=model_name,
+                attachments=utils.cdf_attachment_records(),
+                skin_files=skin_files,
+                game_dir=getattr(config, "game_dir", ""),
+            )
             utils.generate_file(cdf_path, cdf_contents, overwrite=True)
+
+    def write_scripts_only(self):
+        """Write the .cdf/.chrparams sidecars without a DAE document."""
+        self._write_scripts()
 
     # ------------------------------------------------------------------------------
     # Library Geometries
@@ -1854,6 +1905,11 @@ def _export_geometry_nodes(config):
         stem, extension = os.path.splitext(config.filepath)
         for node in character_nodes:
             node_config = SimpleNamespace(**vars(config))
+            # Sidecar files (.cdf/.chrparams) describe the whole
+            # character, so only the last per-node pass writes them,
+            # under the base export name -- one file per node would
+            # bury the character folder in partial copies.
+            # Sidecars are written once by the main pass below.
             # A .chr and a .skin group can share one stem (imported
             # single-skin assets register both); the per-node DAE names
             # must differ, or the second pass overwrites the first.
@@ -1867,6 +1923,11 @@ def _export_geometry_nodes(config):
         static_nodes = [
             node for node in nodes if utils.get_node_type(node) not in ("chr", "skin")
         ]
+        # One CDF/.chrparams for the whole character, from the main
+        # config (which sees every group), after the per-node passes
+        # have produced the .chr/.skin files it references.
+        CrytekDaeExporter(config).write_scripts_only()
+
         if static_nodes:
             CrytekDaeExporter(
                 config, node_types=tuple(utils.get_node_type(n) for n in static_nodes)
