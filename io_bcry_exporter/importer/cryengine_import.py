@@ -647,16 +647,17 @@ def _create_blender_material(definition, mtl_path, search_roots):
             " [CryEngine only - not connected in Blender]"
         )
 
-    # Transparency: CryEngine output alpha is diffuse.a * Opacity
-    # (Illum.cfx `fAlpha = cDiffuseMap.a * Ambient.w`, Ambient.w is the
-    # MTL Opacity). Link the diffuse texture Alpha scaled by Opacity
-    # into Principled Alpha so transparent diffuse areas (the nanosuit
-    # diffuse maps are ~0 alpha over most of the body) are transparent
-    # in Blender too, instead of rendering opaque. HASHED keeps cutout
-    # edges crisp like CryEngine alpha-test; a true Opacity < 1 keeps
-    # DITHERED above. When there is no diffuse texture the constant
-    # Opacity set earlier stays in effect.
-    if diffuse_alpha_socket is not None:
+    # Transparency must NOT come from the diffuse texture alpha:
+    # Illum.cfx has no alpha-test for ordinary materials; the only
+    # use of diffuse.a there is %ALPHAMASK_DETAILMAP% (masking the
+    # detail sample) plus the output alpha of materials whose MTL
+    # Opacity < 1. Linking diffuse alpha into Principled Alpha with
+    # a HASHED cutout therefore punched holes in the mesh wherever
+    # the diffuse map is transparent (nanosuit alpha is ~0 over most
+    # of the body). Keep Alpha = Opacity constant (set earlier) and
+    # DITHERED only for true Opacity < 1 / Opacity maps. The diffuse
+    # alpha socket stays available above for the detail mask.
+    if definition["opacity"] < 1.0 and diffuse_alpha_socket is not None:
         alpha_mul = node_tree.nodes.new("ShaderNodeMath")
         alpha_mul.operation = "MULTIPLY"
         alpha_mul.location = (-450, -50)
@@ -665,11 +666,6 @@ def _create_blender_material(definition, mtl_path, search_roots):
         )
         node_tree.links.new(diffuse_alpha_socket, alpha_mul.inputs[0])
         node_tree.links.new(alpha_mul.outputs["Value"], shader.inputs["Alpha"])
-        # Diffuse alpha is a real transparency source even at Opacity=1.
-        try:
-            material.surface_render_method = "HASHED"
-        except (AttributeError, TypeError, ValueError):
-            LOGGER.debug("Material surface_render_method not available in this Blender")
     # Compose normals: base normal map first, then the detail bump.
     # Each Bump node takes the previous normal as input, so no layer
     # overwrites another (the old code linked every source straight to

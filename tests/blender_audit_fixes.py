@@ -16812,6 +16812,71 @@ class AuditFixTests(unittest.TestCase):
         self.assertTrue(exp_materials.is_valid_image(image))
         bpy.data.images.remove(image)
 
+    def test_t12_opaque_materials_do_not_become_transparent(self):
+        """Regression: diffuse alpha must not punch holes (62a0516).
+
+        Illum has no alpha-test for ordinary materials; diffuse alpha
+        only masks Detail. At Opacity=1 the material must stay opaque
+        (Alpha constant, no HASHED cutout, no alpha link). At
+        Opacity<1 diffuse alpha scales the constant as before.
+        """
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_t12", width=4, height=4, alpha=True
+            )
+
+        def build(opacity):
+            definition = {
+                "name": "OpaqueTest",
+                "diffuse": (1.0, 1.0, 1.0),
+                "specular": (0.5, 0.5, 0.5),
+                "emissive": (0.0, 0.0, 0.0),
+                "opacity": opacity,
+                "shininess": 160.0,
+                "shader": "Illum",
+                "attributes": {},
+                "glow_amount": 0.0,
+                "public_params": {},
+                "texture_mods": {},
+                "textures": [("Diffuse", "diff.tif")],
+            }
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+            shader = next(
+                n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"
+            )
+            return material, shader
+
+        original_load = importer._load_material_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            opaque, opaque_shader = build(1.0)
+            translucent, translucent_shader = build(0.8)
+        finally:
+            importer._load_material_image = original_load
+            importer._resolve_material_texture = original_resolve
+
+        # Opaque: no link into Alpha, constant 1.0, no HASHED cutout.
+        self.assertFalse(opaque_shader.inputs["Alpha"].links)
+        self.assertAlmostEqual(opaque_shader.inputs["Alpha"].default_value, 1.0)
+        self.assertNotEqual(getattr(opaque, "surface_render_method", None), "HASHED")
+        # Translucent: diffuse alpha * Opacity, as CryEngine does.
+        self.assertTrue(translucent_shader.inputs["Alpha"].links)
+        link_node = translucent_shader.inputs["Alpha"].links[0].from_node
+        self.assertEqual(link_node.type, "MATH")
+        self.assertAlmostEqual(link_node.inputs[1].default_value, 0.8)
+
+        for image in list(bpy.data.images):
+            if "_t12" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(opaque)
+        bpy.data.materials.remove(translucent)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)
