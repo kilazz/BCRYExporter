@@ -964,7 +964,8 @@ def is_bcry_material_with_numbers(material_name):
 
 def is_bcry_material_with_phys(material_name):
     """Checks if naming layout suffix contains active physical proxy identifiers."""
-    return bool(re.fullmatch(".*__phys[A-Za-z0-9]+", material_name))
+    without_numeric_suffix = re.sub(r"\.[0-9]+$", "", material_name)
+    return bool(re.fullmatch(".*__phys[A-Za-z0-9]+", without_numeric_suffix))
 
 
 def get_material_name(material_name):
@@ -979,9 +980,11 @@ def get_material_name(material_name):
 
 def get_material_physic(material_name):
     """Grabs active physical material configuration mapped to naming conventions."""
-    index = material_name.find("__phys")
+    # Blender adds `.001` to a duplicated material name; keep the physics tag clean.
+    without_numeric_suffix = re.sub(r"\.[0-9]+$", "", material_name)
+    index = without_numeric_suffix.find("__phys")
     if index != -1:
-        return material_name[index + 2 :]
+        return without_numeric_suffix[index + 2 :]
 
     return "physNone"
 

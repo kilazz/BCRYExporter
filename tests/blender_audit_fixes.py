@@ -8226,6 +8226,39 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_i04_material_physics_helpers_tolerate_duplicate_suffix(self):
+        from io_bcry_exporter.exporter import materials as material_utils
+
+        self.assertEqual(
+            material_utils.get_material_physic("Mtl__01__Body__physProxyNoDraw"),
+            "physProxyNoDraw",
+        )
+        self.assertEqual(
+            material_utils.get_material_physic("Mtl__01__Body__physProxyNoDraw.001"),
+            "physProxyNoDraw",
+        )
+        self.assertEqual(
+            material_utils.get_material_physic("Mtl__01__Body__physDefault.012"),
+            "physDefault",
+        )
+        self.assertEqual(
+            material_utils.get_material_physic("Mtl__01__Body"), "physNone"
+        )
+        self.assertTrue(
+            material_utils.is_bcry_material_with_phys("Mtl__01__Body__physNone.001")
+        )
+        self.assertFalse(material_utils.is_bcry_material_with_phys("Mtl__01__Body.001"))
+        self.assertEqual(
+            material_utils.extract_bcry_properties("Mtl__01__Body__physDefault.001")[
+                "Physics"
+            ],
+            "physDefault",
+        )
+        self.assertEqual(
+            material_utils.remove_bcry_properties("Mtl__01__Body__physDefault.001"),
+            "Body",
+        )
+
     def test_i12_scene_changing_operators_declare_undo(self):
         import io_bcry_exporter.operators  # noqa: F401 - ensure registration
 
