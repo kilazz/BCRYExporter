@@ -3524,6 +3524,29 @@ class AuditFixTests(unittest.TestCase):
                 f"{nodraw_issues}",
             )
 
+    def test_b16_unused_material_slot_is_validated(self):
+        from io_bcry_exporter.exporter.validation import _check_materials
+
+        obj = self._mesh("UnusedSlot")
+        used = bpy.data.materials.new("UnusedSlot__01__Body__physDefault")
+        used.use_nodes = True
+        unused = bpy.data.materials.new("UnusedSlot__02__Spare__physDefault")
+        unused.use_nodes = True
+        obj.data.materials.append(used)
+        obj.data.materials.append(unused)
+        for face in obj.data.polygons:
+            face.material_index = 0
+        issues = []
+        _check_materials(obj, issues)
+        self.assertFalse(any(issue.blocking for issue in issues))
+        self.assertTrue(
+            any(
+                "slot 1" in issue.message and "no diffuse texture" in issue.message
+                for issue in issues
+            ),
+            [issue.message for issue in issues],
+        )
+
     def test_b16_check_materials_checks_material_index_and_name(self):
         from io_bcry_exporter.exporter.validation import _check_materials
 
