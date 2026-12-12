@@ -8569,6 +8569,112 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j40_custom_normals_copy_failure_is_logged(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        class FailingTarget:
+            def normals_split_custom_set(self, normals):
+                raise RuntimeError("custom normals unavailable")
+
+        class FakeNormal:
+            vector = (0.0, 0.0, 1.0)
+
+        class FakeBase:
+            has_custom_normals = True
+
+            def __init__(self):
+                self.corner_normals = [FakeNormal()]
+
+        messages = []
+        original_print = morph_ops.bcPrint
+        morph_ops.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            ok = morph_ops._copy_custom_normals(FakeBase(), FailingTarget())
+        finally:
+            morph_ops.bcPrint = original_print
+        self.assertFalse(ok)
+        self.assertTrue(
+            any("Could not copy custom normals" in msg for msg, _l in messages),
+            messages,
+        )
+
+    def test_j41_mirror_constraint_attribute_failure_is_logged(self):
+        from types import SimpleNamespace as _SN41
+
+        from io_bcry_exporter.operators import rigging_ops
+
+        class BadCopiedConstraint:
+            name = ""
+
+            def __setattr__(self, key, value):
+                if key == "influence":
+                    raise TypeError("influence is read-only here")
+                super().__setattr__(key, value)
+
+        class FakeConstraints(list):
+            def new(self, type=None):
+                copied = BadCopiedConstraint()
+                self.append(copied)
+                return copied
+
+        source_constraint = _SN41(
+            type="COPY_ROTATION",
+            name="MirrorTest",
+            target=None,
+            subtarget="",
+            influence=0.5,
+            owner_space="WORLD",
+            target_space="WORLD",
+            mix_mode="REPLACE",
+            use_x=True,
+            use_y=True,
+            use_z=True,
+            min_x=0.0,
+            max_x=0.0,
+            min_y=0.0,
+            max_y=0.0,
+            min_z=0.0,
+            max_z=0.0,
+            offset=False,
+            head_tail=0.0,
+            chain_count=0,
+        )
+        target_pose_bone = _SN41(constraints=FakeConstraints())
+
+        def make_pose_bones(mapping):
+            class PoseBones(dict):
+                pass
+
+            return PoseBones(mapping)
+
+        fake_armature = SimpleNamespace(
+            pose=SimpleNamespace(
+                bones=make_pose_bones(
+                    {
+                        "Src": _SN41(constraints=[source_constraint]),
+                        "Dst": target_pose_bone,
+                    }
+                )
+            )
+        )
+        messages = []
+        original_print = rigging_ops.bcPrint
+        rigging_ops.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            rigging_ops._copy_pose_constraints(fake_armature, "Src", "Dst")
+        finally:
+            rigging_ops.bcPrint = original_print
+        self.assertTrue(
+            any(
+                "Could not copy constraint attribute" in msg for msg, _level in messages
+            ),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

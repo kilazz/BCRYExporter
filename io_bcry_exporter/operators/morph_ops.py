@@ -10,7 +10,25 @@ from bpy.props import BoolProperty, EnumProperty, StringProperty
 from mathutils import kdtree
 
 from .. import utils
+from ..core.logger import bcPrint
 from ..utils.scene_state import _attach_restoration_errors, _restore_step
+
+
+def _copy_custom_normals(base_mesh, target_mesh):
+    """Copy custom split normals, logging (not hiding) a failure."""
+    if not base_mesh.has_custom_normals:
+        return True
+    try:
+        target_mesh.normals_split_custom_set(
+            [tuple(normal.vector) for normal in base_mesh.corner_normals]
+        )
+    except (AttributeError, RuntimeError, ValueError) as normals_error:
+        bcPrint(
+            f"Could not copy custom normals: {normals_error}",
+            "warning",
+        )
+        return False
+    return True
 
 
 def _copy_mesh_data(base_mesh, target_mesh, coords):
@@ -50,13 +68,7 @@ def _copy_mesh_data(base_mesh, target_mesh, coords):
             target_edge.use_edge_sharp = source_edge.use_edge_sharp
             target_edge.use_seam = source_edge.use_seam
 
-    if base_mesh.has_custom_normals:
-        try:
-            target_mesh.normals_split_custom_set(
-                [tuple(normal.vector) for normal in base_mesh.corner_normals]
-            )
-        except (AttributeError, RuntimeError, ValueError):
-            pass
+    _copy_custom_normals(base_mesh, target_mesh)
 
     for material in base_mesh.materials:
         target_mesh.materials.append(material)

@@ -200,8 +200,12 @@ def _copy_pose_constraints(armature, source_name, target_name):
                 continue
             try:
                 setattr(copied, attribute, getattr(constraint, attribute))
-            except (AttributeError, TypeError, ValueError):
-                pass
+            except (AttributeError, TypeError, ValueError) as attribute_error:
+                bcPrint(
+                    f"Could not copy constraint attribute {attribute!r} "
+                    f"to {target_name!r}: {attribute_error}",
+                    "warning",
+                )
 
 
 def _free_name(base, existing):
