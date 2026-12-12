@@ -8405,6 +8405,26 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNotNone(extra)
         self.assertIn("phys_proxy=physProxyNoDraw", extra.toxml())
 
+    def test_j34_tif_copy_failure_raises_bcry_exception(self):
+        import tempfile
+
+        from io_bcry_exporter.core import exceptions as bcry_exceptions
+        from io_bcry_exporter.engine import compiler as compiler_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.tif"
+            dst = Path(tmp) / "missing_dir" / "dst.tif"
+            src.write_bytes(b"fake")
+            converter = object.__new__(compiler_module._TIFConverter)
+            converter._TIFConverter__prepared_files = {str(src): str(dst)}
+            converter._TIFConverter__tmp_dir = tmp
+            save_tiffs = compiler_module._TIFConverter.__dict__.get(
+                "_TIFConverter__save_tiffs"
+            )
+            self.assertIsNotNone(save_tiffs)
+            with self.assertRaises(bcry_exceptions.BCryException):
+                save_tiffs(converter)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

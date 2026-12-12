@@ -718,7 +718,10 @@ class _TIFConverter:
             try:
                 shutil.copy2(tmp_image, dest_image)
             except OSError as e:
-                bcPrint(f"Failed to copy TIF: {e}", "warning")
+                bcPrint(f"Failed to copy TIF: {e}", "error")
+                raise exceptions.BCryException(
+                    f"Failed to copy converted TIF to {dest_image!r}: {e}"
+                ) from e
 
     def __remove_tmp_files(self):
         for tmp_image in self.__prepared_files:
