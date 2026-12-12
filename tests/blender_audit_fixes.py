@@ -8226,6 +8226,95 @@ class AuditFixTests(unittest.TestCase):
             suffix = identifier.split(".", 1)[1]
             self.assertTrue(hasattr(bpy.ops.bcry, suffix), identifier)
 
+    def test_i04_export_writes_object_transforms_and_keeps_them(self):
+        import tempfile
+        from xml.etree import ElementTree
+
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        node = bpy.data.collections.new("X.cgf")
+        root.children.link(node)
+        objects = {}
+        for name, location in (("Root", (0.0, 0.0, 0.0)), ("Child", (3.0, 0.0, 2.0))):
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+            obj = bpy.context.active_object
+            obj.name = name
+            for collection in list(obj.users_collection):
+                collection.objects.unlink(obj)
+            node.objects.link(obj)
+            obj.location = location
+            obj.data.materials.append(bpy.data.materials.new(f"Mat{name}"))
+            objects[name] = obj
+        root_object = objects["Root"]
+        child = objects["Child"]
+        child.parent = root_object
+        root_object.rotation_euler = (0.0, 0.0, math.radians(90.0))
+        root_object.scale = (2.0, 2.0, 2.0)
+        for obj in (root_object, child):
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = root_object
+        bpy.context.view_layer.update()
+        original = {
+            obj.name: (
+                obj.location.copy(),
+                obj.rotation_euler.copy(),
+                obj.scale.copy(),
+                obj.matrix_world.copy(),
+            )
+            for obj in (root_object, child)
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "X.dae"
+            try:
+                result = bpy.ops.bcry.export_to_game(
+                    "EXEC_DEFAULT",
+                    filepath=str(target),
+                    disable_rc=True,
+                    save_dae=True,
+                    export_check=False,
+                )
+            finally:
+                bpy.data.collections.remove(root)
+            self.assertEqual(result, {"FINISHED"})
+            tree = ElementTree.parse(target).getroot()
+
+        def values(tag):
+            found = []
+            for element in tree.iter():
+                if element.tag.rsplit("}", 1)[-1] != tag:
+                    continue
+                found.append([float(value) for value in (element.text or "").split()])
+            return found
+
+        # The CGF root keeps rotation and scale; its placement comes from the game entity.
+        self.assertTrue(
+            any(
+                abs(item[2] - 90.0) < 1e-3 or abs(item[3] - 90.0) < 1e-3
+                for item in values("rotate")
+                if len(item) == 4
+            )
+        )
+        self.assertIn(
+            [2.0, 2.0, 2.0], [[round(v, 4) for v in item] for item in values("scale")]
+        )
+        # A parented child keeps its offset relative to the root object.
+        self.assertTrue(
+            any(
+                len(item) == 3
+                and abs(item[0] - 3.0) < 1e-4
+                and abs(item[1]) < 1e-4
+                and abs(item[2] - 2.0) < 1e-4
+                for item in values("translate")
+            )
+        )
+        for obj in (root_object, child):
+            location, rotation, scale, matrix = original[obj.name]
+            self.assertEqual(obj.location, location)
+            self.assertEqual(obj.rotation_euler, rotation)
+            self.assertEqual(obj.scale, scale)
+            self.assertEqual(obj.matrix_world, matrix)
+
     def test_a02_failed_export_keeps_materials_images_and_modifiers(self):
         import tempfile
 
