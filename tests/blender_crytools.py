@@ -95,6 +95,28 @@ class CryToolsTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Target"))
 
+    def test_make_target_object_does_not_remove_colliding_original_mesh(self):
+        from io_bcry_exporter.operators.morph_ops import _make_target_object
+
+        base = self._mesh()
+        original_mesh = bpy.data.meshes.new("OriginalOutputMesh")
+        original_mesh.from_pydata([(9.0, 9.0, 9.0)], [], [])
+        output = bpy.data.objects.new("Base_Smile", original_mesh)
+        original_mesh_name = original_mesh.name
+        collection = bpy.data.collections.new("MorphOutput")
+
+        _make_target_object(
+            base,
+            [(0.0, 0.0, 0.0)] * len(base.data.vertices),
+            "Base_Smile",
+            collection,
+            use_helper=False,
+        )
+
+        self.assertIn(original_mesh_name, bpy.data.meshes)
+        self.assertEqual(len(original_mesh.vertices), 1)
+        self.assertIsNot(output.data, original_mesh)
+
     def test_transfer_morphs_empty_source_is_skipped(self):
         from io_bcry_exporter.operators.morph_ops import _transfer_coords
 

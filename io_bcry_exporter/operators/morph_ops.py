@@ -76,8 +76,11 @@ def _make_target_object(base, coords, name, collection, use_helper=False):
     obj = bpy.data.objects.get(safe_name)
     if obj is not None and obj.type == "MESH":
         previous_mesh = obj.data
+        # Never destroy an original mesh datablock just because an output
+        # name collides. Only prune meshes created by earlier BCRY outputs.
+        was_generated_output = obj.get("cryengine_morph_name") == name
         obj.data = mesh
-        if previous_mesh.users == 0:
+        if previous_mesh.users == 0 and was_generated_output:
             bpy.data.meshes.remove(previous_mesh)
     else:
         obj = bpy.data.objects.new(safe_name, mesh)
