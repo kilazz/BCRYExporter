@@ -119,10 +119,15 @@ def normalize_path(path):
     path = path.replace("\\", "/")
 
     multiple_paths = re.compile("/{2,}")
-    path = multiple_paths.sub("/", path)
-
-    if path and path[0] == "/":
-        path = path[1:]
+    if path.startswith("//"):
+        # Preserve Windows UNC roots (`//server/share`) instead of turning
+        # them into unrelated relative paths. Collapse duplicates inside.
+        body = multiple_paths.sub("/", path[2:])
+        path = "//" + body
+    else:
+        path = multiple_paths.sub("/", path)
+        if path and path[0] == "/":
+            path = path[1:]
 
     if path and path[-1] == "/":
         path = path[:-1]

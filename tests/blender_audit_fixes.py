@@ -9487,6 +9487,10 @@ class AuditFixTests(unittest.TestCase):
 
         self.assertEqual(paths.normalize_path("/a//b/c/"), "a/b/c")
         self.assertEqual(paths.normalize_path("a\\b\\c"), "a/b/c")
+        self.assertEqual(
+            paths.normalize_path("\\\\server\\share\\dir"), "//server/share/dir"
+        )
+        self.assertEqual(paths.normalize_path("//server//share"), "//server/share")
         with self.assertRaises(ValueError):
             paths.normalize_path("")
         self.assertEqual(paths.build_path("a", "b", "c"), "a/b/c")
