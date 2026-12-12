@@ -8702,6 +8702,208 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(mesh_node.getElementsByTagName("vcount"), [])
         self.assertIn("COLOR", {input_.getAttribute("semantic") for input_ in inputs})
 
+    def test_e07_path_rglob_errors_are_cancelled(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = True
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            operator = FakeOperator()
+            operator.source_dir = str(source)
+            injected = OSError("injected rglob failure")
+            with (
+                mock.patch.object(Path, "rglob", side_effect=injected),
+                mock.patch.object(
+                    batch_ops,
+                    "bpy",
+                    SimpleNamespace(
+                        data=SimpleNamespace(is_dirty=False, filepath=""),
+                        context=bpy.context,
+                        path=bpy.path,
+                        ops=bpy.ops,
+                    ),
+                ),
+            ):
+                result = batch_ops.BCRY_OT_batch_export.execute(operator, bpy.context)
+            self.assertEqual(result, {"CANCELLED"})
+            self.assertNotIn("FINISHED", result)
+            self.assertTrue(
+                any(
+                    level == {"ERROR"} and "injected rglob failure" in message
+                    for level, message in operator.reports
+                )
+            )
+
+    def test_e07_recursive_scan_only_opens_blend_sources(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*"
+            keep_subfolders = True
+            check_only = True
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def report(self, level, message):
+                pass
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            (source / "X.blend").write_bytes(b"")
+            nested = source / "nested"
+            nested.mkdir()
+            (nested / "Y.blend").write_bytes(b"")
+            generated_names = [
+                "X.blend1",
+                "X.dae",
+                "X.rcdone",
+                "X.lyr",
+                "X.cgf",
+                "X.cga",
+                "X.chr",
+                "X.skin",
+                "X.cdf",
+                "X.chrparams",
+                "X.mtl",
+                "X.cryasset",
+                "X.anm",
+                "X.caf",
+                "X.i_caf",
+                "X.animsettings",
+                "X.$animsettings",
+                "X.tif",
+                "X.dds",
+                "X.log",
+                "X.import.log",
+                "X.morph",
+                "X.morphs",
+            ]
+            for name in generated_names:
+                (source / name).write_bytes(b"")
+            opened = []
+
+            def record_open(filepath):
+                opened.append(Path(filepath).name)
+                return {"FINISHED"}
+
+            operator = FakeOperator()
+            operator.source_dir = str(source)
+            with (
+                mock.patch.object(
+                    batch_ops,
+                    "bpy",
+                    SimpleNamespace(
+                        data=SimpleNamespace(is_dirty=False, filepath=""),
+                        context=bpy.context,
+                        path=bpy.path,
+                        ops=SimpleNamespace(
+                            wm=SimpleNamespace(open_mainfile=record_open)
+                        ),
+                    ),
+                ),
+                mock.patch.object(
+                    batch_ops.utils, "get_export_nodes", return_value=[1]
+                ),
+                mock.patch.object(batch_ops, "validate_scene", return_value=[]),
+                mock.patch.object(batch_ops, "blocking_issues", return_value=[]),
+                mock.patch.object(batch_ops, "_write_batch_report"),
+            ):
+                result = batch_ops.BCRY_OT_batch_export.execute(operator, bpy.context)
+            self.assertEqual(result, {"FINISHED"})
+            self.assertEqual(sorted(opened), ["X.blend", "Y.blend"])
+            for name in generated_names:
+                self.assertNotIn(name, opened)
+
+    def test_e07_file_pattern_rejects_uncontained_and_current_directory_patterns(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = True
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def __init__(self, pattern):
+                self.file_pattern = pattern
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        invalid_patterns = [
+            "",
+            ".",
+            "./",
+            ".\\",
+            "..",
+            "..\\X.blend",
+            "X/../Y.blend",
+            "/X.blend",
+            "\\X.blend",
+            "C:\\X.blend",
+            "\\\\server\\share\\X.blend",
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            for pattern in invalid_patterns:
+                with self.subTest(pattern=pattern):
+                    operator = FakeOperator(pattern)
+                    operator.source_dir = str(source)
+                    result = batch_ops.BCRY_OT_batch_export.execute(
+                        operator, bpy.context
+                    )
+                    self.assertEqual(result, {"CANCELLED"})
+                    self.assertNotIn("FINISHED", result)
+                    self.assertTrue(
+                        any(level == {"ERROR"} for level, _ in operator.reports)
+                    )
+
     def test_e08_output_inside_source_is_rejected(self):
         import tempfile
 

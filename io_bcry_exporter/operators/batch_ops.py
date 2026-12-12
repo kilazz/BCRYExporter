@@ -4,7 +4,7 @@
 # ------------------------------------------------------------------------------
 
 import traceback
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -200,8 +200,15 @@ class BCRY_OT_batch_export(bpy.types.Operator):
             self.report({"ERROR"}, "File pattern cannot be empty.")
             return {"CANCELLED"}
         if not has_file_list:
-            if Path(pattern).is_absolute() or pattern.startswith(("/", "\\", "..")):
+            if (
+                Path(pattern).is_absolute()
+                or PureWindowsPath(pattern).is_absolute()
+                or pattern.startswith(("/", "\\", ".."))
+            ):
                 self.report({"ERROR"}, "File pattern must be relative and contained.")
+                return {"CANCELLED"}
+            if pattern.rstrip("/\\") == ".":
+                self.report({"ERROR"}, "File pattern cannot be '.'.")
                 return {"CANCELLED"}
             if ".." in Path(pattern).parts:
                 self.report({"ERROR"}, "File pattern cannot contain '..'.")
@@ -248,6 +255,7 @@ class BCRY_OT_batch_export(bpy.types.Operator):
                     path
                     for path in source.rglob(pattern)
                     if path.is_file()
+                    and path.suffix.casefold() == ".blend"
                     and path.suffix.casefold() != ".blend1"
                     and (output is None or not path.resolve().is_relative_to(output))
                 )
