@@ -552,3 +552,34 @@ def test_export_metadata_missing_is_none():
     assert export_metadata.read_metadata({}) is None
     assert export_metadata.read_metadata({"bcry_export": "not json"}) is None
     assert export_metadata.apply_to_operator(None, SimpleNamespace()) == []
+
+
+def test_package_has_no_stray_prints_todos_or_debuggers():
+    """The shipped package must not keep debug output or parked work."""
+    # Console output is only expected from the logger, the icon warning and
+    # the chunk_reader command-line helper.
+    print_allowlist = {"logger.py", "icons.py", "chunk_reader.py", "scene_state.py"}
+    problems = []
+    markers = (
+        "TODO",
+        "FIXME",
+        "XXX",
+        "breakpoint(",
+        "pdb.set_trace",
+        "NotImplementedError",
+    )
+    for path in sorted((REPO_ROOT / "io_bcry_exporter").rglob("*.py")):
+        for line_number, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), 1
+        ):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if stripped.startswith(("print(", "print (")) and (
+                path.name not in print_allowlist
+            ):
+                problems.append(f"{path.name}:{line_number}: print()")
+            for marker in markers:
+                if marker in stripped:
+                    problems.append(f"{path.name}:{line_number}: {marker}")
+    assert problems == []
