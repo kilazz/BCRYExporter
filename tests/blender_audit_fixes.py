@@ -12625,7 +12625,9 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(node.getAttribute("Diffuse"), "0.000000,0.000000,1.000000")
         # Dielectric specular from Specular IOR Level, clamped green emissive.
         self.assertEqual(node.getAttribute("Specular"), "0.400000,0.400000,0.400000")
-        self.assertEqual(node.getAttribute("Emissive"), "0.000000,1.000000,0.000000")
+        # Emission keeps the full color*strength product (strength 2.0);
+        # clamped-to-1 was the old lossy behaviour.
+        self.assertEqual(node.getAttribute("Emissive"), "0.000000,2.000000,0.000000")
         self.assertAlmostEqual(float(node.getAttribute("Opacity")), 0.8, places=5)
         self.assertAlmostEqual(float(node.getAttribute("Shininess")), 191.25, places=3)
 
@@ -16591,6 +16593,86 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(materials[remapped[5][0]].name, "body")
         self.assertEqual(materials[remapped[5][1]].name, "leg")
         self.assertEqual(materials[remapped[5][2]].name, "helmet")
+
+    def test_t09_diffuse_alpha_transparency_and_emission_export(self):
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        definition = {
+            "name": "GlassTest",
+            "diffuse": (1.0, 1.0, 1.0),
+            "specular": (0.5, 0.5, 0.5),
+            "emissive": (0.1, 0.0, 0.0),
+            "opacity": 0.8,
+            "shininess": 160.0,
+            "shader": "Illum",
+            "attributes": {},
+            "glow_amount": 0.2,
+            "public_params": {},
+            "texture_mods": {},
+            "textures": [
+                ("Diffuse", "diff.tif"),
+                ("Emissive", "glow.tif"),
+            ],
+        }
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_t09", width=4, height=4, alpha=True
+            )
+
+        original_load = importer._load_material_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+        finally:
+            importer._load_material_image = original_load
+            importer._resolve_material_texture = original_resolve
+
+        shader = next(
+            n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"
+        )
+        # Alpha = diffuseAlpha * Opacity (Illum fAlpha formula).
+        alpha_link = shader.inputs["Alpha"].links[0]
+        self.assertEqual(alpha_link.from_node.type, "MATH")
+        self.assertAlmostEqual(alpha_link.from_node.inputs[1].default_value, 0.8)
+        diffuse_node = alpha_link.from_node.inputs[0].links[0].from_node
+        self.assertEqual(diffuse_node.type, "TEX_IMAGE")
+        self.assertTrue(
+            getattr(material, "surface_render_method", None)
+            in ("DITHERED", "HASHED", None)
+        )
+        # Emissive texture wired, glow strength 1.6.
+        self.assertTrue(shader.inputs["Emission Color"].links)
+        self.assertAlmostEqual(
+            shader.inputs["Emission Strength"].default_value, 1.6, places=3
+        )
+
+        # Export: strength 1.6 must not clamp to 1.0; Emissive keeps product.
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter import materials as exp_materials
+
+        # Reuse the imported material: round-trip through export attrs.
+        node = Document().createElement("Material")
+        exp_materials.set_material_attributes(material, "Hero__01__Glow__default", node)
+        self.assertEqual(node.getAttribute("Name"), "Glow")
+        # Opacity < 1 exported (constant part; alpha texture is in diffuse)
+        self.assertAlmostEqual(float(node.getAttribute("Opacity")), 0.8, places=3)
+        emissive_attr = node.getAttribute("Emissive")
+        self.assertTrue(emissive_attr)
+        vals = [float(v) for v in emissive_attr.split(",") if v.strip()]
+        self.assertGreater(max(vals[:3]), 0.0)
+        # Strong emission -> GlowAmount written back (inverted migration).
+        self.assertTrue(node.getAttribute("GlowAmount"))
+
+        for image in list(bpy.data.images):
+            if "_t09" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(material)
 
 
 def main():

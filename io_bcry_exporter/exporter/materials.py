@@ -527,6 +527,7 @@ def set_material_attributes(material, material_name, material_node):
     material_node.setAttribute("MatTemplate", "")
 
     emissive = None
+    glow_amount = None
     specular = Color((1.0, 1.0, 1.0))
     use_default = True
     bsdf = None
@@ -570,7 +571,16 @@ def set_material_attributes(material, material_name, material_node):
         spec_rgb = tuple(max(0.0, min(1.0, v)) for v in spec_rgb)
         specular = Color(spec_rgb)
 
-        emission_strength = _clamp01(sock("Emission Strength", 0.0))
+        # Emission Strength can exceed 1 (CryEngine glow migrates to
+        # Emittance = pow(glow*2,2)*10, e.g. glow 0.2 -> 1.6). Clamping
+        # to 1.0 silently dimmed every glowing material on export.
+        # Keep the value, clamp only at a sane ceiling matching import.
+        try:
+            emission_strength = max(
+                0.0, min(32.0, float(sock("Emission Strength", 0.0)))
+            )
+        except (TypeError, ValueError):
+            emission_strength = 0.0
         emission_color = sock("Emission Color", (0.0, 0.0, 0.0))
         try:
             er, eg, eb = _color3(emission_color, (0.0, 0.0, 0.0))
@@ -588,6 +598,10 @@ def set_material_attributes(material, material_name, material_node):
         )
         if max(emitted) > 0.0:
             emissive = Color(emitted)
+            # Invert the CE 5.7 glow migration (strength = (glow*2)^2*10)
+            # so round-tripped glow materials keep GlowAmount in the MTL.
+            if emission_strength > 1.0:
+                glow_amount = (emission_strength / 10.0) ** 0.5 / 2.0
         use_default = False
 
     if use_default:
@@ -606,6 +620,8 @@ def set_material_attributes(material, material_name, material_node):
     material_node.setAttribute("Specular", color_to_xml_string(specular))
     if emissive is not None:
         material_node.setAttribute("Emissive", color_to_xml_string(emissive))
+        if glow_amount is not None:
+            material_node.setAttribute("GlowAmount", repr(float(glow_amount)))
     material_node.setAttribute("Opacity", str(opacity))
     material_node.setAttribute("Shininess", str(shininess))
     material_node.setAttribute("vertModifType", "0")
@@ -653,6 +669,15 @@ def add_textures(doc, material, material_node, config):
         textures_node.appendChild(texture_node)
         bcPrint(f"Specular Path: {path}.")
 
+    emissive = _find_linked_texture(material, "emissive")
+    if emissive:
+        texture_node = doc.createElement("Texture")
+        texture_node.setAttribute("Map", "Emissive")
+        path = get_image_path_for_game(emissive, config.game_dir)
+        texture_node.setAttribute("File", path)
+        textures_node.appendChild(texture_node)
+        bcPrint(f"Emissive Path: {path}.")
+
     if normal:
         texture_node = doc.createElement("Texture")
         texture_node.setAttribute("Map", "Normal")
@@ -662,7 +687,7 @@ def add_textures(doc, material, material_node, config):
         bcPrint(f"Normal Path: {path}.")
 
     if config.convert_textures:
-        convert_image_to_dds([diffuse, specular, normal], config)
+        convert_image_to_dds([diffuse, specular, normal, emissive], config)
 
     material_node.appendChild(textures_node)
 
@@ -695,6 +720,7 @@ _PRINCIPLED_TEXTURE_SOCKETS = {
     "diffuse": ("Base Color",),
     "specular": ("Specular IOR Level", "Specular Tint", "Roughness"),
     "normal": ("Normal", "Coat Normal"),
+    "emissive": ("Emission Color", "Emission"),
 }
 
 
