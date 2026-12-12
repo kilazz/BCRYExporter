@@ -434,7 +434,7 @@ class _DAEConverter:
                     self.__config.rc_path,
                     "/refresh",
                     "/vertexindexformat=u16",
-                    out_file,
+                    utils.get_absolute_path_for_rc(out_file),
                 ]
                 process = subprocess.Popen(
                     args,
@@ -495,6 +495,9 @@ class _DAEConverter:
                     f"Animation `.cryasset` output is missing for "
                     f"{expected_cryasset!r}."
                 )
+            # RC (under Wine) may write through the 'z:' spelling; the
+            # local rename below uses the plain paths, so normalize any
+            # prefixed result back before comparing/renaming.
             if os.path.normcase(src_name) == os.path.normcase(dest_name):
                 # RC already used the wanted name; a rename would move the
                 # source onto itself and fail.

@@ -1918,7 +1918,40 @@ def _apply_vertex_normals(mesh_data, source_normals):
     mesh_data.update()
 
 
-MISSING_WEIGHT_BONE_POLICY = "renormalize"  # "renormalize" or "reject"
+MISSING_WEIGHT_BONE_POLICY = "renormalize"  # "renormalize", "reject" or "remap"
+
+
+def _skeleton_candidates_for_skin(skin_path, asset_root=None):
+    """List skeleton files a skin may bind to, most specific first.
+
+    Includes the generic skeletons shipped with the game
+    (``skeleton_<name>_generic.chr`` and ``skeleton_generic.chr``) in the
+    skin folder and under the asset root, so a skin without its own
+    ``.chr`` can still bind to the shared rig instead of failing.
+    """
+    candidates = []
+    seen = set()
+
+    def _add(candidate):
+        normalized = candidate.expanduser().resolve()
+        key = str(normalized)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(normalized)
+
+    stem = skin_path.stem
+    lod_match = re.match(r"^(.*?)_LOD\d+$", stem, flags=re.IGNORECASE)
+    base_stem = lod_match.group(1) if lod_match else stem
+    for name in (f"{stem}.chr", f"{base_stem}.chr"):
+        _add(skin_path.with_name(name))
+    roots = [skin_path.parent]
+    if asset_root:
+        roots.append(Path(asset_root).expanduser().resolve())
+    for root in roots:
+        for candidate in sorted(root.glob("skeleton_*_generic.chr")):
+            _add(candidate)
+        _add(root / "skeleton_generic.chr")
+    return candidates
 
 
 def _normalized_bone_key(name):
@@ -1937,6 +1970,31 @@ def _match_rig_bone(name, rig_group_by_name):
         if _normalized_bone_key(candidate) == normalized:
             return candidate_index
     return None
+
+
+def _remap_missing_bone(name, rig_bone_names):
+    """Pick the closest rig bone for a skin bone the skeleton lacks.
+
+    Scores rig bones by shared normalized name tokens (a token must be
+    at least 3 chars); the best score wins, ties keep rig order. Returns
+    None when no rig bone shares any token, so the caller renormalizes.
+    """
+    wanted = {token for token in _normalized_bone_key(name).split() if len(token) >= 3}
+    if not wanted:
+        return None
+    best_index = None
+    best_score = 0
+    for index, candidate in enumerate(rig_bone_names):
+        tokens = {
+            token
+            for token in _normalized_bone_key(candidate).split()
+            if len(token) >= 3
+        }
+        score = len(wanted & tokens)
+        if score > best_score:
+            best_score = score
+            best_index = index
+    return best_index
 
 
 def _create_skin_mesh(
@@ -1971,6 +2029,18 @@ def _create_skin_mesh(
                     f"Skin '{path}' has weighted bone '{name}' missing from "
                     f"skeleton '{armature.name}'"
                 )
+            if MISSING_WEIGHT_BONE_POLICY == "remap":
+                remapped = _remap_missing_bone(name, bone_names)
+                if remapped is not None:
+                    LOGGER.warning(
+                        "Remapping weighted skin bone '%s' missing from "
+                        "skeleton '%s' to rig bone '%s'",
+                        name,
+                        armature.name,
+                        bone_names[remapped],
+                    )
+                    skin_to_rig.append(remapped)
+                    continue
             LOGGER.warning(
                 "Dropping weighted skin bone '%s' missing from skeleton '%s'",
                 name,
@@ -2161,32 +2231,10 @@ def _read_cgf_0745_from_chunks(chunks, path):
 def _find_skeleton_for_skin(skin_path, asset_root=None):
     """Finds a sibling `.chr`; `X_LODn.skin` can reuse `X.chr`."""
 
-    stem = skin_path.stem
-    lod_match = re.match(r"^(.*?)_LOD\d+$", stem, flags=re.IGNORECASE)
-    base_stem = lod_match.group(1) if lod_match else stem
-    candidates = [
-        skin_path.with_suffix(".chr"),
-        skin_path.with_name(stem + ".chr"),
-        skin_path.with_name(base_stem + ".chr"),
-    ]
-    roots = [skin_path.parent]
-    if asset_root:
-        roots.append(Path(asset_root).expanduser().resolve())
-
-    checked = set()
-    for root in roots:
-        rooted_candidates = (
-            list(candidates)
-            if root == skin_path.parent
-            else [root / candidate.name for candidate in candidates]
-        )
-        for candidate in rooted_candidates:
-            normalized = candidate.expanduser().resolve()
-            if normalized in checked:
-                continue
-            checked.add(normalized)
-            if normalized.is_file():
-                return normalized
+    for candidate in _skeleton_candidates_for_skin(skin_path, asset_root):
+        # The skin's own .chr wins; generic skeletons are fallbacks.
+        if candidate.is_file():
+            return candidate
     return None
 
 

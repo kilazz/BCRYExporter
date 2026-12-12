@@ -10364,6 +10364,74 @@ class AuditFixTests(unittest.TestCase):
         group = skin.vertex_groups["Bip01 R Forearm"]
         self.assertEqual(skin.data.vertices[0].groups[0].group, group.index)
 
+    def test_h02_remap_missing_weighted_bone_to_closest_rig_bone(self):
+        from io_bcry_exporter.importer import cryengine_import
+
+        armature = self._armature("Rig")
+        collection = bpy.data.collections.new("SkinRemapCollection")
+        skin_data = (
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            [(0, 1, 2)],
+            [((0, 1.0),), ((0, 1.0),), ((0, 1.0),)],
+            ["bip01_l_upperarm_extra"],
+            None,
+            [0],
+            None,
+        )
+        with mock.patch.object(cryengine_import, "MISSING_WEIGHT_BONE_POLICY", "remap"):
+            cryengine_import._create_skin_mesh(
+                Path("RemapSkin.skin"),
+                "SkinRemapped",
+                armature,
+                ["Root", "Bip01 L UpperArm"],
+                collection,
+                skin_data,
+            )
+        skin = bpy.data.objects.get("SkinRemapped")
+        self.assertIsNotNone(skin)
+        group = skin.vertex_groups["Bip01 L UpperArm"]
+        self.assertEqual(skin.data.vertices[0].groups[0].group, group.index)
+        self.assertAlmostEqual(skin.data.vertices[0].groups[0].weight, 1.0)
+
+    def test_h02_remap_falls_back_to_renormalize_without_token_overlap(self):
+        from io_bcry_exporter.importer import cryengine_import
+
+        self.assertIsNone(
+            cryengine_import._remap_missing_bone("zz_qq", ["Root", "Bip01 L Arm"])
+        )
+
+    def test_h02_skeleton_candidates_include_generic_fallbacks(self):
+        import tempfile
+
+        from io_bcry_exporter.importer import cryengine_import
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skin = root / "hero_LOD1.skin"
+            skin.touch()
+            generic = root / "skeleton_human_generic.chr"
+            generic.touch()
+            shared = root / "skeleton_generic.chr"
+            shared.touch()
+            candidates = cryengine_import._skeleton_candidates_for_skin(skin)
+            names = [candidate.name for candidate in candidates]
+            self.assertIn("hero_LOD1.chr", names)
+            self.assertIn("hero.chr", names)
+            self.assertIn("skeleton_human_generic.chr", names)
+            self.assertIn("skeleton_generic.chr", names)
+            # Own skeleton stays first; generic files are fallbacks only.
+            self.assertEqual(names[0], "hero_LOD1.chr")
+            found = cryengine_import._find_skeleton_for_skin(skin)
+            self.assertEqual(found, generic.resolve())
+
+    def test_g10_strip_wine_prefix_is_idempotent(self):
+        from io_bcry_exporter.utils import paths
+
+        self.assertEqual(paths.strip_wine_prefix("z:/tmp/A.dae"), "/tmp/A.dae")
+        self.assertEqual(paths.strip_wine_prefix("C:/tmp/A.dae"), "/tmp/A.dae")
+        self.assertEqual(paths.strip_wine_prefix("/tmp/A.dae"), "/tmp/A.dae")
+        self.assertEqual(paths.strip_wine_prefix(None), None)
+
     def test_h16_import_operator_cancels_invalid_requests(self):
         from io_bcry_exporter.operators import import_ops
 

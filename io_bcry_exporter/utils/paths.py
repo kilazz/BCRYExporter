@@ -38,15 +38,28 @@ def get_absolute_path_for_rc(file_path):
     """Prepares absolute paths for the Windows-based Resource Compiler.
 
     Prepends Wine's default drive letter 'z:' on Unix/Linux systems.
+    A path that already carries a Wine drive prefix or a Windows drive
+    letter is returned unchanged, so re-applying the helper is safe.
     """
     WINE_DEFAULT_DRIVE_LETTER = "z:"
 
     file_path = get_absolute_path(file_path)
 
-    if sys.platform != "win32":
+    if sys.platform != "win32" and re.match(r"^[A-Za-z]:", file_path) is None:
         file_path = f"{WINE_DEFAULT_DRIVE_LETTER}{file_path}"
 
     return file_path
+
+
+def strip_wine_prefix(path):
+    """Return the local path behind a Wine 'z:' (or any drive) prefix.
+
+    RC output scanning and local remove/rename must use the local path;
+    only the argument handed to the Windows RC binary carries 'z:'.
+    """
+    if isinstance(path, str) and re.match(r"^[A-Za-z]:", path):
+        return path[2:]
+    return path
 
 
 def get_relative_path(filepath, start=None):
