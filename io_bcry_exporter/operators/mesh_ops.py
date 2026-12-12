@@ -308,10 +308,18 @@ class BCRY_OT_feet_on_floor(bpy.types.Operator):
                 if hasattr(cursor, "rotation_euler"):
                     cursor.rotation_euler = original_cursor_rotation
                 if original_cursor_matrix is not None and hasattr(cursor, "matrix"):
-                    try:
-                        cursor.matrix = original_cursor_matrix
-                    except (RuntimeError, ValueError, TypeError, AttributeError):
-                        pass
+                    cursor_errors = []
+                    _restore_step(
+                        "restore cursor matrix",
+                        lambda: setattr(cursor, "matrix", original_cursor_matrix),
+                        cursor_errors,
+                    )
+                    for label, cursor_error in cursor_errors:
+                        bcPrint(
+                            f"Restoration failed for {label}: "
+                            f"{type(cursor_error).__name__}: {cursor_error}",
+                            "warning",
+                        )
                 _restore_object_selection(context, original_selected, original_active)
                 if original_mode != "OBJECT" and original_active is not None:
                     bpy.ops.object.mode_set(mode=original_mode)
@@ -1098,10 +1106,15 @@ class BCRY_OT_find_no_uvs(bpy.types.Operator):
             IndexError,
             OSError,
         ) as exception:
-            try:
-                _restore_object_selection(context, original_selected, original_active)
-            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
-                pass
+            restoration_errors = []
+            _restore_step(
+                "restore selection + active",
+                lambda: _restore_object_selection(
+                    context, original_selected, original_active
+                ),
+                restoration_errors,
+            )
+            _attach_restoration_errors(exception, restoration_errors)
             return _report_operator_cancelled(self, exception)
 
         return {"FINISHED"}
@@ -1158,19 +1171,32 @@ class BCRY_OT_add_uv_texture(bpy.types.Operator):
             IndexError,
             OSError,
         ) as exception:
+            restoration_errors = []
+
             for mesh, layer_name in reversed(created_uv_layers):
-                try:
+
+                def remove_uv_layer(mesh=mesh, layer_name=layer_name):
                     uv_layer = mesh.uv_layers.get(layer_name)
                     if uv_layer is not None:
                         mesh.uv_layers.remove(uv_layer)
-                except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
-                    pass
-            try:
+
+                _restore_step(
+                    f"remove created UV layer {layer_name!r}",
+                    remove_uv_layer,
+                    restoration_errors,
+                )
+
+            def restore_selection_and_mode():
                 _restore_object_selection(context, original_selected, original_active)
                 if original_mode != "OBJECT" and original_active is not None:
                     bpy.ops.object.mode_set(mode=original_mode)
-            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
-                pass
+
+            _restore_step(
+                "restore selection + active + mode",
+                restore_selection_and_mode,
+                restoration_errors,
+            )
+            _attach_restoration_errors(exception, restoration_errors)
             return _report_operator_cancelled(self, exception)
         else:
             _restore_object_selection(context, original_selected, original_active)

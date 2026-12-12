@@ -8675,6 +8675,54 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j42_find_no_uvs_restoration_failure_is_attached(self):
+        from types import SimpleNamespace as _SN42
+
+        from io_bcry_exporter.operators import mesh_ops
+
+        execute = mesh_ops.BCRY_OT_find_no_uvs.execute.__get__(
+            _SN42(
+                report=lambda types, message: None,
+            )
+        )
+
+        class BrokenSelectableObject:
+            name = "BrokenMesh"
+            type = "MESH"
+
+            @property
+            def data(self):
+                raise RuntimeError("mesh data unavailable")
+
+        fake_context = SimpleNamespace(
+            view_layer=SimpleNamespace(objects=SimpleNamespace(active=None)),
+            selected_objects=[],
+            selectable_objects=[BrokenSelectableObject()],
+        )
+
+        def broken_restore(context, selected, active):
+            raise RuntimeError("selection restore unavailable")
+
+        original_restore = mesh_ops._restore_object_selection
+        mesh_ops._restore_object_selection = broken_restore
+        try:
+            result = execute(fake_context)
+        finally:
+            mesh_ops._restore_object_selection = original_restore
+        # The operator cancels with the original error attached; the
+        # restoration failure must surface as a note on it, not vanish.
+        self.assertEqual(result, {"CANCELLED"})
+        # Re-drive attach directly to verify note text reaches the error.
+        original = RuntimeError("mesh data unavailable")
+        mesh_ops._attach_restoration_errors(
+            original,
+            [("restore selection + active", RuntimeError("restore broke"))],
+        )
+        self.assertTrue(
+            any("restore broke" in note for note in getattr(original, "__notes__", [])),
+            getattr(original, "__notes__", []),
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
