@@ -10437,7 +10437,80 @@ class AuditFixTests(unittest.TestCase):
                 # The mesh nodes keep their own document without the clip.
                 self.assertIn("fileType=cga", mesh_dae)
                 self.assertNotIn("fileType=anm", mesh_dae)
-                self.assertNotIn("<animation_clip", mesh_dae)
+                # RC embeds the first clip of a `.cga`, so the mesh document
+                # carries that clip and never the `.anm` one.
+                self.assertIn('<animation_clip id="Props-Props"', mesh_dae)
+                self.assertNotIn("Props_Walk-Props_Walk", mesh_dae)
+        finally:
+            bpy.data.collections.remove(root)
+
+    def test_cga_clip_is_written_only_when_the_node_is_animated(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import dae_geometry
+
+        for collection in list(bpy.data.collections):
+            bpy.data.collections.remove(collection)
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        animated_group = bpy.data.collections.new("Spin.cga")
+        still_group = bpy.data.collections.new("Still.cga")
+        root.children.link(animated_group)
+        root.children.link(still_group)
+
+        animated = self._mesh("Spinner")
+        still = self._mesh("StillBody")
+        for mesh in (animated, still):
+            for collection in list(mesh.users_collection):
+                collection.objects.unlink(mesh)
+            mesh.data.materials.append(bpy.data.materials.new(mesh.name))
+        animated_group.objects.link(animated)
+        still_group.objects.link(still)
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 5
+        animated.rotation_euler = (0.0, 0.0, 0.0)
+        animated.keyframe_insert("rotation_euler", frame=1)
+        animated.rotation_euler = (0.0, 0.0, 1.0)
+        animated.keyframe_insert("rotation_euler", frame=5)
+
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                config = SimpleNamespace(
+                    filepath=str(Path(temp_dir) / "Props.dae"),
+                    apply_modifiers=False,
+                    merge_all_nodes=False,
+                    export_selected_nodes=False,
+                    custom_normals=False,
+                    use_f32_vertex_format=False,
+                    eight_weights_per_vertex=False,
+                    vcloth_pre_process=False,
+                    fix_weights=False,
+                    export_for_lumberyard=False,
+                    legacy_rc=False,
+                    make_layer=False,
+                    make_chrparams=False,
+                    make_cdf=False,
+                    convert_textures=False,
+                    generate_materials=False,
+                    include_material_textures=False,
+                    save_dae=True,
+                    disable_rc=True,
+                    save_tiffs=False,
+                    run_in_profiler=False,
+                    is_animation_process=False,
+                    bcry_version="test",
+                    rc_path="",
+                )
+                dae_geometry.save(config)
+
+                text = (Path(temp_dir) / "Props.dae").read_text(encoding="utf-8")
+                self.assertEqual(text.count("<animation_clip"), 1)
+                self.assertIn('id="Spin-Spin"', text)
+                self.assertIn('target="Spinner/', text)
+                # The still node writes no clip, so only the spinner animates.
+                self.assertNotIn('id="Still-Still"', text)
         finally:
             bpy.data.collections.remove(root)
 

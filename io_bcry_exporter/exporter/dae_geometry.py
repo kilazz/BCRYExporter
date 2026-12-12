@@ -581,11 +581,12 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
     # ------------------------------------------------------------------------------
 
     def _export_library_animation_clips_and_animations(self, parent_element):
-        """Write the `.anm` transform clips next to the geometry they animate.
+        """Write the transform clips next to the geometry they animate.
 
         RC writes `.anm` only from a document that carries both the meshes and
-        the `<animation_clip>`, so the geometry pass owns these nodes. The
-        skeletal animation pass handles the `.i_caf` nodes.
+        the `<animation_clip>`, so the geometry pass owns those nodes. RC also
+        embeds the first clip of a `.cga` into the asset itself. The skeletal
+        animation pass handles the `.i_caf` nodes.
         """
         libanmcl = self._doc.createElement("library_animation_clips")
         libanm = self._doc.createElement("library_animations")
@@ -596,7 +597,8 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         initial_range = (scene.frame_start, scene.frame_end, scene.frame_current)
         try:
             for group in self._export_nodes():
-                if utils.get_node_type(group) != "anm":
+                # RC embeds the first clip of a `.cga` into the asset itself.
+                if utils.get_node_type(group) not in ("anm", "cga"):
                     continue
                 object_ = group.objects[0] if group.objects else None
                 frame_start, frame_end = utils.get_animation_node_range(
@@ -610,7 +612,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 animated = self._animation_writer()._export_library_animation_clips_and_animations(
                     libanmcl, libanm, group
                 )
-                if not animated:
+                if not animated and utils.get_node_type(group) == "anm":
                     # RC writes no `.anm` for a clip without tracks.
                     raise exceptions.BCryException(
                         f"Export node {group.name!r} has no animated objects. "

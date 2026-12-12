@@ -208,6 +208,78 @@ class CryEngineRCTests(unittest.TestCase):
             bpy.data.objects.remove(mesh_object, do_unlink=True)
 
     @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_animated_cga_keeps_its_clip(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("Fan.cga")
+            export_collection.children.link(group)
+
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+            mesh_object = bpy.context.active_object
+            mesh_object.name = "FanBlade"
+            group.objects.link(mesh_object)
+            for collection in list(mesh_object.users_collection):
+                if collection != group:
+                    collection.objects.unlink(mesh_object)
+            mesh_object.data.materials.append(bpy.data.materials.new("FanBlade"))
+
+            scene = bpy.context.scene
+            scene.frame_start = 1
+            scene.frame_end = 13
+            mesh_object.rotation_euler = (0.0, 0.0, 0.0)
+            mesh_object.keyframe_insert("rotation_euler", frame=1)
+            mesh_object.rotation_euler = (0.0, 0.0, 1.5)
+            mesh_object.keyframe_insert("rotation_euler", frame=13)
+            scene.frame_set(1)
+
+            config = SimpleNamespace(
+                filepath=str(root / "Fan.dae"),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=False,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=False,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=False,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(root),
+            )
+            save(config)
+
+            from io_bcry_exporter.exporter.rc_inspect import inspect_rc_output
+
+            chunks = inspect_rc_output(str(root / "fan.cga"))["chunks"]
+            self.assertIn("Controller", chunks)
+            self.assertIn("Timing", chunks)
+
+            for group_to_remove in (group, export_collection):
+                bpy.data.collections.remove(group_to_remove)
+            bpy.data.objects.remove(mesh_object, do_unlink=True)
+
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
     def test_icaf_node_compiles_to_intermediate_caf(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
