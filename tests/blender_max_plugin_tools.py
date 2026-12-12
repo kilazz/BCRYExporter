@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO_ROOT))
 import io_bcry_exporter
 from io_bcry_exporter.operators.max_plugin_tools.flow_paint import (
     BCRY_OT_flow_paint_full,
+    _get_flow_layer,
 )
 
 
@@ -102,6 +103,41 @@ class MaxPluginToolsTests(unittest.TestCase):
 
         bpy.ops.bcry.assign_abnormal_group(group_type="1")
         self.assertTrue(obj.data.color_attributes.active_color.name == "Abnormals")
+
+    def test_flow_paint_layer_lookup_reuses_layers(self):
+        fresh = make_mesh("FlowLayerNew")
+        created = _get_flow_layer(fresh.data)
+        self.assertEqual(created.name, "Col")
+        self.assertEqual(created.domain, "CORNER")
+        self.assertEqual(created.data_type, "BYTE_COLOR")
+        self.assertEqual(fresh.data.color_attributes.active_color.name, created.name)
+
+        float_mesh = make_mesh("FlowLayerFloat").data
+        float_layer = float_mesh.color_attributes.new(
+            name="Col", type="FLOAT_COLOR", domain="CORNER"
+        )
+        reused = _get_flow_layer(float_mesh)
+        self.assertEqual(reused.name, float_layer.name)
+        self.assertEqual(reused.data_type, "FLOAT_COLOR")
+        self.assertEqual([item.name for item in float_mesh.color_attributes], ["Col"])
+
+        point_mesh = make_mesh("FlowLayerPoint").data
+        point_layer = point_mesh.color_attributes.new(
+            name="Col", type="BYTE_COLOR", domain="POINT"
+        )
+        first = _get_flow_layer(point_mesh)
+        second = _get_flow_layer(point_mesh)
+        self.assertEqual(first.name, "Col_CORNER")
+        self.assertEqual(first.domain, "CORNER")
+        self.assertEqual(first.name, second.name)
+        self.assertEqual(
+            [item.name for item in point_mesh.color_attributes],
+            ["Col", "Col_CORNER"],
+        )
+        self.assertEqual(point_mesh.color_attributes["Col"].domain, "POINT")
+        self.assertEqual(
+            point_mesh.color_attributes["Col"].data_type, point_layer.data_type
+        )
 
     def test_flow_paint_legacy_output_and_full_painting(self):
         obj = make_mesh("FlowPaint")
