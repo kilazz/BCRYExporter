@@ -39,6 +39,17 @@ FOREARM_TOKENS = ("forearm", "fore arm")
 UPPERARM_TOKENS = ("upperarm", "upper arm", "uparm", "up arm")
 
 
+def _is_unwanted_bone_name(name):
+    """Match CryTools nub / toe-helper / heel and already-commented bones."""
+    if name.startswith("_"):
+        return True
+    normalized = _normalize(name)
+    normalized = re.sub(r"\.[0-9]+$", "", normalized)
+    return (
+        "nub" in normalized or "toehelper" in normalized or normalized.endswith("heel")
+    )
+
+
 def _bone_side(normalized):
     for token in normalized.split():
         if token in ("l", "left"):
@@ -295,15 +306,7 @@ class BCRY_OT_comment_out_nub_bones(bpy.types.Operator):
         try:
             for bone in armature.data.edit_bones:
                 name = bone.name
-                normalized = _normalize(name)
-                match_name = re.sub(r"\.[0-9]+$", "", normalized)
-                if name.startswith("_"):
-                    continue
-                if not (
-                    "nub" in match_name
-                    or "toehelper" in match_name
-                    or match_name.endswith("heel")
-                ):
+                if name.startswith("_") or not _is_unwanted_bone_name(name):
                     continue
                 new_name = "_" + name
                 bone.name = new_name
@@ -337,11 +340,11 @@ class BCRY_OT_remove_unwanted_bones(bpy.types.Operator):
         if armature is None:
             self.report({"ERROR"}, "Select an armature.")
             return {"CANCELLED"}
-        unwanted = set()
-        for bone in armature.data.bones:
-            name = _normalize(bone.name)
-            if bone.name.startswith("_") or "nub" in name:
-                unwanted.add(bone.name)
+        unwanted = {
+            bone.name
+            for bone in armature.data.bones
+            if _is_unwanted_bone_name(bone.name)
+        }
         if not unwanted:
             self.report({"INFO"}, "No unwanted bones found.")
             return {"FINISHED"}
@@ -363,8 +366,12 @@ class BCRY_OT_remove_unwanted_bones(bpy.types.Operator):
                 bone = edit_bones.get(name)
                 if bone is None:
                     continue
+                child_matrices = []
                 for child in list(bone.children):
+                    child_matrices.append((child, child.matrix.copy()))
                     child.parent = bone.parent
+                for child, matrix in child_matrices:
+                    child.matrix = matrix
                 edit_bones.remove(bone)
             bpy.ops.object.mode_set(mode="OBJECT")
         finally:

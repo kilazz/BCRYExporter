@@ -12073,6 +12073,53 @@ class AuditFixTests(unittest.TestCase):
             {"R UpperArm", "Bip01 R UpperArm"},
         )
 
+    def test_d04_remove_unwanted_matching_and_child_rest_preservation(self):
+        armature = self._armature("Rig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        edit_bones = armature.data.edit_bones
+        unwanted = edit_bones.new("Bip01 R ToeHelper.001")
+        unwanted.head = (0.0, 0.0, 1.0)
+        unwanted.tail = (0.0, 1.0, 1.0)
+        heel = edit_bones.new("Bip01 L Heel")
+        heel.head = (2.0, 0.0, 0.0)
+        heel.tail = (2.0, 1.0, 0.0)
+        child = edit_bones.new("Bip01 L Toe")
+        child.head = (2.0, 0.0, 1.0)
+        child.tail = (2.0, 1.0, 1.0)
+        child.parent = heel
+        child_matrix = child.matrix.copy()
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        self.assertIn("FINISHED", bpy.ops.bcry.remove_unwanted_bones("EXEC_DEFAULT"))
+        self.assertNotIn("Bip01 R ToeHelper.001", armature.data.bones)
+        self.assertNotIn("Bip01 L Heel", armature.data.bones)
+        preserved = armature.data.bones["Bip01 L Toe"].matrix_local
+        for row in range(4):
+            for column in range(4):
+                self.assertAlmostEqual(
+                    preserved[row][column], child_matrix[row][column], places=5
+                )
+
+        bpy.ops.object.mode_set(mode="EDIT")
+        nub = armature.data.edit_bones.new("_Bip01 Nub")
+        nub.head = (4.0, 0.0, 0.0)
+        nub.tail = (4.0, 1.0, 0.0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        influenced_mesh = self._mesh("Weighted")
+        influenced_mesh.parent = armature
+        group = influenced_mesh.vertex_groups.new(name="_Bip01 Nub")
+        group.add(list(range(len(influenced_mesh.data.vertices))), 1.0, "REPLACE")
+        bpy.ops.object.select_all(action="DESELECT")
+        armature.select_set(True)
+        bpy.context.view_layer.objects.active = armature
+        with self.assertRaises(RuntimeError) as caught:
+            bpy.ops.bcry.remove_unwanted_bones("EXEC_DEFAULT")
+        self.assertIn("Refusing to silently drop influence", str(caught.exception))
+        self.assertIn("_Bip01 Nub", armature.data.bones)
+
     def test_d08_reparent_twist_preserves_rest_and_avoids_cycles(self):
         armature = self._armature("Rig")
         bpy.context.view_layer.objects.active = armature
