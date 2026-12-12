@@ -14360,6 +14360,28 @@ class AuditFixTests(unittest.TestCase):
         # The parent transform is not touched.
         self.assertEqual(parent.location, parent_location)
 
+    def test_b38_material_surface_type_from_mat_name(self):
+        from xml.dom.minidom import Document
+
+        from io_bcry_exporter.exporter import materials as mat_mod
+
+        def attrs_for(material_name):
+            doc = Document()
+            node = doc.createElement("Material")
+            mat = bpy.data.materials.new(material_name)
+            mat_mod.set_material_attributes(mat, material_name, node)
+            return node
+
+        # A `mat_`-prefixed BCRY name is written as the CryEngine surface type.
+        node = attrs_for("Hero__01__mat_concrete__physDefault")
+        self.assertEqual(node.getAttribute("Name"), "mat_concrete")
+        self.assertEqual(node.getAttribute("SurfaceType"), "mat_concrete")
+
+        # A plain name keeps the empty default surface type.
+        node = attrs_for("Hero__01__Body__physDefault")
+        self.assertEqual(node.getAttribute("Name"), "Body")
+        self.assertEqual(node.getAttribute("SurfaceType"), "")
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,

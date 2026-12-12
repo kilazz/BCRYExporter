@@ -500,7 +500,15 @@ def set_material_attributes(material, material_name, material_node):
         gen_tokens.append("%GLOSS_MAP")
     gen_tokens.append("%SUBSURFACE_SCATTERING")
     material_node.setAttribute("StringGenMask", "".join(gen_tokens))
-    material_node.setAttribute("SurfaceType", "")
+    # CryEngine surface types are named `mat_<name>` (see the shipped
+    # C3/EngineAssets materials). When the BCRY material name carries
+    # such a name, write it as the SurfaceType instead of leaving it
+    # empty; plain names keep the empty default.
+    surface_type = ""
+    parsed_name = get_material_name(material_name)
+    if parsed_name.startswith("mat_"):
+        surface_type = parsed_name
+    material_node.setAttribute("SurfaceType", surface_type)
     material_node.setAttribute("MatTemplate", "")
 
     emissive = None
