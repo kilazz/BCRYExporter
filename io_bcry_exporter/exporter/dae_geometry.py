@@ -75,7 +75,11 @@ def _batch_detected_bone_filter(bpy_module):
     """
     try:
         value = bpy_module.context.scene.get("bcry_batch_detected_bone")
-    except (AttributeError, TypeError, RuntimeError, ValueError):
+    except (AttributeError, TypeError, RuntimeError, ValueError) as error:
+        bcPrint(
+            f"Could not read batch-detected bone name: {error}",
+            "warning",
+        )
         return None
     if isinstance(value, str) and value.strip():
         return value.strip()

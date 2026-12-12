@@ -8988,6 +8988,182 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j52_dae_geometry_detected_bone_read_failure_is_logged(self):
+        from types import SimpleNamespace as _SN52
+
+        from io_bcry_exporter.exporter import dae_geometry as _dg52
+
+        class BadScene:
+            def get(self, _key):
+                raise RuntimeError("scene unavailable")
+
+        messages = []
+        original_print = _dg52.bcPrint
+        _dg52.bcPrint = lambda message, level="info": messages.append((message, level))
+        try:
+            value = _dg52._batch_detected_bone_filter(
+                _SN52(context=_SN52(scene=BadScene()))
+            )
+        finally:
+            _dg52.bcPrint = original_print
+        self.assertIsNone(value)
+        self.assertTrue(
+            any(
+                "batch-detected bone" in msg and level == "warning"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
+    def test_j53_material_parse_fallbacks_are_logged(self):
+        from io_bcry_exporter.exporter import materials as _mat53
+
+        messages = []
+        original_print = _mat53.bcPrint
+        _mat53.bcPrint = lambda message, level="info": messages.append((message, level))
+        try:
+            clamped = _mat53._clamp01("not-a-number")
+            self.assertEqual(clamped, 0.0)
+            self.assertFalse(_mat53.is_valid_image(object()))
+        finally:
+            _mat53.bcPrint = original_print
+        self.assertTrue(
+            any(
+                "not-a-number" in msg and level == "warning" for msg, level in messages
+            ),
+            messages,
+        )
+        self.assertTrue(
+            any("pixel data" in msg and level == "debug" for msg, level in messages),
+            messages,
+        )
+
+    def test_j54_validation_diffuse_failure_is_logged(self):
+        from types import SimpleNamespace as _SN54
+
+        from io_bcry_exporter.exporter import validation as _val54
+
+        material = _SN54(node_tree=object(), name="Enumerated__Plain")
+        messages = []
+        original_print = _val54.bcPrint
+        original_diffuse = _val54.get_diffuse_texture
+        original_physic = _val54.get_material_physic
+        _val54.bcPrint = lambda message, level="info": messages.append((message, level))
+
+        def _bad_diffuse(_material):
+            raise RuntimeError("node tree broken")
+
+        _val54.get_diffuse_texture = _bad_diffuse
+        _val54.get_material_physic = lambda _name: "physNone"
+        try:
+            issues = []
+            _val54._check_material_name(
+                _SN54(name="BadMesh"),
+                material,
+                "Enumerated__Plain",
+                0,
+                issues,
+            )
+        finally:
+            _val54.bcPrint = original_print
+            _val54.get_diffuse_texture = original_diffuse
+            _val54.get_material_physic = original_physic
+        self.assertTrue(
+            any("has no diffuse texture" in issue.message for issue in issues),
+            issues,
+        )
+        self.assertTrue(
+            any(
+                "Could not check diffuse texture" in msg and level == "debug"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
+    def test_j55_importer_parse_fallbacks_are_logged(self):
+        import io_bcry_exporter.importer.cryengine_import as _imp55
+
+        records = []
+
+        import logging as _logging55
+
+        class _Handler55(_logging55.Handler):
+            def emit(self, record):
+                records.append(record)
+
+        handler = _Handler55()
+        old_level = _imp55.LOGGER.level
+        _imp55.LOGGER.addHandler(handler)
+        _imp55.LOGGER.setLevel(10)
+        try:
+            values, valid = _imp55._parse_cdf_vector("a,b,c", 3, (0, 0, 0))
+            number = _imp55._parse_cdf_int("not-int", 7)
+        finally:
+            _imp55.LOGGER.removeHandler(handler)
+            _imp55.LOGGER.setLevel(old_level)
+        self.assertEqual(values, (0, 0, 0))
+        self.assertFalse(valid)
+        self.assertEqual(number, 7)
+        messages = [record.getMessage() for record in records]
+        self.assertTrue(any("Invalid CDF vector" in m for m in messages), messages)
+        self.assertTrue(any("Invalid CDF integer" in m for m in messages), messages)
+
+    def test_j56_bone_orientation_parse_failures_are_logged(self):
+        from types import SimpleNamespace as _SN56
+
+        import io_bcry_exporter.operators.bone_ops as _bone56
+
+        messages = []
+        original_print = _bone56.bcPrint
+        _bone56.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            armature = _SN56(
+                name="BadOrient",
+                get=lambda _key: "{not json",
+            )
+            _bone56._load_bone_orientations(armature)
+        finally:
+            _bone56.bcPrint = original_print
+        self.assertTrue(
+            any(
+                "bone orientations" in msg and level == "warning"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
+    def test_j57_armature_snapshot_failures_are_logged(self):
+        import io_bcry_exporter.utils.armature as _arm57
+
+        class BadStrip:
+            name = "BadStrip"
+            extrapolation = "CONSTANT"
+
+        bad_strip = BadStrip()
+
+        # Blend3D/RNA allows this setattr pattern on fake objects; direct
+        # property objects also work. Use a descriptor-free failing getter.
+        class _FailingValue:
+            def __get__(self, obj, objtype=None):
+                raise RuntimeError("value unreadable")
+
+            __set__ = object.__setattr__
+
+        BadStrip.blend_type = _FailingValue()
+        messages = []
+        original_print = _arm57.bcPrint
+        _arm57.bcPrint = lambda message, level="info": messages.append((message, level))
+        try:
+            _arm57._snapshot_nla_strip(bad_strip)
+        finally:
+            _arm57.bcPrint = original_print
+        self.assertTrue(
+            any("blend_type" in msg and level == "debug" for msg, level in messages),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)

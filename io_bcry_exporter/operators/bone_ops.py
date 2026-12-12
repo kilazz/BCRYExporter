@@ -1397,7 +1397,13 @@ def _load_bone_orientations(armature):
         return None
     try:
         data = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as parse_error:
+        bcPrint(
+            "Could not parse stored bone orientations on "
+            f"{getattr(armature, 'name', armature)!r}: {parse_error}; "
+            "ignoring them",
+            "warning",
+        )
         return None
     return data if isinstance(data, dict) else None
 
@@ -1556,7 +1562,12 @@ def _apply_orientations(armature, orientations, preserve_length=True):
             axis = Vector(data.get("axis", ()))
             length = float(data.get("length", 0.0))
             z_axis = Vector(data.get("z", ()))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as orient_error:
+            bcPrint(
+                "Could not parse stored orientation for bone "
+                f"{getattr(bone, 'name', bone)!r}: {orient_error}; skipping it",
+                "warning",
+            )
             continue
         current_length = (bone.tail - bone.head).length
         if preserve_length and current_length > 1e-5:

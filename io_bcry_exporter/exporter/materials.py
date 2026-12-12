@@ -471,7 +471,12 @@ def _socket_value(input_socket):
 def _clamp01(value):
     try:
         return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as error:
+        bcPrint(
+            f"Could not parse material value {value!r} as a number ({error}); "
+            "using 0.0",
+            "warning",
+        )
         return 0.0
 
 
@@ -550,7 +555,12 @@ def set_material_attributes(material, material_name, material_node):
         tint = sock("Specular Tint", (1.0, 1.0, 1.0))
         try:
             tint_rgb = _color3(tint, (1.0, 1.0, 1.0))
-        except TypeError:
+        except TypeError as tint_error:
+            bcPrint(
+                f"Could not read Specular Tint value {tint!r}: {tint_error}; "
+                "using white",
+                "warning",
+            )
             tint_rgb = (1.0, 1.0, 1.0)
         # Dielectrics use the IOR level; metals reflect in the base color.
         base = (diffuse.r, diffuse.g, diffuse.b)
@@ -564,7 +574,12 @@ def set_material_attributes(material, material_name, material_node):
         emission_color = sock("Emission Color", (0.0, 0.0, 0.0))
         try:
             er, eg, eb = _color3(emission_color, (0.0, 0.0, 0.0))
-        except TypeError:
+        except TypeError as emission_error:
+            bcPrint(
+                f"Could not read Emission Color value {emission_color!r}: "
+                f"{emission_error}; using black",
+                "warning",
+            )
             er = eg = eb = 0.0
         emitted = (
             er * emission_strength,
@@ -1058,7 +1073,12 @@ def is_valid_image(image):
     """
     try:
         return bool(image and image.has_data)
-    except (AttributeError, RuntimeError, ValueError, TypeError, OSError):
+    except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as error:
+        bcPrint(
+            f"Could not check image {getattr(image, 'name', image)!r} for pixel "
+            f"data: {error}; treating it as invalid",
+            "debug",
+        )
         return False
 
 

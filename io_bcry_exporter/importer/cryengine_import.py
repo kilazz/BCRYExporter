@@ -695,7 +695,12 @@ def _resolve_material_texture(reference, mtl_path, search_roots):
         # Fall back to a case-insensitive directory scan (Linux assets).
         try:
             entries = list(candidate.parent.iterdir())
-        except OSError:
+        except OSError as scan_error:
+            LOGGER.debug(
+                "Could not list texture directory '%s': %s",
+                candidate.parent,
+                scan_error,
+            )
             continue
         for entry in entries:
             if (
@@ -1348,7 +1353,13 @@ def _parse_cdf_vector(text, count, default):
         return tuple(default), False
     try:
         values = tuple(float(part) for part in text.split(","))
-    except ValueError:
+    except ValueError as parse_error:
+        LOGGER.warning(
+            "Invalid CDF vector %r (%s); using default %r",
+            text,
+            parse_error,
+            tuple(default),
+        )
         return tuple(default), False
     if len(values) < count or not all(math.isfinite(value) for value in values[:count]):
         return tuple(default), False
@@ -1360,7 +1371,13 @@ def _parse_cdf_int(text, default=0):
         return default
     try:
         return int(text, 0)
-    except ValueError:
+    except ValueError as parse_error:
+        LOGGER.warning(
+            "Invalid CDF integer %r (%s); using default %r",
+            text,
+            parse_error,
+            default,
+        )
         return default
 
 
@@ -1884,7 +1901,12 @@ def _apply_vertex_normals(mesh_data, source_normals):
     for value in source_normals:
         try:
             normal = Vector(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as normal_error:
+            LOGGER.warning(
+                "Skipping source normals: invalid normal %r (%s)",
+                value,
+                normal_error,
+            )
             return
         if not all(math.isfinite(component) for component in normal):
             return

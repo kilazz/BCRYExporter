@@ -42,11 +42,22 @@ EXPORT_FIELDS = (
 )
 
 
+def _write_stderr(text):
+    """Write one line to standard error; never raise."""
+    import sys
+
+    try:
+        sys.stderr.write(text)
+    except Exception:  # noqa: BLE001,S110 - logging must not break export
+        pass
+
+
 def _warn(message):
     """Log a metadata warning; logger import stays lazy for standalone use."""
     try:
         from ..core.logger import bcPrint
-    except Exception:  # noqa: BLE001 - metadata must never break export
+    except Exception as exc:  # noqa: BLE001 - metadata must never break export
+        _write_stderr(f"WARNING: Could not log metadata warning ({message}): {exc}\n")
         return
     bcPrint(message, "warning")
 
@@ -91,14 +102,16 @@ def read_metadata(collection):
     """
     try:
         raw = collection.get(KEY) if hasattr(collection, "get") else collection[KEY]
-    except (KeyError, TypeError):
+    except (KeyError, TypeError) as exc:
+        _warn(f"Could not read export metadata from {collection!r}: {exc}")
         return None
     if raw is None:
         return None
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except ValueError:
+        except ValueError as exc:
+            _warn(f"Could not parse export metadata from {collection!r}: {exc}")
             return None
     if not isinstance(raw, dict):
         return None

@@ -556,13 +556,28 @@ def _snapshot_nla_strip(strip):
         "select",
     }
     for property_name in property_names:
-        if not hasattr(strip, property_name):
+        try:
+            if not hasattr(strip, property_name):
+                continue
+        except (AttributeError, RuntimeError, TypeError, ValueError) as error:
+            bcPrint(
+                "Could not snapshot NLA strip property "
+                f"{property_name!r} of strip {getattr(strip, 'name', strip)!r}: "
+                f"{error}; skipping it",
+                "debug",
+            )
             continue
         try:
             saved_properties[property_name] = _copy_animation_value(
                 getattr(strip, property_name)
             )
-        except (AttributeError, RuntimeError, TypeError, ValueError):
+        except (AttributeError, RuntimeError, TypeError, ValueError) as error:
+            bcPrint(
+                "Could not snapshot NLA strip property "
+                f"{property_name!r} of strip {getattr(strip, 'name', strip)!r}: "
+                f"{error}; skipping it",
+                "debug",
+            )
             continue
     return {"name": strip.name, "properties": saved_properties}
 
@@ -592,7 +607,14 @@ def _snapshot_constraint(constraint):
             continue
         try:
             value = getattr(constraint, prop.identifier)
-        except (AttributeError, RuntimeError, TypeError, ValueError):
+        except (AttributeError, RuntimeError, TypeError, ValueError) as error:
+            bcPrint(
+                "Could not snapshot constraint property "
+                f"{prop.identifier!r} of constraint "
+                f"{getattr(constraint, 'name', constraint)!r}: {error}; "
+                "skipping it",
+                "debug",
+            )
             continue
         if prop.type in {
             "BOOLEAN",

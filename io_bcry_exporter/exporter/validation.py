@@ -434,7 +434,12 @@ def _check_material_name(obj, material, material_name, index, issues):
     ):
         try:
             diffuse = get_diffuse_texture(material)
-        except Exception:  # noqa: BLE001 - validation must never raise
+        except Exception as error:  # noqa: BLE001 - validation must never raise
+            bcPrint(
+                f"Could not check diffuse texture for material {material_name!r} "
+                f"on {obj.name!r}: {type(error).__name__}: {error}",
+                "debug",
+            )
             diffuse = None
         if diffuse is None:
             issues.append(
