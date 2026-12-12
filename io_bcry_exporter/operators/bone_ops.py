@@ -643,19 +643,29 @@ class BCRY_OT_add_primitive_mesh(bpy.types.Operator):
         col.separator()
 
     def invoke(self, context, event):
-        armature = context.active_object
+        armature = context.active_object if context is not None else None
         if not armature or armature.type != "ARMATURE":
             self.report({"ERROR"}, "Please select an armature object!")
             return {"CANCELLED"}
         root_bone = utils.get_root_bone(armature)
+        if root_bone is None:
+            self.report({"ERROR"}, "Armature has no root bone.")
+            return {"CANCELLED"}
         self.root_bone = root_bone.name
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
-        armature = context.active_object
+        armature = context.active_object if context is not None else None
         if not armature or armature.type != "ARMATURE":
             self.report({"ERROR"}, "Please select an armature object!")
-            return {"FINISHED"}
+            return {"CANCELLED"}
+        root_bone = getattr(self, "root_bone", None)
+        if not isinstance(root_bone, str) or not root_bone.strip():
+            self.report({"ERROR"}, "Root bone name must be a non-empty string.")
+            return {"CANCELLED"}
+        if armature.pose.bones.find(root_bone.strip()) == -1:
+            self.report({"ERROR"}, f"Root bone {root_bone!r} not found.")
+            return {"CANCELLED"}
 
         x = context.view_layer.layer_collection
         context.view_layer.active_layer_collection = x

@@ -9364,6 +9364,38 @@ class AuditFixTests(unittest.TestCase):
                         any("EXPORTED:" in message for _, message in operator.reports)
                     )
 
+    def test_b36_add_primitive_mesh_invalid_invocations_are_cancelled(self):
+        from io_bcry_exporter.operators import bone_ops
+
+        class FakeOperator:
+            root_bone = "Root"
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        for context in (None, SimpleNamespace(active_object=None)):
+            with self.subTest(context=context):
+                operator = FakeOperator()
+                output = bone_ops.BCRY_OT_add_primitive_mesh.execute(operator, context)
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+                self.assertTrue(
+                    any(level == {"ERROR"} for level, _ in operator.reports)
+                )
+
+        armature = self._armature("PrimitiveRig")
+        context = SimpleNamespace(active_object=armature)
+        for root_bone in (None, "", "MissingRoot"):
+            with self.subTest(root_bone=root_bone):
+                operator = FakeOperator()
+                operator.root_bone = root_bone
+                output = bone_ops.BCRY_OT_add_primitive_mesh.execute(operator, context)
+                self.assertEqual(output, {"CANCELLED"})
+                self.assertNotIn("FINISHED", output)
+
     def test_e06_output_mkdir_and_open_cancel(self):
         import tempfile
 
