@@ -796,8 +796,15 @@ def _evaluated_mesh_findings(obj, threshold, max_pairs):
         finally:
             if evaluated_mesh is not None:
                 evaluated.to_mesh_clear()
-    except (AttributeError, RuntimeError, ValueError, TypeError):
-        return []
+    except (AttributeError, RuntimeError, ValueError, TypeError) as error:
+        return [
+            ValidationIssue(
+                "Geometry",
+                obj.name,
+                f"evaluated mesh could not be checked: {type(error).__name__}: {error}",
+                blocking=True,
+            )
+        ]
 
 
 def _check_close_vertices(obj, threshold, max_pairs, issues):

@@ -8442,6 +8442,20 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(str(original), "original failure")
         self.assertTrue(not hasattr(original, "__notes__") or not original.__notes__)
 
+    def test_j36_evaluated_mesh_failure_reports_blocking_issue(self):
+        from io_bcry_exporter.exporter import validation
+
+        class FailingObject:
+            name = "EvaluatedFail"
+
+            def evaluated_get(self, depsgraph):
+                raise RuntimeError("depsgraph unavailable")
+
+        findings = validation._evaluated_mesh_findings(FailingObject(), 0.01, 8)
+        self.assertEqual(len(findings), 1)
+        self.assertTrue(findings[0].blocking)
+        self.assertIn("depsgraph unavailable", findings[0].message)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
