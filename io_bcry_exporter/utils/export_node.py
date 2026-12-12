@@ -878,7 +878,10 @@ def generate_cdf_contents(
 
     skin_by_stem = {}
     for skin_path in skin_files or ():
-        stem = os.path.splitext(os.path.basename(str(skin_path)))[0]
+        # A Windows path must split on backslashes even on Linux, where
+        # os.path.basename only knows "/" (CI runners are Linux).
+        normalized = str(skin_path).replace("\\", "/")
+        stem = os.path.splitext(normalized.rsplit("/", 1)[-1])[0]
         skin_by_stem.setdefault(stem, skin_path)
 
     # The attachment name of an imported skin usually matches its
