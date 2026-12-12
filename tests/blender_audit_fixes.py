@@ -8538,6 +8538,53 @@ class AuditFixTests(unittest.TestCase):
                     any(level == {"ERROR"} for level, _ in operator.reports)
                 )
 
+    def test_b41_failed_export_cleanup_matches_generated_names_case_insensitively(self):
+        import tempfile
+
+        from io_bcry_exporter.engine.compiler import _DAEConverter
+
+        injected = RuntimeError("injected generated outputs")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "X.dae"
+            output.write_bytes(b"original")
+            generated_names = [
+                "x.cgf",
+                "x.cgf.cryasset",
+                "x.cryasset",
+                "x.anm",
+                "x.caf",
+                "x.mtl",
+                "x.lyr",
+                "x.rcdone",
+                "x.log",
+                "x.tif",
+                "x.dds",
+            ]
+            unrelated_names = ["Y.cgf", "X2.cgf", "X_extra.cgf.other"]
+            converter = _DAEConverter.__new__(_DAEConverter)
+            converter._DAEConverter__config = SimpleNamespace(make_layer=False)
+            converter._DAEConverter__filepath = str(output)
+            converter._DAEConverter__dae_path = str(output)
+
+            def fail_with_generated_outputs():
+                for name in generated_names + unrelated_names:
+                    (Path(temp_dir) / name).write_bytes(b"generated")
+                raise injected
+
+            with (
+                mock.patch.object(
+                    converter, "_run", side_effect=fail_with_generated_outputs
+                ),
+                self.assertRaises(RuntimeError) as caught,
+            ):
+                converter()
+            self.assertIs(caught.exception, injected)
+            for name in generated_names:
+                self.assertFalse((Path(temp_dir) / name).exists(), name)
+            for name in unrelated_names:
+                self.assertTrue((Path(temp_dir) / name).exists(), name)
+            self.assertEqual(output.read_bytes(), b"original")
+
     def test_b26_animation_visual_scene_is_not_nested(self):
         from io_bcry_exporter.exporter.dae_animation import CrytekDaeAnimationExporter
 

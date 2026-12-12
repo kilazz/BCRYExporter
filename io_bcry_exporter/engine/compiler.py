@@ -328,8 +328,11 @@ class _DAEConverter:
                 entry_stem, extension = os.path.splitext(entry)
                 if extension.casefold() not in generated_extensions:
                     continue
-                if entry_stem != output_stem and not entry.startswith(
-                    output_stem + "."
+                entry_stem_folded = entry_stem.casefold()
+                output_stem_folded = output_stem.casefold()
+                if (
+                    entry_stem_folded != output_stem_folded
+                    and not entry.casefold().startswith(output_stem_folded + ".")
                 ):
                     continue
                 entry_path = os.path.join(output_directory, entry)
