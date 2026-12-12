@@ -154,12 +154,23 @@ def get_filename(path):
 
 
 def trim_path_to(path, trim_to):
-    """Trim everything before the first matching component."""
+    """Trim everything before the first matching component.
+
+    Matching is case-insensitive because CryEngine asset paths are treated
+    case-insensitively by the Windows RC and by Wine drive mappings. A
+    multi-component ``trim_to`` matches a contiguous sequence of components.
+    """
     path_normalized = normalize_path(path)
     if not isinstance(trim_to, str) or not trim_to:
         raise ValueError("trim_to must be a non-empty string.")
     components = path_normalized.split("/")
-    if trim_to in components:
-        return build_path(*components[components.index(trim_to) :])
+    needle = [part for part in normalize_path(trim_to).split("/") if part]
+    if not needle:
+        raise ValueError("trim_to must be a non-empty string.")
+    needle_folded = [part.casefold() for part in needle]
+    components_folded = [part.casefold() for part in components]
+    for index in range(len(components) - len(needle_folded) + 1):
+        if components_folded[index : index + len(needle_folded)] == needle_folded:
+            return build_path(*components[index:])
     # Keep the path unchanged when there is nothing to trim.
     return path_normalized

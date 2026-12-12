@@ -9924,6 +9924,16 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(
             paths.trim_path_to("root/char/tex/a.tif", "char"), "char/tex/a.tif"
         )
+        self.assertEqual(
+            paths.trim_path_to("root/Char/tex/A.tif", "char"), "Char/tex/A.tif"
+        )
+        self.assertEqual(
+            paths.trim_path_to("root/Char/tex/A.tif", "CHAR/TEX"), "Char/tex/A.tif"
+        )
+        self.assertEqual(
+            paths.trim_path_to("root/Char/tex/A.tif", "nope"),
+            "root/Char/tex/A.tif",
+        )
         self.assertEqual(paths.get_filename("root\\char\\Hero.tif"), "Hero")
 
         with tempfile.TemporaryDirectory() as temp_dir:
