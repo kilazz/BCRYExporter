@@ -114,6 +114,7 @@ class MaxPluginToolsTests(unittest.TestCase):
             brush_strength=1.0,
             falloff="CONSTANT",
             legacy_mode=True,
+            tangents_ready=True,
         )
         hit = mesh.vertices[0].co.copy()
         direction = mesh.vertices[1].co - mesh.vertices[0].co
