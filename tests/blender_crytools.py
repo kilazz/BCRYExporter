@@ -361,6 +361,83 @@ class CryToolsTests(unittest.TestCase):
                 self.assertEqual(key_vertex.co, original)
         self.assertEqual(getattr(injected, "__notes__", []), [])
 
+    def test_mirror_morphs_in_place_exception_restores_partial_changes(self):
+        from unittest import mock
+
+        from io_bcry_exporter.operators import morph_ops
+
+        base = self._mesh()
+        base.shape_key_add(name="Basis", from_mix=False)
+        source_key = base.shape_key_add(name="Smile", from_mix=False)
+        source_point = source_key.data[0].co.copy()
+        source_point.x += 0.1
+        source_key.data[0].co = source_point
+        original_keys = [
+            (key.name, [vertex.co.copy() for vertex in key.data])
+            for key in base.data.shape_keys.key_blocks
+        ]
+        injected = RuntimeError("injected in-place mirror failure")
+
+        class VertexProxy:
+            def __init__(self, real_vertex, index):
+                self.real_vertex = real_vertex
+                self.index = index
+
+            @property
+            def co(self):
+                return self.real_vertex.co
+
+            @co.setter
+            def co(self, value):
+                self.real_vertex.co = value
+                if self.index == 0:
+                    raise injected
+
+        class KeyDataProxy:
+            def __init__(self, real_data):
+                self.real_data = real_data
+
+            def __getitem__(self, index):
+                return VertexProxy(self.real_data[index], index)
+
+            def __len__(self):
+                return len(self.real_data)
+
+        class KeyProxy:
+            def __init__(self, real_key):
+                self.real_key = real_key
+                self.name = real_key.name
+
+            @property
+            def data(self):
+                return KeyDataProxy(self.real_key.data)
+
+        class FakeOperator:
+            axis = "X"
+            direction = "R_TO_L"
+            morph_filter = ""
+            create_new = False
+
+            def report(self, level, message):
+                pass
+
+        with mock.patch.object(
+            morph_ops, "_key_blocks", return_value=[KeyProxy(source_key)]
+        ):
+            output = morph_ops.BCRY_OT_mirror_morphs.execute(
+                FakeOperator(), SimpleNamespace(active_object=base)
+            )
+
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        current_keys = base.data.shape_keys.key_blocks
+        for key_name, original_coordinates in original_keys:
+            key = current_keys.get(key_name)
+            self.assertIsNotNone(key)
+            for key_vertex, original in zip(key.data, original_coordinates):
+                self.assertEqual(key_vertex.co, original)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_pose_morph_shape(self):
         mesh = self._mesh()
         armature = self._armature(("Root",))
