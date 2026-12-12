@@ -8655,6 +8655,56 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(mesh_node.getElementsByTagName("vcount"), [])
         self.assertIn("COLOR", {input_.getAttribute("semantic") for input_ in inputs})
 
+    def test_e06_keyboard_interrupt_and_system_exit_propagate(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = True
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def report(self, level, message):
+                pass
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            (source / "X.blend").write_bytes(b"")
+            for exception_type in (KeyboardInterrupt, SystemExit):
+                with self.subTest(exception_type=exception_type.__name__):
+                    operator = FakeOperator()
+                    operator.source_dir = str(source)
+                    injected = exception_type()
+                    open_mainfile = mock.Mock(side_effect=injected)
+                    with (
+                        mock.patch.object(
+                            batch_ops,
+                            "bpy",
+                            SimpleNamespace(
+                                ops=SimpleNamespace(
+                                    wm=SimpleNamespace(open_mainfile=open_mainfile)
+                                ),
+                                data=SimpleNamespace(is_dirty=False, filepath=""),
+                                context=bpy.context,
+                            ),
+                        ),
+                        self.assertRaises(exception_type) as caught,
+                    ):
+                        batch_ops.BCRY_OT_batch_export.execute(operator, bpy.context)
+                    self.assertIs(caught.exception, injected)
+
     def test_b26_animation_visual_scene_is_not_nested(self):
         from io_bcry_exporter.exporter.dae_animation import CrytekDaeAnimationExporter
 
