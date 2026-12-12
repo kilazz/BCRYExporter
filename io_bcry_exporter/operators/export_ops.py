@@ -690,6 +690,11 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug", True)
         try:
+            target_profile = getattr(self, "target_profile", "cryengine")
+            if target_profile not in GAME_PROFILES:
+                return _report_operator_cancelled(
+                    self, f"Unknown target game profile: {target_profile!r}"
+                )
             if _run_export_check(self):
                 return {"CANCELLED"}
             if not self.disable_rc and not Configuration.configured():
@@ -722,6 +727,7 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
             Configuration.save_dae = self.save_dae
             Configuration.save_tiffs = self.save_tiffs
             Configuration.run_in_profiler = self.run_in_profiler
+            Configuration.target_profile = target_profile
             Configuration.save()
 
             config = BCRY_OT_export.Config(config=self)
@@ -782,6 +788,12 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
         self.save_dae = Configuration.save_dae
         self.save_tiffs = Configuration.save_tiffs
         self.run_in_profiler = Configuration.run_in_profiler
+        saved_target_profile = getattr(Configuration, "target_profile", "cryengine")
+        self.target_profile = (
+            saved_target_profile
+            if saved_target_profile in GAME_PROFILES
+            else "cryengine"
+        )
 
         return ExportHelper.invoke(self, context, event)
 

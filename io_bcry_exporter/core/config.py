@@ -87,6 +87,7 @@ class __Configuration:
         "SAVE_DAE": False,
         "SAVE_TIFFS": False,
         "RUN_IN_PROFILER": False,
+        "TARGET_PROFILE": "cryengine",
     }
 
     def __init__(self):

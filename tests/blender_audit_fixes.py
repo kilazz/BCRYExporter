@@ -11126,6 +11126,83 @@ class AuditFixTests(unittest.TestCase):
                 self.assertEqual(loaded["GAME_DIR"], "")
                 self.assertFalse(empty_path.exists())
 
+    def test_target_profile_saved_restored_and_invoke(self):
+        from io_bcry_exporter.core.config import Configuration
+        from io_bcry_exporter.exporter.export_metadata import stamp_exports
+        from io_bcry_exporter.operators import export_ops
+
+        original_target_profile = Configuration.target_profile
+        try:
+            export_node = bpy.data.collections.new("TargetProfile.cgf")
+            stamp_exports(
+                [export_node],
+                SimpleNamespace(target_profile="crysis2_ce3"),
+            )
+            Configuration.target_profile = "cryengine"
+
+            restored_reports = []
+
+            class RestoreOperator:
+                def report(self, level, message):
+                    restored_reports.append((level, message))
+
+            with (
+                mock.patch.object(
+                    export_ops.utils, "get_export_nodes", return_value=[export_node]
+                ),
+                mock.patch.object(export_ops.Configuration, "save", return_value=True),
+            ):
+                output = export_ops.BCRY_OT_restore_last_export_settings.execute(
+                    RestoreOperator(), bpy.context
+                )
+            self.assertEqual(output, {"FINISHED"})
+            self.assertEqual(Configuration.target_profile, "crysis2_ce3")
+
+            operator = SimpleNamespace(
+                disable_rc=True,
+                export_selected_nodes=False,
+                target_profile="cryengine",
+                apply_modifiers=True,
+                export_check=True,
+                merge_all_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                generate_materials=False,
+                include_material_textures=False,
+                convert_textures=False,
+                make_chrparams=False,
+                make_cdf=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                save_dae=False,
+                save_tiffs=False,
+                run_in_profiler=False,
+            )
+            with (
+                mock.patch.object(
+                    export_ops.Configuration, "configured", return_value=True
+                ),
+                mock.patch.object(
+                    export_ops.utils, "get_export_nodes", return_value=[export_node]
+                ),
+                mock.patch.object(
+                    export_ops.ExportHelper,
+                    "invoke",
+                    return_value={"FINISHED"},
+                ),
+            ):
+                output = export_ops.BCRY_OT_export.invoke(operator, bpy.context, None)
+            self.assertEqual(output, {"FINISHED"})
+            self.assertEqual(operator.target_profile, "crysis2_ce3")
+        finally:
+            Configuration.target_profile = original_target_profile
+            if export_node.name in bpy.data.collections:
+                bpy.data.collections.remove(export_node)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
