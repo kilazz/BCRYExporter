@@ -80,8 +80,24 @@ class RCInstance:
                 try:
                     if is_normal_map:
                         self._invert_green_channel_safe(temporary_image)
-                    temporary_image.filepath_raw = temp_tiff_path
+                    # A FILE-source copy loses its pixels (and reverts to the
+                    # default TARGA format) when `filepath_raw` is assigned
+                    # before saving in Blender 5. Rebuild the pixels on a
+                    # GENERATED copy instead, which keeps them.
+                    if not temporary_image.pixels:
+                        width, height = temporary_image.size
+                        rebuilt = bpy.data.images.new(
+                            f"{image.name}_bcry_tif",
+                            width,
+                            height,
+                            alpha=True,
+                            float_buffer=True,
+                        )
+                        rebuilt.pixels.foreach_set(image.pixels.foreach_get())
+                        bpy.data.images.remove(temporary_image)
+                        temporary_image = rebuilt
                     temporary_image.file_format = "TIFF"
+                    temporary_image.filepath_raw = temp_tiff_path
                     temporary_image.save()
                 finally:
                     bpy.data.images.remove(temporary_image)

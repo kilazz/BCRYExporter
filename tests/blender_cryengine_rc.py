@@ -626,6 +626,54 @@ class CryEngineRCTests(unittest.TestCase):
             bpy.data.objects.remove(mesh_object, do_unlink=True)
 
     @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_convert_tif_produces_dds_with_real_rc(self):
+        from io_bcry_exporter.engine.compiler import RCInstance
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+
+            # A generated image with real pixels: it carries its pixels
+            # (a bare load() copy may be dataless until reloaded) and a
+            # PNG path, so convert_tif saves a temp TIFF for the RC.
+            png_path = root / "albedo.png"
+            image = bpy.data.images.new("rc_tif_test_albedo.png", 4, 4, alpha=True)
+            image.pixels[:] = [0.8, 0.4, 0.2, 1.0] * 16
+            image.filepath_raw = str(png_path)
+            image.file_format = "PNG"
+            try:
+                image.save()
+                self.assertTrue(png_path.is_file())
+                config = SimpleNamespace(texture_rc_path=str(RC_PATH), save_tiffs=False)
+                RCInstance(config).convert_tif([image])
+                dds_path = root / "albedo.dds"
+                self.assertTrue(dds_path.is_file())
+                dds_bytes = dds_path.read_bytes()
+                self.assertGreater(len(dds_bytes), 0)
+                self.assertEqual(dds_bytes[:4], b"DDS ")
+
+                # A ready-made TIF goes to the RC directly (passthrough).
+                tif_path = root / "direct.tif"
+                direct_source = bpy.data.images.new("direct.tif", 4, 4, alpha=True)
+                direct_source.pixels[:] = [0.2, 0.4, 0.8, 1.0] * 16
+                direct_source.filepath_raw = str(tif_path)
+                direct_source.file_format = "TIFF"
+                try:
+                    direct_source.save()
+                    self.assertTrue(tif_path.is_file())
+                    direct = bpy.data.images.load(str(tif_path))
+                    try:
+                        RCInstance(config).convert_tif([direct])
+                    finally:
+                        bpy.data.images.remove(direct)
+                    direct_dds = root / "direct.dds"
+                    self.assertTrue(direct_dds.is_file())
+                    self.assertGreater(direct_dds.stat().st_size, 0)
+                finally:
+                    bpy.data.images.remove(direct_source)
+            finally:
+                bpy.data.images.remove(image)
+
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
     def test_icaf_node_compiles_to_intermediate_caf(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
