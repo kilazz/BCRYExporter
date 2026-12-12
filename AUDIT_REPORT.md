@@ -8,7 +8,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 Counts after the latest audit pass: **66** `[x]`, **117** `[~]`, **0** `[ ]`, **5** `[!]`, **0** `[-]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (22 tests), and the Blender 5.2 headless suites in `tests/` (the audit suite runs 246 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
+Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (22 tests), and the Blender 5.2 headless suites in `tests/` (the audit suite runs 247 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 

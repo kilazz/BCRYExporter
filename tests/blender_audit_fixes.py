@@ -11169,6 +11169,33 @@ class AuditFixTests(unittest.TestCase):
             if export_node.name in bpy.data.collections:
                 bpy.data.collections.remove(export_node)
 
+    def test_export_check_uses_saved_target_profile_without_override(self):
+        from io_bcry_exporter.core.config import Configuration
+        from io_bcry_exporter.operators import export_ops
+
+        original_target_profile = Configuration.target_profile
+        try:
+            Configuration.target_profile = "crysis2_ce3"
+            captured = {}
+
+            def fake_validate_scene(**kwargs):
+                captured.update(kwargs)
+                return []
+
+            operator = SimpleNamespace(
+                export_check=True,
+                export_selected_nodes=False,
+            )
+            with mock.patch(
+                "io_bcry_exporter.exporter.validation.validate_scene",
+                side_effect=fake_validate_scene,
+            ):
+                output = export_ops._run_export_check(operator)
+            self.assertFalse(output)
+            self.assertEqual(captured["target_profile"], "crysis2_ce3")
+        finally:
+            Configuration.target_profile = original_target_profile
+
     def test_target_profile_saved_restored_and_invoke(self):
         from io_bcry_exporter.core.config import Configuration
         from io_bcry_exporter.exporter.export_metadata import stamp_exports

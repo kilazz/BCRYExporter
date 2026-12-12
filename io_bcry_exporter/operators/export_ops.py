@@ -81,9 +81,12 @@ def _run_export_check(operator):
 
     from ..exporter.validation import blocking_issues, validate_scene
 
+    target_profile = getattr(operator, "target_profile", None) or getattr(
+        Configuration, "target_profile", None
+    )
     issues = validate_scene(
         selected_only=getattr(operator, "export_selected_nodes", False),
-        target_profile=getattr(operator, "target_profile", None),
+        target_profile=target_profile,
     )
     for issue in issues:
         bcPrint(issue.format(), "error" if issue.blocking else "warning")
