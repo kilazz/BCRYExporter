@@ -11932,6 +11932,93 @@ class AuditFixTests(unittest.TestCase):
         self.assertIsNone(other.data.bones.get("RigRoot"))
         self.assertEqual(other.mode, "OBJECT")
 
+    def test_d12_add_root_bone_rejects_bad_params_without_mutation(self):
+        armature = self._armature("BadRootRig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        hip = armature.data.edit_bones["Root"]
+        hip.name = "Hips"
+        bpy.ops.object.mode_set(mode="OBJECT")
+        before = set(armature.data.bones.keys())
+
+        for kwargs in (
+            {"root_name": "  ", "hips_bone": "Hips"},
+            {"root_name": "RigRoot", "hips_bone": "   "},
+            {"root_name": "RigRoot", "hips_bone": "RigRoot"},
+            {"root_name": "RigRoot", "hips_bone": "Hips", "bone_length": 0.0},
+            {"root_name": "RigRoot", "hips_bone": "Hips", "bone_length": -1.0},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.bcry.add_root_bone("EXEC_DEFAULT", **kwargs)
+                self.assertEqual(set(armature.data.bones.keys()), before)
+                self.assertEqual(armature.mode, "OBJECT")
+
+    def test_d13_add_locator_rejects_bad_params_without_mutation(self):
+        armature = self._armature("BadLocRig")
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        root = armature.data.edit_bones["Root"]
+        hips = armature.data.edit_bones.new("Hips")
+        hips.head = (0.0, 0.5, 0.0)
+        hips.tail = (0.0, 1.0, 0.0)
+        hips.parent = root
+        bpy.ops.object.mode_set(mode="OBJECT")
+        before = set(armature.data.bones.keys())
+
+        for kwargs in (
+            {"root_bone": "  ", "movement_bone": "Hips"},
+            {"root_bone": "Root", "movement_bone": "   "},
+            {"root_bone": "Root", "movement_bone": "Root"},
+            {
+                "root_bone": "Root",
+                "movement_bone": "Hips",
+                "x_axis": False,
+                "y_axis": False,
+                "z_axis": False,
+            },
+            {"root_bone": "Root", "movement_bone": "Hips", "bone_length": 0.0},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.bcry.add_locator_locomotion("EXEC_DEFAULT", **kwargs)
+                self.assertEqual(set(armature.data.bones.keys()), before)
+                self.assertEqual(armature.mode, "OBJECT")
+
+    def test_d13_add_locator_preserves_hips_world_transform(self):
+        armature = self._armature("LocWorldRig")
+        armature.location = (1.0, 2.0, 3.0)
+        bpy.context.view_layer.objects.active = armature
+        armature.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        root = armature.data.edit_bones["Root"]
+        hips = armature.data.edit_bones.new("Hips")
+        hips.head = (0.0, 0.5, 0.0)
+        hips.tail = (0.0, 1.0, 0.0)
+        hips.parent = root
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.context.view_layer.update()
+        hips_before = armature.data.bones["Hips"].matrix_local.copy()
+
+        result = bpy.ops.bcry.add_locator_locomotion(
+            "EXEC_DEFAULT",
+            forward_direction="y",
+            bone_length=0.5,
+            root_bone="Root",
+            movement_bone="Hips",
+            y_axis=True,
+        )
+        self.assertIn("FINISHED", result)
+        self.assertEqual(armature.mode, "OBJECT")
+        hips_after = armature.data.bones["Hips"].matrix_local
+        for row in range(4):
+            for col in range(4):
+                self.assertAlmostEqual(
+                    hips_after[row][col], hips_before[row][col], places=5
+                )
+
     def test_d11_apply_animation_scale_rejects_output_name_collision(self):
         for stale in list(bpy.data.actions):
             if stale.name.startswith("Walk"):

@@ -348,68 +348,79 @@ class BCRY_OT_add_root_bone(bpy.types.Operator):
         if armature.type != "ARMATURE":
             self.report({"ERROR"}, "Please select an armature object!")
             return {"CANCELLED"}
-        if armature.pose.bones.find(self.root_name) != -1:
-            self.report({"ERROR"}, f"Root bone {self.root_name!r} already exists.")
+        root_name = self.root_name.strip()
+        hips_bone = self.hips_bone.strip()
+        if not root_name:
+            self.report({"ERROR"}, "Root bone name is empty.")
             return {"CANCELLED"}
-        if self.hips_bone not in armature.data.bones:
-            self.report({"ERROR"}, f"Hips bone {self.hips_bone!r} was not found.")
+        if not hips_bone:
+            self.report({"ERROR"}, "Hips bone name is empty.")
             return {"CANCELLED"}
-        if self.hips_bone == self.root_name:
+        if hips_bone == root_name:
             self.report({"ERROR"}, "The root bone and hips bone names must differ.")
+            return {"CANCELLED"}
+        if armature.pose.bones.find(root_name) != -1:
+            self.report({"ERROR"}, f"Root bone {root_name!r} already exists.")
+            return {"CANCELLED"}
+        if hips_bone not in armature.data.bones:
+            self.report({"ERROR"}, f"Hips bone {hips_bone!r} was not found.")
+            return {"CANCELLED"}
+        if not math.isfinite(float(self.bone_length)) or float(self.bone_length) <= 0:
+            self.report({"ERROR"}, "Bone length must be finite and positive.")
             return {"CANCELLED"}
 
         original_mode = armature.mode
         bpy.ops.object.mode_set(mode="EDIT")
 
-        bpy.ops.armature.select_all(action="DESELECT")
-        bpy.ops.armature.bone_primitive_add(name=self.root_name)
-        root_bone = armature.data.edit_bones[self.root_name]
-        root_bone.select = True
-        root_bone.select_head = True
-        root_bone.select_tail = True
+        try:
+            bpy.ops.armature.select_all(action="DESELECT")
+            bpy.ops.armature.bone_primitive_add(name=root_name)
+            root_bone = armature.data.edit_bones[root_name]
+            root_bone.select = True
+            root_bone.select_head = True
+            root_bone.select_tail = True
 
-        rootCollectionIndex = -1
-        rootCollectionName = "bcry_root"
-        for index in range(len(root_bone.collections)):
-            collectionName = armature.data.collections_all[index].name
-            bpy.ops.armature.collection_unassign_named(
-                name=collectionName, bone_name=root_bone.name
-            )
-            if collectionName == rootCollectionName:
-                rootCollectionIndex = index
-        if rootCollectionIndex == -1:
-            bpy.ops.armature.assign_to_collection(
-                collection_index=-1, new_collection_name=rootCollectionName
-            )
-        else:
-            bpy.ops.armature.assign_to_collection(rootCollectionIndex)
-        armature.data.collections_all[rootCollectionName].is_visible = True
+            root_collection_index = -1
+            root_collection_name = "bcry_root"
+            for index in range(len(root_bone.collections)):
+                collection_name = armature.data.collections_all[index].name
+                bpy.ops.armature.collection_unassign_named(
+                    name=collection_name, bone_name=root_bone.name
+                )
+                if collection_name == root_collection_name:
+                    root_collection_index = index
+            if root_collection_index == -1:
+                bpy.ops.armature.assign_to_collection(
+                    collection_index=-1, new_collection_name=root_collection_name
+                )
+            else:
+                bpy.ops.armature.assign_to_collection(root_collection_index)
+            armature.data.collections_all[root_collection_name].is_visible = True
 
-        root_bone.head.zero()
-        root_bone.tail.zero()
-        if self.forward_direction == "y":
-            root_bone.tail.y = self.bone_length
-        elif self.forward_direction == "_y":
-            root_bone.tail.y = -self.bone_length
-        elif self.forward_direction == "x":
-            root_bone.tail.x = self.bone_length
-        elif self.forward_direction == "_x":
-            root_bone.tail.x = -self.bone_length
-        elif self.forward_direction == "z":
-            root_bone.tail.z = self.bone_length
-        elif self.forward_direction == "_z":
-            root_bone.tail.z = -self.bone_length
+            root_bone.head.zero()
+            root_bone.tail.zero()
+            if self.forward_direction == "y":
+                root_bone.tail.y = self.bone_length
+            elif self.forward_direction == "_y":
+                root_bone.tail.y = -self.bone_length
+            elif self.forward_direction == "x":
+                root_bone.tail.x = self.bone_length
+            elif self.forward_direction == "_x":
+                root_bone.tail.x = -self.bone_length
+            elif self.forward_direction == "z":
+                root_bone.tail.z = self.bone_length
+            elif self.forward_direction == "_z":
+                root_bone.tail.z = -self.bone_length
 
-        armature.data.edit_bones[self.hips_bone].parent = root_bone
+            armature.data.edit_bones[hips_bone].parent = root_bone
 
-        bpy.ops.object.mode_set(mode="POSE")
-        root_pose_bone = armature.pose.bones[self.root_name]
-
-        # Updated bone selection property mapping for Blender 5.0+
-        root_pose_bone.select = True
-        armature.data.bones.active = root_pose_bone.bone
-
-        bpy.ops.object.mode_set(mode=original_mode)
+            bpy.ops.object.mode_set(mode="POSE")
+            root_pose_bone = armature.pose.bones[root_name]
+            root_pose_bone.select = True
+            armature.data.bones.active = root_pose_bone.bone
+        finally:
+            if armature.mode != original_mode:
+                bpy.ops.object.mode_set(mode=original_mode)
 
         return {"FINISHED"}
 
@@ -518,9 +529,24 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
         if armature.pose.bones.find("Locator_Locomotion") != -1:
             self.report({"ERROR"}, "Locator Locomotion bone already exists.")
             return {"CANCELLED"}
+        root_bone_name = self.root_bone.strip()
+        movement_name = self.movement_bone.strip()
+        if not root_bone_name or not movement_name:
+            self.report({"ERROR"}, "Root and movement bone names must not be empty.")
+            return {"CANCELLED"}
+        if root_bone_name == movement_name:
+            self.report({"ERROR"}, "Root and movement bones must differ.")
+            return {"CANCELLED"}
+        if not (self.x_axis or self.y_axis or self.z_axis):
+            self.report({"ERROR"}, "Enable at least one movement axis.")
+            return {"CANCELLED"}
+
+        if not math.isfinite(float(self.bone_length)) or float(self.bone_length) <= 0:
+            self.report({"ERROR"}, "Bone length must be finite and positive.")
+            return {"CANCELLED"}
         missing_bones = [
             name
-            for name in (self.root_bone, self.movement_bone)
+            for name in (root_bone_name, movement_name)
             if armature.data.bones.get(name) is None
         ]
         if missing_bones:
@@ -532,96 +558,97 @@ class BCRY_OT_add_locator_locomotion(bpy.types.Operator):
         original_mode = armature.mode
         bpy.ops.object.mode_set(mode="EDIT")
 
-        bpy.ops.armature.select_all(action="DESELECT")
-        bpy.ops.armature.bone_primitive_add(name="Locator_Locomotion")
-        locator_bone = armature.data.edit_bones["Locator_Locomotion"]
-        locator_bone.select = True
-        locator_bone.select_head = True
-        locator_bone.select_tail = True
+        try:
+            bpy.ops.armature.select_all(action="DESELECT")
+            bpy.ops.armature.bone_primitive_add(name="Locator_Locomotion")
+            locator_bone = armature.data.edit_bones["Locator_Locomotion"]
+            locator_bone.select = True
+            locator_bone.select_head = True
+            locator_bone.select_tail = True
 
-        rootCollectionIndex = -1
-        rootCollectionName = "bcry_root"
-        for index in range(len(locator_bone.collections)):
-            collectionName = armature.data.collections_all[index].name
-            bpy.ops.armature.collection_unassign_named(
-                name=collectionName, bone_name=locator_bone.name
-            )
-            if collectionName == rootCollectionName:
-                rootCollectionIndex = index
-        if rootCollectionIndex == -1:
-            bpy.ops.armature.assign_to_collection(
-                collection_index=-1, new_collection_name=rootCollectionName
-            )
-        else:
-            bpy.ops.armature.assign_to_collection(rootCollectionIndex)
-        armature.data.collections_all[rootCollectionName].is_visible = True
+            rootCollectionIndex = -1
+            rootCollectionName = "bcry_root"
+            for index in range(len(locator_bone.collections)):
+                collectionName = armature.data.collections_all[index].name
+                bpy.ops.armature.collection_unassign_named(
+                    name=collectionName, bone_name=locator_bone.name
+                )
+                if collectionName == rootCollectionName:
+                    rootCollectionIndex = index
+            if rootCollectionIndex == -1:
+                bpy.ops.armature.assign_to_collection(
+                    collection_index=-1, new_collection_name=rootCollectionName
+                )
+            else:
+                bpy.ops.armature.assign_to_collection(rootCollectionIndex)
+            armature.data.collections_all[rootCollectionName].is_visible = True
 
-        locator_bone.parent = armature.data.edit_bones[self.root_bone]
-        locator_bone.head.zero()
-        locator_bone.tail = locator_bone.head
-        if self.forward_direction == "y":
-            locator_bone.tail.y += self.bone_length
-        elif self.forward_direction == "_y":
-            locator_bone.tail.y += -self.bone_length
-        elif self.forward_direction == "x":
-            locator_bone.tail.x += self.bone_length
-        elif self.forward_direction == "_x":
-            locator_bone.tail.x += -self.bone_length
-        elif self.forward_direction == "z":
-            locator_bone.tail.z += self.bone_length
-        elif self.forward_direction == "_z":
-            locator_bone.tail.z += -self.bone_length
+            locator_bone.parent = armature.data.edit_bones[root_bone_name]
+            locator_bone.head.zero()
+            locator_bone.tail = locator_bone.head
+            if self.forward_direction == "y":
+                locator_bone.tail.y += self.bone_length
+            elif self.forward_direction == "_y":
+                locator_bone.tail.y += -self.bone_length
+            elif self.forward_direction == "x":
+                locator_bone.tail.x += self.bone_length
+            elif self.forward_direction == "_x":
+                locator_bone.tail.x += -self.bone_length
+            elif self.forward_direction == "z":
+                locator_bone.tail.z += self.bone_length
+            elif self.forward_direction == "_z":
+                locator_bone.tail.z += -self.bone_length
 
-        movement_bone = armature.data.edit_bones[self.movement_bone]
+            movement_bone = armature.data.edit_bones[movement_name]
 
-        bpy.ops.object.mode_set(mode="POSE")
-        locator_pose_bone = armature.pose.bones["Locator_Locomotion"]
+            bpy.ops.object.mode_set(mode="POSE")
+            locator_pose_bone = armature.pose.bones["Locator_Locomotion"]
 
-        # Updated bone selection property mapping for Blender 5.0+
-        locator_pose_bone.select = True
-        armature.data.bones.active = locator_pose_bone.bone
+            # Updated bone selection property mapping for Blender 5.0+
+            locator_pose_bone.select = True
+            armature.data.bones.active = locator_pose_bone.bone
 
-        locator_pose_bone.constraints.new(type="COPY_LOCATION")
-        copy_location = locator_pose_bone.constraints["Copy Location"]
-        copy_location.target = armature
-        copy_location.subtarget = self.movement_bone
-        copy_location.use_x = self.x_axis
-        copy_location.use_y = self.y_axis
-        copy_location.use_z = self.z_axis
-        copy_location.use_offset = True
+            locator_pose_bone.constraints.new(type="COPY_LOCATION")
+            copy_location = locator_pose_bone.constraints["Copy Location"]
+            copy_location.target = armature
+            copy_location.subtarget = movement_name
+            copy_location.use_x = self.x_axis
+            copy_location.use_y = self.y_axis
+            copy_location.use_z = self.z_axis
+            copy_location.use_offset = True
 
-        if self.x_axis:
-            locator_pose_bone.location[0] = -1 * movement_bone.head.x
-        if self.y_axis:
-            locator_pose_bone.location[1] = -1 * movement_bone.head.y
-        if self.z_axis:
-            locator_pose_bone.location[2] = -1 * movement_bone.head.z
-        locator_pose_bone.keyframe_insert("location", frame=1)
+            if self.x_axis:
+                locator_pose_bone.location[0] = -1 * movement_bone.head.x
+            if self.y_axis:
+                locator_pose_bone.location[1] = -1 * movement_bone.head.y
+            if self.z_axis:
+                locator_pose_bone.location[2] = -1 * movement_bone.head.z
+            locator_pose_bone.keyframe_insert("location", frame=1)
 
-        for child in locator_pose_bone.parent.children:
-            if (
-                child.name != locator_pose_bone.name
-                and child.name != self.movement_bone
-            ):
-                child.constraints.new(type="COPY_LOCATION")
-                copy_location = child.constraints["Copy Location"]
-                copy_location.target = armature
-                copy_location.subtarget = locator_pose_bone.name
-                copy_location.use_x = True
-                copy_location.use_y = True
-                copy_location.use_z = True
-                copy_location.use_offset = True
+            for child in locator_pose_bone.parent.children:
+                if child.name != locator_pose_bone.name and child.name != movement_name:
+                    child.constraints.new(type="COPY_LOCATION")
+                    copy_location = child.constraints["Copy Location"]
+                    copy_location.target = armature
+                    copy_location.subtarget = locator_pose_bone.name
+                    copy_location.use_x = True
+                    copy_location.use_y = True
+                    copy_location.use_z = True
+                    copy_location.use_offset = True
 
-                child.constraints.new(type="COPY_ROTATION")
-                copy_rotation = child.constraints["Copy Rotation"]
-                copy_rotation.target = armature
-                copy_rotation.subtarget = locator_pose_bone.name
-                copy_rotation.use_x = True
-                copy_rotation.use_y = True
-                copy_rotation.use_z = True
-                copy_rotation.mix_mode = "AFTER"
+                    child.constraints.new(type="COPY_ROTATION")
+                    copy_rotation = child.constraints["Copy Rotation"]
+                    copy_rotation.target = armature
+                    copy_rotation.subtarget = locator_pose_bone.name
+                    copy_rotation.use_x = True
+                    copy_rotation.use_y = True
+                    copy_rotation.use_z = True
+                    copy_rotation.mix_mode = "AFTER"
 
-        bpy.ops.object.mode_set(mode=original_mode)
+            bpy.ops.object.mode_set(mode=original_mode)
+        finally:
+            if armature.mode != original_mode:
+                bpy.ops.object.mode_set(mode=original_mode)
         return {"FINISHED"}
 
 
