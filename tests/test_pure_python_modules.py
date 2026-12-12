@@ -569,9 +569,9 @@ def test_export_metadata_missing_is_none():
 
 def test_package_has_no_stray_prints_todos_or_debuggers():
     """The shipped package must not keep debug output or parked work."""
-    # Console output is only expected from the logger, the icon warning and
-    # the chunk_reader command-line helper.
-    print_allowlist = {"logger.py", "icons.py", "chunk_reader.py", "scene_state.py"}
+    # Console output is only expected from the logger and the
+    # chunk_reader command-line helper.
+    print_allowlist = {"logger.py", "chunk_reader.py", "scene_state.py"}
     problems = []
     markers = (
         "TODO",

@@ -7,6 +7,8 @@ import os
 
 import bpy.utils.previews
 
+from .logger import bcPrint
+
 # A dictionary to safely store our custom icon collections
 preview_collections = {}
 
@@ -31,7 +33,7 @@ def register():
     if os.path.exists(icon_path):
         pcoll.load("crye", icon_path, "IMAGE")
     else:
-        print(f"[BCry Exporter Warning] Custom icon not found: {icon_path}")
+        bcPrint(f"Custom icon not found: {icon_path}", "warning")
 
     preview_collections["main"] = pcoll
 

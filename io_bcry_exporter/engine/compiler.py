@@ -766,7 +766,8 @@ def _read_stream_tail(stream):
         return ""
     try:
         return _rc_output_tail(stream.read())
-    except (OSError, ValueError):
+    except (OSError, ValueError) as read_error:
+        bcPrint(f"Could not read Resource Compiler output: {read_error}", "debug")
         return ""
 
 

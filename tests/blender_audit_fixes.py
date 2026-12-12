@@ -8851,6 +8851,31 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j47_rc_stream_tail_read_failure_is_logged(self):
+        from io_bcry_exporter.engine import compiler as _compiler47
+
+        class FailingStream:
+            def read(self):
+                raise OSError("pipe broken")
+
+        messages = []
+        original_print = _compiler47.bcPrint
+        _compiler47.bcPrint = lambda message, level="info": messages.append(
+            (message, level)
+        )
+        try:
+            tail = _compiler47._read_stream_tail(FailingStream())
+        finally:
+            _compiler47.bcPrint = original_print
+        self.assertEqual(tail, "")
+        self.assertTrue(
+            any(
+                "Could not read Resource Compiler output" in msg and level == "debug"
+                for msg, level in messages
+            ),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
