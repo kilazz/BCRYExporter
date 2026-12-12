@@ -179,6 +179,22 @@ def get_mesh_export_nodes(just_selected=False):
     return export_nodes
 
 
+def get_anm_export_nodes(just_selected=False):
+    """Return `.anm` nodes.
+
+    RC builds an `.anm` only from a document that also holds the meshes it
+    animates, so these nodes get their own DAE and their own RC call.
+    """
+    return [
+        node for node in get_export_nodes(just_selected) if get_node_type(node) == "anm"
+    ]
+
+
+def get_scene_export_nodes(just_selected=False):
+    """Return every node that writes geometry into the visual scene."""
+    return get_mesh_export_nodes(just_selected) + get_anm_export_nodes(just_selected)
+
+
 def get_chr_node_from_skeleton(armature):
     """Identifies the skeletal .chr export group linked to the active armature."""
     for child in armature.children:
@@ -228,9 +244,13 @@ def get_chr_names(just_selected=False):
 
 
 def get_animation_export_nodes(just_selected=False):
-    """Extracts animation-specific export node targets (.anm, .i_caf)."""
+    """Extract skeletal animation node targets (`.i_caf`).
+
+    `.anm` nodes are geometry with transform animation: RC writes them from
+    the document that also holds their meshes, so the geometry pass owns them.
+    """
     export_nodes = []
-    ALLOWED_NODE_TYPES = ("anm", "i_caf")
+    ALLOWED_NODE_TYPES = ("i_caf",)
 
     if just_selected:
         return [

@@ -10365,12 +10365,91 @@ class AuditFixTests(unittest.TestCase):
         self.assertIs(scenes[0].parentNode, libraries[0])
         self.assertEqual(scenes[0].getElementsByTagName("library_visual_scenes"), [])
 
+    def test_anm_pass_writes_geometry_and_clip_in_one_document(self):
+        import tempfile
+
+        from io_bcry_exporter.exporter import dae_geometry
+
+        for collection in list(bpy.data.collections):
+            bpy.data.collections.remove(collection)
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        cga_group = bpy.data.collections.new("Props.cga")
+        anm_group = bpy.data.collections.new("Props_Walk.anm")
+        root.children.link(cga_group)
+        root.children.link(anm_group)
+
+        mesh = self._mesh("AnmBlade")
+        for collection in list(mesh.users_collection):
+            collection.objects.unlink(mesh)
+        cga_group.objects.link(mesh)
+        anm_group.objects.link(mesh)
+        mesh.data.materials.append(bpy.data.materials.new("AnmBlade"))
+
+        scene = bpy.context.scene
+        scene.frame_start = 1
+        scene.frame_end = 7
+        mesh.location = (0.0, 0.0, 0.0)
+        mesh.keyframe_insert("location", frame=1)
+        mesh.location = (1.0, 0.0, 0.5)
+        mesh.keyframe_insert("location", frame=7)
+
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                config = SimpleNamespace(
+                    filepath=str(Path(temp_dir) / "Props.dae"),
+                    apply_modifiers=False,
+                    merge_all_nodes=False,
+                    export_selected_nodes=False,
+                    custom_normals=False,
+                    use_f32_vertex_format=False,
+                    eight_weights_per_vertex=False,
+                    vcloth_pre_process=False,
+                    fix_weights=False,
+                    export_for_lumberyard=False,
+                    legacy_rc=False,
+                    make_layer=False,
+                    make_chrparams=False,
+                    make_cdf=False,
+                    convert_textures=False,
+                    generate_materials=False,
+                    include_material_textures=False,
+                    save_dae=True,
+                    disable_rc=True,
+                    save_tiffs=False,
+                    run_in_profiler=False,
+                    is_animation_process=False,
+                    bcry_version="test",
+                    rc_path="",
+                )
+                dae_geometry.save(config)
+
+                mesh_dae = (Path(temp_dir) / "Props.dae").read_text(encoding="utf-8")
+                anm_dae = (Path(temp_dir) / "Props_anm.dae").read_text(encoding="utf-8")
+
+                # RC needs the meshes and the clip in one document.
+                self.assertIn("fileType=anm", anm_dae)
+                self.assertNotIn("fileType=cga", anm_dae)
+                self.assertIn("<instance_geometry", anm_dae)
+                self.assertIn('<animation_clip id="Props_Walk-Props_Walk"', anm_dae)
+                self.assertIn('target="AnmBlade/translation.X"', anm_dae)
+
+                # The mesh nodes keep their own document without the clip.
+                self.assertIn("fileType=cga", mesh_dae)
+                self.assertNotIn("fileType=anm", mesh_dae)
+                self.assertNotIn("<animation_clip", mesh_dae)
+        finally:
+            bpy.data.collections.remove(root)
+
     def test_b02_animation_export_requires_output_for_every_node(self):
         import tempfile
 
         from io_bcry_exporter.engine.compiler import _DAEConverter
 
-        node = SimpleNamespace(name="X.anm")
+        node = SimpleNamespace(
+            name="X.anm",
+            objects=[SimpleNamespace(name="X", users_collection=[])],
+        )
         converter = _DAEConverter.__new__(_DAEConverter)
         with tempfile.TemporaryDirectory() as temp_dir:
             dae_path = str(Path(temp_dir) / "X.dae")

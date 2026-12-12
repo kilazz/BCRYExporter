@@ -129,6 +129,83 @@ class CryEngineRCTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((output / "X.cgf").is_file())
 
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_anm_node_compiles_to_animation_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            cga_group = bpy.data.collections.new("Props.cga")
+            anm_group = bpy.data.collections.new("Props_Walk.anm")
+            export_collection.children.link(cga_group)
+            export_collection.children.link(anm_group)
+
+            bpy.ops.mesh.primitive_cube_add(size=1.0)
+            mesh_object = bpy.context.active_object
+            mesh_object.name = "Blade"
+            cga_group.objects.link(mesh_object)
+            anm_group.objects.link(mesh_object)
+            for collection in list(mesh_object.users_collection):
+                if collection not in (cga_group, anm_group):
+                    collection.objects.unlink(mesh_object)
+            mesh_object.data.materials.append(bpy.data.materials.new("Blade"))
+
+            scene = bpy.context.scene
+            scene.frame_start = 1
+            scene.frame_end = 13
+            mesh_object.location = (0.0, 0.0, 0.0)
+            mesh_object.keyframe_insert("location", frame=1)
+            mesh_object.location = (1.0, 0.0, 0.5)
+            mesh_object.keyframe_insert("location", frame=13)
+            scene.frame_set(1)
+
+            dae = root / "Props.dae"
+            config = SimpleNamespace(
+                filepath=str(dae),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=True,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=False,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=False,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(root),
+            )
+            save(config)
+
+            produced = {path.name.casefold() for path in root.iterdir()}
+            self.assertIn("props.cga", produced)
+            self.assertIn("props_props_walk.anm", produced)
+            self.assertGreater((root / "Props_Props_Walk.anm").stat().st_size, 0)
+
+            # Leave the scene clean for the tests that follow.
+            for group in (anm_group, cga_group, export_collection):
+                bpy.data.collections.remove(group)
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.data.objects.remove(mesh_object, do_unlink=True)
+
 
 class CryEngineRCRoundTripTests(unittest.TestCase):
     @unittest.skipUnless(

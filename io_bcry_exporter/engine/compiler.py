@@ -370,9 +370,12 @@ class _DAEConverter:
 
                 if not self.__config.is_animation_process:
                     self.__recompile(os.path.abspath(self.__filepath))
-                    self.__verify_outputs()
-                else:
-                    self.__rename_anm_files(os.path.abspath(self.__filepath))
+                    anm_outputs = ()
+                    if getattr(self.__config, "is_anm_pass", False):
+                        anm_outputs = self.__rename_anm_files(
+                            os.path.abspath(self.__filepath)
+                        )
+                    self.__verify_outputs(anm_outputs)
 
         if self.__config.make_layer:
             lyr_contents = self.__make_layer()
@@ -384,7 +387,7 @@ class _DAEConverter:
             utils.remove_file(os.path.abspath(self.__filepath))
             utils.remove_file(rcdone_path)
 
-    def __verify_outputs(self):
+    def __verify_outputs(self, anm_outputs=()):
         """Ensure RC produced an asset file for every geometry export node."""
         output_path = os.path.dirname(os.path.abspath(self.__filepath))
         missing = []
@@ -394,6 +397,7 @@ class _DAEConverter:
             output_path_for_node = os.path.join(output_path, group.name)
             if not os.path.isfile(output_path_for_node):
                 missing.append(output_path_for_node)
+        missing.extend(path for path in anm_outputs if not os.path.isfile(path))
         if missing:
             raise exceptions.BCryException(
                 "Resource Compiler produced no output for: " + ", ".join(missing)
@@ -433,45 +437,78 @@ class _DAEConverter:
             # shared with unrelated files in the output folder.
 
     def __rename_anm_files(self, dae_path):
+        """Rename the RC `.anm` outputs and return the paths that must exist."""
         output_path = os.path.dirname(dae_path)
+        produced = []
 
         for collection in utils.get_export_nodes():
             if utils.get_node_type(collection) != "anm":
                 continue
 
             node_name = utils.get_node_name(collection)
-            src_name = os.path.join(output_path, f"{node_name}_{collection.name}")
-            src_cryasset_name = os.path.join(
-                output_path, f"{node_name}_{collection.name + '.cryasset'}"
+            # RC names an `.anm` as `<export node>_<clip id>`, and the clip id
+            # is `<node>-<node>`, so both halves repeat the node name.
+            rc_stem = f"{node_name}_{node_name}"
+            expected_anm = os.path.join(output_path, f"{rc_stem}.anm")
+            expected_cryasset = os.path.join(output_path, f"{rc_stem}.anm.cryasset")
+            src_name = self.__find_output_file(output_path, f"{rc_stem}.anm")
+            src_cryasset_name = self.__find_output_file(
+                output_path, f"{rc_stem}.anm.cryasset"
             )
-
-            source_anm_exists = os.path.lexists(src_name)
-            source_cryasset_exists = os.path.lexists(src_cryasset_name)
-            if not source_anm_exists:
-                if source_cryasset_exists:
-                    raise exceptions.BCryException(
-                        f"Orphan animation `.cryasset` output for {src_name!r}."
-                    )
-                raise exceptions.BCryException(
-                    f"Animation output is missing for {src_name!r}."
-                )
-            if not source_cryasset_exists:
-                raise exceptions.BCryException(
-                    f"Animation `.cryasset` output is missing for {src_name!r}."
-                )
-
             dest_name = os.path.join(
                 output_path, utils.get_geometry_animation_file_name(collection)
             )
             dest_cryasset_name = os.path.join(
                 output_path, utils.get_cryasset_animation_file_name(collection)
             )
+
+            if src_name is None:
+                if os.path.isfile(dest_name) and src_cryasset_name is None:
+                    # A previous pass already renamed this pair.
+                    produced.append(dest_name)
+                    continue
+                if src_cryasset_name is not None:
+                    raise exceptions.BCryException(
+                        f"Orphan animation `.cryasset` output for {expected_anm!r}."
+                    )
+                raise exceptions.BCryException(
+                    f"Animation output is missing for {expected_anm!r}."
+                )
+            if src_cryasset_name is None:
+                raise exceptions.BCryException(
+                    f"Animation `.cryasset` output is missing for "
+                    f"{expected_cryasset!r}."
+                )
+            if os.path.normcase(src_name) == os.path.normcase(dest_name):
+                # RC already used the wanted name; a rename would move the
+                # source onto itself and fail.
+                produced.append(src_name)
+                continue
             _rename_pair_with_rollback(
                 src_name,
                 dest_name,
                 src_cryasset_name,
                 dest_cryasset_name,
             )
+            produced.append(dest_name)
+
+        return produced
+
+    def __find_output_file(self, output_path, expected_name):
+        """Return the real path of an RC output, matching the name without case.
+
+        RC writes the `.anm` with the node case but records the lower-case
+        path inside the `.cryasset`, so the lookup must ignore case.
+        """
+        expected_folded = expected_name.casefold()
+        try:
+            entries = os.listdir(output_path)
+        except OSError:
+            return None
+        for entry in entries:
+            if entry.casefold() == expected_folded:
+                return os.path.join(output_path, entry)
+        return None
 
     def __get_mtl_files_in_directory(self, directory):
         MTL_MATCH_STRING = "*.{!s}".format("mtl")

@@ -5,6 +5,7 @@
 
 import os
 from time import process_time
+from types import SimpleNamespace
 
 import bpy
 from mathutils import Matrix
@@ -66,8 +67,19 @@ def _restore_export_names(snapshot):
 class CrytekDaeExporter(CrytekDaeExporterBase):
     """COLLADA Exporter class specializing in static, animated, and skinned geometries."""
 
-    def __init__(self, config):
+    def __init__(self, config, node_types=None):
         super().__init__(config)
+        # The `.anm` pass runs in its own document: RC rejects two export nodes
+        # that animate nodes with the same id inside one COLLADA file.
+        self._node_types = node_types or ("cgf", "cga", "chr", "skin")
+
+    def _export_nodes(self):
+        """Return export nodes that this pass writes."""
+        return [
+            node
+            for node in utils.get_export_nodes(self._config.export_selected_nodes)
+            if utils.get_node_type(node) in self._node_types
+        ]
 
     def export(self):
         """Executes the complete geometry compilation pass writing DAE structures to disk."""
@@ -113,11 +125,12 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         converter = RCInstance(self._config)
         converter.convert_dae(self._doc)
 
-        self._write_scripts()
+        if "anm" not in self._node_types:
+            self._write_scripts()
 
     def _prepare_for_export(self):
         """Sanitizes names, checks material slots and normalizes vertex weights."""
-        for group in utils.get_mesh_export_nodes(self._config.export_selected_nodes):
+        for group in self._export_nodes():
             for object_ in group.objects:
                 if object_.type != "MESH":
                     continue
@@ -171,9 +184,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         libgeo = self._doc.createElement("library_geometries")
         parent_element.appendChild(libgeo)
 
-        for collection in utils.get_mesh_export_nodes(
-            self._config.export_selected_nodes
-        ):
+        for collection in self._export_nodes():
             for object_ in collection.objects:
                 if object_.type != "MESH":
                     continue
@@ -432,9 +443,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         library_node = self._doc.createElement("library_controllers")
 
         ALLOWED_NODE_TYPES = ("chr", "skin")
-        for collection in utils.get_mesh_export_nodes(
-            self._config.export_selected_nodes
-        ):
+        for collection in self._export_nodes():
             node_type = utils.get_node_type(collection)
             if node_type in ALLOWED_NODE_TYPES:
                 for object_ in collection.objects:
@@ -572,11 +581,56 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
     # ------------------------------------------------------------------------------
 
     def _export_library_animation_clips_and_animations(self, parent_element):
-        """Assembles library placeholders."""
+        """Write the `.anm` transform clips next to the geometry they animate.
+
+        RC writes `.anm` only from a document that carries both the meshes and
+        the `<animation_clip>`, so the geometry pass owns these nodes. The
+        skeletal animation pass handles the `.i_caf` nodes.
+        """
         libanmcl = self._doc.createElement("library_animation_clips")
         libanm = self._doc.createElement("library_animations")
         parent_element.appendChild(libanmcl)
         parent_element.appendChild(libanm)
+
+        scene = bpy.context.scene
+        initial_range = (scene.frame_start, scene.frame_end, scene.frame_current)
+        try:
+            for group in self._export_nodes():
+                if utils.get_node_type(group) != "anm":
+                    continue
+                object_ = group.objects[0] if group.objects else None
+                frame_start, frame_end = utils.get_animation_node_range(
+                    object_,
+                    utils.get_node_name(group),
+                    initial_range[0],
+                    initial_range[1],
+                )
+                scene.frame_start = frame_start
+                scene.frame_end = frame_end
+                animated = self._animation_writer()._export_library_animation_clips_and_animations(
+                    libanmcl, libanm, group
+                )
+                if not animated:
+                    # RC writes no `.anm` for a clip without tracks.
+                    raise exceptions.BCryException(
+                        f"Export node {group.name!r} has no animated objects. "
+                        "Add keyframes to the objects inside the node."
+                    )
+        finally:
+            scene.frame_start, scene.frame_end, frame = initial_range
+            scene.frame_set(frame)
+
+    def _animation_writer(self):
+        """Return a track writer that shares this document.
+
+        The transform track code lives in the skeletal animation exporter; the
+        import stays local because that module imports this one.
+        """
+        from .dae_animation import CrytekDaeAnimationExporter
+
+        writer = CrytekDaeAnimationExporter(self._config)
+        writer._doc = self._doc
+        return writer
 
     # ------------------------------------------------------------------------------
     # Library Visual Scenes (Visual Node Hierarchy Graph)
@@ -591,7 +645,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         current_element.appendChild(visual_scene)
         parent_element.appendChild(current_element)
 
-        if utils.get_mesh_export_nodes(self._config.export_selected_nodes):
+        if self._export_nodes():
             if utils.are_duplicate_nodes():
                 bpy.ops.bcry.display_error(
                     "INVOKE_DEFAULT",
@@ -599,9 +653,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 )
                 raise exceptions.BCryException("Duplicate node names found!")
 
-            for group in utils.get_mesh_export_nodes(
-                self._config.export_selected_nodes
-            ):
+            for group in self._export_nodes():
                 self._write_export_node(group, visual_scene)
 
     def _write_export_node(self, group, visual_scene):
@@ -656,7 +708,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         """Captures world matrices before bone helpers modify object frames."""
         bpy.context.view_layer.update()
         self._origin_world_matrices = {}
-        for group in utils.get_mesh_export_nodes(self._config.export_selected_nodes):
+        for group in self._export_nodes():
             if utils.get_node_type(group) != "cgf":
                 continue
             for object_ in group.objects:
@@ -728,7 +780,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 self._write_object_transforms(object_, node, origin_objects)
 
                 if not utils.is_dummy(object_):
-                    ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
+                    ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin", "anm")
                     if node_type in ALLOWED_NODE_TYPES:
                         instance = self._create_instance(group, object_)
                         if instance is not None:
@@ -784,7 +836,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 child_object, node, origin_objects, parent_object
             )
 
-            ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
+            ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin", "anm")
             if utils.get_node_type(group) in ALLOWED_NODE_TYPES:
                 instance = self._create_instance(group, child_object)
                 if instance is not None:
@@ -940,7 +992,7 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
         properties = self._doc.createElement("properties")
         property_lines = []
 
-        ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin")
+        ALLOWED_NODE_TYPES = ("cgf", "cga", "chr", "skin", "anm")
         if utils.is_export_node(node):
             node_type = utils.get_node_type(node)
             if node_type in ALLOWED_NODE_TYPES:
@@ -1100,7 +1152,7 @@ def _require_export_geometry(config):
     CryEngine RC rejects a DAE with zero vertices/faces; failing here keeps
     the operator transaction clean and gives a deterministic BCry error.
     """
-    groups = list(utils.get_mesh_export_nodes(config.export_selected_nodes))
+    groups = list(utils.get_scene_export_nodes(config.export_selected_nodes))
     if not groups:
         raise exceptions.BCryException(
             "No mesh export nodes found for geometry export."
@@ -1136,5 +1188,23 @@ def save(config):
     try:
         exporter = CrytekDaeExporter(config)
         exporter.export()
+        _export_anm_nodes(config)
     finally:
         _restore_export_names(name_snapshot)
+
+
+def _export_anm_nodes(config):
+    """Compile the `.anm` nodes from their own document.
+
+    RC needs the meshes next to the `<animation_clip>`, and it cannot keep two
+    export nodes that animate nodes with the same id in one document, so these
+    nodes get a second DAE and a second RC call.
+    """
+    if not utils.get_anm_export_nodes(getattr(config, "export_selected_nodes", False)):
+        return
+
+    stem, extension = os.path.splitext(config.filepath)
+    anm_config = SimpleNamespace(**vars(config))
+    anm_config.filepath = f"{stem}_anm{extension or '.dae'}"
+    anm_config.is_anm_pass = True
+    CrytekDaeExporter(anm_config, node_types=("anm",)).export()

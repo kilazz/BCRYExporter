@@ -967,7 +967,9 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
                 just_selected=self.export_selected_nodes
             ):
                 return _report_operator_cancelled(
-                    self, "No animation CryExportNode groups found in scene."
+                    self,
+                    "No .i_caf animation nodes found. "
+                    ".anm nodes are exported with the geometry export.",
                 )
 
             Configuration.export_check = self.export_check

@@ -96,7 +96,9 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
         initial_frame_start = bpy.context.scene.frame_start
         initial_frame_end = bpy.context.scene.frame_end
 
-        ALLOWED_NODE_TYPES = ("i_caf", "anm")
+        # `.anm` nodes are written by the geometry pass together with their
+        # meshes; RC cannot build an `.anm` from animation tracks alone.
+        ALLOWED_NODE_TYPES = ("i_caf",)
         for group in utils.get_animation_export_nodes(
             just_selected=getattr(self._config, "export_selected_nodes", False)
         ):
@@ -110,8 +112,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                 if node_type == "i_caf":
                     object_ = utils.get_armature_from_node(group)
                     layers = utils.activate_all_bone_layers(object_)
-                elif node_type == "anm":
-                    object_ = group.objects[0]
 
                 # Extract animation frame bounds (either custom props, markers, or timeline)
                 frame_start, frame_end = utils.get_animation_node_range(
@@ -127,7 +127,7 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                     if node_type == "i_caf":
                         utils.add_fakebones(group)
                     try:
-                        animated = self._export_library_animation_clips_and_animations(
+                        self._export_library_animation_clips_and_animations(
                             libanmcl, libanm, group
                         )
                     except RuntimeError:
@@ -139,14 +139,6 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                             utils.recover_bone_layers(object_, layers)
 
                         bcPrint("Animation track generated.")
-
-                    if node_type == "anm" and not animated:
-                        # RC writes no `.anm` for a clip without animation, so
-                        # name the real cause instead of an output file error.
-                        raise exceptions.BCryException(
-                            f"Export node {group.name!r} has no animated objects. "
-                            "Add keyframes to the objects inside the node."
-                        )
                 finally:
                     # A failed track must not leave the timeline changed.
                     bpy.context.scene.frame_set(
@@ -224,11 +216,11 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
     def _animation_target_name(self, object_, group):
         """Return the node id that the visual scene writes for `object_`.
 
-        The visual scene names `.cgf` and `.cga` nodes with the plain object
-        name, but adds the BCRY property suffix for `.chr` and `.skin`. A
-        channel target with a different id makes RC drop the animation.
+        The visual scene names `.cgf`, `.cga` and `.anm` nodes with the plain
+        object name, but adds the BCRY property suffix for `.chr` and `.skin`.
+        A channel target with a different id makes RC drop the animation.
         """
-        for export_node in utils.get_mesh_export_nodes(
+        for export_node in utils.get_scene_export_nodes(
             getattr(self._config, "export_selected_nodes", False)
         ):
             if not utils.is_object_in_group(object_, export_node):

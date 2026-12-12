@@ -254,7 +254,7 @@ class CryToolsTests(unittest.TestCase):
         finally:
             bpy.data.collections.remove(root)
 
-    def test_animation_node_without_keys_reports_clear_error(self):
+    def test_animation_operator_points_anm_nodes_to_geometry_export(self):
         root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(root)
         node = bpy.data.collections.new("Still.anm")
@@ -270,7 +270,10 @@ class CryToolsTests(unittest.TestCase):
                     bpy.ops.bcry.export_animations(
                         "EXEC_DEFAULT", filepath=target, disable_rc=True
                     )
-                self.assertIn("has no animated objects", str(context.exception))
+                self.assertIn(
+                    ".anm nodes are exported with the geometry export",
+                    str(context.exception),
+                )
                 self.assertFalse(Path(target).exists())
         finally:
             bpy.data.collections.remove(root)
