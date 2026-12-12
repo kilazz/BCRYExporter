@@ -16,8 +16,20 @@ from bpy.props import (
     IntProperty,
 )
 
+from ...core.logger import bcPrint
 from ...utils.mesh_attributes import get_color_attribute, set_active_color
 from .overlay import ViewportOverlay
+
+
+def _restore_object_mode(mode):
+    """Restore an object mode, logging (not hiding) a failure."""
+    try:
+        bpy.ops.object.mode_set(mode=mode)
+    except RuntimeError as mode_error:
+        bcPrint(f"Could not restore mode {mode!r}: {mode_error}", "warning")
+        return False
+    return True
+
 
 ABNORMALS_GROUPS = {
     "1": 0.1,
@@ -538,8 +550,7 @@ class BCRY_OT_abnormals(bpy.types.Operator):
                 and original_mode != "OBJECT"
                 and getattr(obj, "mode", "OBJECT") == "OBJECT"
             ):
-                with suppress(RuntimeError):
-                    bpy.ops.object.mode_set(mode=original_mode)
+                _restore_object_mode(original_mode)
 
     def _execute(self, context):
         obj = context.active_object
@@ -712,9 +723,7 @@ class BCRY_OT_select_abnormal_group(bpy.types.Operator):
             )
         finally:
             if original_mode != "OBJECT" and getattr(obj, "mode", "OBJECT") == "OBJECT":
-                with suppress(RuntimeError):
-                    bpy.ops.object.mode_set(mode=original_mode)
-        return {"FINISHED"}
+                _restore_object_mode(original_mode)
         return {"FINISHED"}
 
 

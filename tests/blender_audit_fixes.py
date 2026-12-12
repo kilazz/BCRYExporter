@@ -8825,6 +8825,32 @@ class AuditFixTests(unittest.TestCase):
             messages,
         )
 
+    def test_j46_abnormals_mode_restore_logs_failure(self):
+        from io_bcry_exporter.operators.max_plugin_tools import (
+            abnormals as _ab46,
+        )
+
+        class FailingOps:
+            @staticmethod
+            def mode_set(mode=None):
+                raise RuntimeError(f"cannot restore {mode}")
+
+        messages = []
+        original_print = _ab46.bcPrint
+        _ab46.bcPrint = lambda message, level="info": messages.append((message, level))
+        real_ops_object = _ab46.bpy.ops.object
+        try:
+            _ab46.bpy.ops.object = FailingOps  # type: ignore[assignment]
+            ok = _ab46._restore_object_mode("EDIT")
+        finally:
+            _ab46.bpy.ops.object = real_ops_object  # type: ignore[assignment]
+            _ab46.bcPrint = original_print
+        self.assertFalse(ok)
+        self.assertTrue(
+            any("Could not restore mode" in msg for msg, _l in messages),
+            messages,
+        )
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
