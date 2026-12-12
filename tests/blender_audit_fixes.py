@@ -11126,6 +11126,19 @@ class AuditFixTests(unittest.TestCase):
                 self.assertEqual(loaded["GAME_DIR"], "")
                 self.assertFalse(empty_path.exists())
 
+    def test_inspect_rc_output_does_not_rewrite_compiled_extension(self):
+        from io_bcry_exporter.operators import export_ops
+
+        operator = SimpleNamespace(
+            filepath="Player_SDK.chr",
+            check_extension=True,
+        )
+        original_filepath = operator.filepath
+        changed = export_ops.BCRY_OT_inspect_rc_output.check(operator, bpy.context)
+        self.assertFalse(changed)
+        self.assertEqual(operator.filepath, original_filepath)
+        self.assertNotEqual(operator.filepath, "Player_SDK.dae")
+
     def test_target_profile_saved_restored_and_invoke(self):
         from io_bcry_exporter.core.config import Configuration
         from io_bcry_exporter.exporter.export_metadata import stamp_exports

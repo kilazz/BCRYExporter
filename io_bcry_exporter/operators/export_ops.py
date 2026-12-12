@@ -8,7 +8,7 @@ from typing import ClassVar
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
-from bpy_extras.io_utils import ExportHelper
+from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from .. import utils
 
@@ -1348,12 +1348,11 @@ class BCRY_OT_error_handler(bpy.types.Operator):
         col.split(factor=0.2)
 
 
-class BCRY_OT_inspect_rc_output(bpy.types.Operator, ExportHelper):
+class BCRY_OT_inspect_rc_output(bpy.types.Operator, ImportHelper):
     """Inspect compiled RC output files (.cgf/.chr/.skin) without importing."""
 
     bl_label = "Inspect RC Output"
     bl_idname = "bcry.inspect_rc_output"
-    filename_ext = ".dae"
     filter_glob: StringProperty(default="*.cgf;*.cga;*.chr;*.skin", options={"HIDDEN"})
 
     def execute(self, context):
