@@ -14095,6 +14095,79 @@ class AuditFixTests(unittest.TestCase):
             bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.objects.remove(base, do_unlink=True)
 
+    def test_mirror_morphs_axes_directions_and_centerline(self):
+        def build(name, coords):
+            mesh = bpy.data.meshes.new(name)
+            mesh.from_pydata(coords, [], [])
+            mesh.update()
+            obj = bpy.data.objects.new(name, mesh)
+            bpy.context.scene.collection.objects.link(obj)
+            bpy.context.view_layer.objects.active = obj
+            return obj
+
+        def run_mirror(obj, axis="X", direction="R_TO_L"):
+            for other in bpy.context.scene.objects:
+                other.select_set(False)
+            obj.select_set(True)
+            bpy.context.view_layer.objects.active = obj
+            return bpy.ops.bcry.mirror_morphs(axis=axis, direction=direction)
+
+        created = []
+        try:
+            # Symmetric X, R_TO_L: right vertex delta mirrors to the left.
+            obj = build("MirrorSymX", [(-1, 0, 0), (1, 0, 0), (0, 0, 0)])
+            created.append(obj)
+            obj.shape_key_add(name="Basis")
+            key = obj.shape_key_add(name="Smile", from_mix=False)
+            key.data[1].co = (1.5, 0.25, 0)
+            self.assertEqual(run_mirror(obj), {"FINISHED"})
+            out = obj.data.shape_keys.key_blocks["Smile_R_TO_L"]
+            self.assertEqual(
+                tuple(round(v, 4) for v in out.data[0].co), (-1.5, 0.25, 0.0)
+            )
+            # Centerline vertex is untouched.
+            self.assertEqual(tuple(out.data[2].co), (0.0, 0.0, 0.0))
+
+            # Axis Y works the same way.
+            obj_y = build("MirrorSymY", [(0, -1, 0), (0, 1, 0), (0, 0, 0)])
+            created.append(obj_y)
+            obj_y.shape_key_add(name="Basis")
+            key_y = obj_y.shape_key_add(name="Up", from_mix=False)
+            key_y.data[1].co = (0.3, 1.4, 0)
+            self.assertEqual(run_mirror(obj_y, axis="Y"), {"FINISHED"})
+            out_y = obj_y.data.shape_keys.key_blocks["Up_R_TO_L"]
+            self.assertEqual(
+                tuple(round(v, 4) for v in out_y.data[0].co), (0.3, -1.4, 0.0)
+            )
+
+            # L_TO_R: source is the negative side.
+            obj_lr = build("MirrorLR", [(-1, 0, 0), (1, 0, 0), (0, 0, 0)])
+            created.append(obj_lr)
+            obj_lr.shape_key_add(name="Basis")
+            key_lr = obj_lr.shape_key_add(name="LKey", from_mix=False)
+            key_lr.data[0].co = (-1.6, 0.1, 0)
+            self.assertEqual(run_mirror(obj_lr, direction="L_TO_R"), {"FINISHED"})
+            out_lr = obj_lr.data.shape_keys.key_blocks["LKey_L_TO_R"]
+            self.assertEqual(
+                tuple(round(v, 4) for v in out_lr.data[1].co), (1.6, 0.1, 0.0)
+            )
+
+            # Asymmetric base: the nearest target vertex takes the mirrored
+            # delta (no distance limit; documented limitation).
+            obj_asym = build("MirrorAsym", [(-1, 0, 0), (2, 0, 0), (0, 0, 0)])
+            created.append(obj_asym)
+            obj_asym.shape_key_add(name="Basis")
+            key_asym = obj_asym.shape_key_add(name="K", from_mix=False)
+            key_asym.data[1].co = (2.5, 0.2, 0)
+            self.assertEqual(run_mirror(obj_asym), {"FINISHED"})
+            out_asym = obj_asym.data.shape_keys.key_blocks["K_R_TO_L"]
+            self.assertEqual(
+                tuple(round(v, 4) for v in out_asym.data[0].co), (-1.5, 0.2, 0.0)
+            )
+        finally:
+            for obj in created:
+                bpy.data.objects.remove(obj, do_unlink=True)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
