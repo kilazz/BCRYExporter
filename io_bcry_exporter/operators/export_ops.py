@@ -51,9 +51,22 @@ def _unique_quick_export_output(output_dir, stem):
         ".skin",
         ".mtl",
         ".cryasset",
+        ".anm.cryasset",
         ".lyr",
+        ".rcdone",
         ".cdf",
         ".chrparams",
+        ".anm",
+        ".caf",
+        ".i_caf",
+        ".animsettings",
+        ".$animsettings",
+        ".tif",
+        ".dds",
+        ".morph",
+        ".morphs",
+        ".log",
+        ".import.log",
     )
     try:
         existing_names = {name.lower() for name in os.listdir(output_dir)}

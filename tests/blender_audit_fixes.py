@@ -11618,6 +11618,33 @@ class AuditFixTests(unittest.TestCase):
             chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
             self.assertEqual(chosen.name, "scene_2.dae")
 
+    def test_quick_export_name_collisions_include_all_generated_sidecars(self):
+        import tempfile
+
+        sidecar_names = [
+            "scene.rcdone",
+            "scene.anm",
+            "scene.anm.cryasset",
+            "scene.caf",
+            "scene.i_caf",
+            "scene.animsettings",
+            "scene.$animsettings",
+            "scene.tif",
+            "scene.dds",
+            "scene.morph",
+            "scene.morphs",
+            "scene.log",
+            "scene.import.log",
+        ]
+        for sidecar in sidecar_names:
+            with (
+                self.subTest(sidecar=sidecar),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                (Path(temp_dir) / sidecar).write_text("", encoding="utf-8")
+                chosen = Path(_unique_quick_export_output(temp_dir, "scene"))
+                self.assertEqual(chosen.name, "scene_1.dae", sidecar)
+
     def test_d10_bake_deformation_bakes_frames_and_restores_range(self):
         armature = self._armature("Rig")
         mesh = self._mesh("Body")
