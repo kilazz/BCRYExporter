@@ -9306,10 +9306,27 @@ class AuditFixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "source"
             source.mkdir()
-            for output in (source, source / "output", source / "nested" / "output"):
-                with self.subTest(output=output):
+            containment_cases = [
+                (source, output)
+                for output in (source, source / "output", source / "nested" / "output")
+            ]
+            case_source = source.parent / source.name.upper()
+            if case_source.resolve() == source.resolve():
+                containment_cases.extend(
+                    [(case_source, case_source), (case_source, case_source / "output")]
+                )
+            alias = source.parent / "source_alias"
+            try:
+                alias.symlink_to(source, target_is_directory=True)
+            except OSError:
+                pass  # Symlink creation requires privileges on some systems.
+            else:
+                containment_cases.extend([(alias, alias), (alias, alias / "output")])
+
+            for case_source_dir, output in containment_cases:
+                with self.subTest(source=case_source_dir, output=output):
                     operator = FakeOperator()
-                    operator.source_dir = str(source)
+                    operator.source_dir = str(case_source_dir)
                     operator.output_dir = str(output)
                     result = batch_ops.BCRY_OT_batch_export.execute(
                         operator, bpy.context
