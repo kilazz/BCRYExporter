@@ -1,0 +1,41 @@
+name: Setup Blender
+description: Download and cache a Blender release for headless tests.
+
+inputs:
+  version:
+    description: Blender version, for example 5.2.2
+    required: false
+    default: "5.2.2"
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Blender
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/blender-${{ inputs.version }}
+        key: blender-${{ inputs.version }}-linux-x64-v1
+
+    - name: Download Blender
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        BLENDER_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        series="$(printf '%s' "$BLENDER_VERSION" | cut -d. -f1,2)"
+        archive="$RUNNER_TEMP/blender-$BLENDER_VERSION.tar.xz"
+        curl -fsSL "https://download.blender.org/release/Blender${series}/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o "$archive"
+        tar -xf "$archive" -C "$RUNNER_TEMP"
+        mv "$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64" "$RUNNER_TEMP/blender-${BLENDER_VERSION}"
+
+    - name: Add Blender to PATH
+      shell: bash
+      env:
+        BLENDER_VERSION: ${{ inputs.version }}
+      run: echo "$RUNNER_TEMP/blender-$BLENDER_VERSION" >> "$GITHUB_PATH"
+
+    - name: Check Blender
+      shell: bash
+      run: blender --version | head -n 2
