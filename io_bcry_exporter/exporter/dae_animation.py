@@ -490,6 +490,8 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
 @utils.restore_scene_state
 def save(config):
     """Skeletal animations compiler transaction wrapper."""
+    if getattr(config, "filepath", None):
+        utils.check_output_directory(config.filepath)
     if not config.disable_rc and not os.path.isfile(config.rc_path):
         raise exceptions.NoRcSelectedException()
 

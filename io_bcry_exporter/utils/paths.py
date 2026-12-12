@@ -174,3 +174,19 @@ def trim_path_to(path, trim_to):
             return build_path(*components[index:])
     # Keep the path unchanged when there is nothing to trim.
     return path_normalized
+
+
+def check_output_directory(filepath):
+    """Raise `BCryException` when the export target folder cannot take files."""
+    path = get_absolute_path(filepath)
+    directory = os.path.dirname(path)
+    if not os.path.isdir(directory):
+        raise exceptions.BCryException(
+            f"Output directory does not exist: {directory!r}. "
+            "Choose an existing folder before exporting."
+        )
+    if not os.access(directory, os.W_OK):
+        raise exceptions.BCryException(
+            f"Output directory is not writable: {directory!r}."
+        )
+    return directory

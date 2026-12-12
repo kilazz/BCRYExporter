@@ -1125,6 +1125,9 @@ def _require_export_geometry(config):
 
 def save(config):
     """Execution proxy validating paths and invoking exporter."""
+    # Fail before any file is written when the target folder cannot take it.
+    if getattr(config, "filepath", None):
+        utils.check_output_directory(config.filepath)
     if not config.disable_rc and not os.path.isfile(config.rc_path):
         raise exceptions.NoRcSelectedException()
     _require_export_geometry(config)

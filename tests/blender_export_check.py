@@ -57,6 +57,17 @@ class ExportCheckTests(unittest.TestCase):
         issues = validate_scene()
         self.assertEqual(blocking_issues(issues), [])
 
+    def test_export_to_missing_folder_cancels(self):
+        import tempfile
+
+        self._make_export_object()
+        missing = Path(tempfile.gettempdir()) / "bcry_missing_dir" / "out.dae"
+        with self.assertRaises(RuntimeError) as context:
+            bpy.ops.bcry.export_to_game(
+                "EXEC_DEFAULT", filepath=str(missing), disable_rc=True
+            )
+        self.assertIn("Output directory does not exist", str(context.exception))
+
     def test_export_without_path_cancels_before_writing(self):
         self._make_export_object()
         with self.assertRaises(RuntimeError) as context:
