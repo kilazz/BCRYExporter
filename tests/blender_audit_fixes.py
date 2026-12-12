@@ -14048,6 +14048,53 @@ class AuditFixTests(unittest.TestCase):
         self.assertAlmostEqual(sampled_aa[1]["output"][0], 90.0, places=3)
         self.assertIn("rotation_axis_angle", sampled_aa[0])
 
+    def test_extract_morph_evaluated_source_and_name_collision(self):
+        base = self._mesh("ExtractBase")
+        base.shape_key_add(name="Basis")
+
+        # Source with its own shape key: the operator must take the
+        # evaluated mesh (Basis + key at value 1), shifted in world space.
+        source = self._mesh("SmileSrc")
+        source.shape_key_add(name="Basis")
+        smile = source.shape_key_add(name="K")
+        smile.value = 1.0
+        for vertex in smile.data:
+            vertex.co.x += 0.5
+        source.location = (1.0, 0.0, 0.0)
+
+        # A second source whose name collides with an existing key.
+        clash = self._mesh("Basis")
+        clash.location = (2.0, 0.0, 0.0)
+
+        for obj in bpy.context.scene.objects:
+            obj.select_set(False)
+        for obj in (base, source, clash):
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        root = bpy.data.collections.new("cry_export_nodes")
+        bpy.context.scene.collection.children.link(root)
+        try:
+            result = bpy.ops.bcry.extract_morph()
+        finally:
+            bpy.data.collections.remove(root)
+        self.assertEqual(result, {"FINISHED"})
+        keys = base.data.shape_keys.key_blocks
+        names = [key.name for key in keys]
+        # No .001 duplicates: the clashing source is skipped instead.
+        self.assertEqual(names, ["Basis", "SmileSrc"], names)
+        extracted = keys["SmileSrc"]
+        # Evaluated source vertex: base -0.5, +0.5 from the source key,
+        # +1.0 world offset; check the delta against the base Basis so
+        # the test does not depend on suite-shared state.
+        basis_x = keys["Basis"].data[0].co.x
+        # Without the evaluated key the delta would be exactly the 1.0
+        # world offset; the source key adds its +0.5 shift on top.
+        self.assertGreater(extracted.data[0].co.x - basis_x, 1.0)
+
+        for obj in (source, clash):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.objects.remove(base, do_unlink=True)
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,
