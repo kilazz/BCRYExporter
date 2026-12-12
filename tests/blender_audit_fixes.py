@@ -8702,6 +8702,49 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(mesh_node.getElementsByTagName("vcount"), [])
         self.assertIn("COLOR", {input_.getAttribute("semantic") for input_ in inputs})
 
+    def test_e08_output_inside_source_is_rejected(self):
+        import tempfile
+
+        from io_bcry_exporter.operators import batch_ops
+
+        class FakeOperator:
+            source_dir = ""
+            output_dir = ""
+            file_list_path = ""
+            pre_export_script = ""
+            file_pattern = "*.blend"
+            keep_subfolders = True
+            check_only = False
+            run_rc = False
+            use_bone_detection = False
+            bone_names = ""
+            detect_only = False
+            detect_inverse = False
+            restore_original = False
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source"
+            source.mkdir()
+            for output in (source, source / "output", source / "nested" / "output"):
+                with self.subTest(output=output):
+                    operator = FakeOperator()
+                    operator.source_dir = str(source)
+                    operator.output_dir = str(output)
+                    result = batch_ops.BCRY_OT_batch_export.execute(
+                        operator, bpy.context
+                    )
+                    self.assertEqual(result, {"CANCELLED"})
+                    self.assertNotIn("FINISHED", result)
+                    self.assertTrue(
+                        any(level == {"ERROR"} for level, _ in operator.reports)
+                    )
+
     def test_e06_keyboard_interrupt_and_system_exit_propagate(self):
         import tempfile
 

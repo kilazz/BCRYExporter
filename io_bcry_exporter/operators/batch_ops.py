@@ -184,10 +184,14 @@ class BCRY_OT_batch_export(bpy.types.Operator):
         if not has_file_list and not source.is_dir():
             self.report({"ERROR"}, "Source folder does not exist.")
             return {"CANCELLED"}
-        if output is not None and not self.check_only and output == source:
+        if (
+            output is not None
+            and not self.check_only
+            and (output == source or output.is_relative_to(source))
+        ):
             self.report(
                 {"ERROR"},
-                "Output folder must differ from the source folder.",
+                "Output folder must differ from and not be inside the source folder.",
             )
             return {"CANCELLED"}
 
