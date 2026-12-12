@@ -14382,6 +14382,60 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(node.getAttribute("Name"), "Body")
         self.assertEqual(node.getAttribute("SurfaceType"), "")
 
+    def test_e01_batch_detected_bone_filters_export_bone_list(self):
+        from io_bcry_exporter.exporter.dae_geometry import (
+            _batch_detected_bone_filter,
+            _filter_bone_subtree,
+        )
+        from io_bcry_exporter.operators.batch_ops import _detect_bone
+
+        # Filename detection (case-insensitive substring on the stem).
+        self.assertEqual(_detect_bone("Hero_Pelvis.blend", ["pelvis"]), "pelvis")
+        self.assertEqual(_detect_bone("Hero_PELVIS.blend", ["Pelvis"]), "Pelvis")
+        self.assertIsNone(_detect_bone("Hero_Arm.blend", ["pelvis"]))
+
+        # Fake bones: root -> pelvis -> leg -> foot, plus an arm branch.
+        class FakeBone:
+            def __init__(self, name, children=()):
+                self.name = name
+                self.children = list(children)
+
+        foot = FakeBone("Bip01 L Foot")
+        leg = FakeBone("Bip01 L Leg", [foot])
+        pelvis = FakeBone("Bip01 Pelvis", [leg])
+        arm = FakeBone("Bip01 L Arm")
+        root = FakeBone("Bip01", [pelvis, arm])
+
+        # No detection -> full tree.
+        self.assertEqual(_filter_bone_subtree([root], None), [root])
+        self.assertEqual(_filter_bone_subtree([root], ""), [root])
+        # Detected pelvis -> only the pelvis subtree root.
+        self.assertEqual(_filter_bone_subtree([root], "pelvis"), [pelvis])
+        # Case-insensitive substring on the bone name.
+        self.assertEqual(_filter_bone_subtree([root], "L LEG"), [leg])
+        # No match -> nothing written.
+        self.assertEqual(_filter_bone_subtree([root], "no-such-bone"), [])
+
+        # The scene key is the bridge between batch and exporter.
+        scene = bpy.context.scene
+        sentinel = object()
+        previous = scene.get("bcry_batch_detected_bone", sentinel)
+        try:
+            scene["bcry_batch_detected_bone"] = "  Pelvis  "
+            self.assertEqual(_batch_detected_bone_filter(bpy), "Pelvis")
+            scene["bcry_batch_detected_bone"] = "   "
+            self.assertIsNone(_batch_detected_bone_filter(bpy))
+            scene["bcry_batch_detected_bone"] = 123
+            self.assertIsNone(_batch_detected_bone_filter(bpy))
+            if "bcry_batch_detected_bone" in scene:
+                del scene["bcry_batch_detected_bone"]
+            self.assertIsNone(_batch_detected_bone_filter(bpy))
+        finally:
+            if previous is not sentinel:
+                scene["bcry_batch_detected_bone"] = previous
+            elif "bcry_batch_detected_bone" in scene:
+                del scene["bcry_batch_detected_bone"]
+
     def test_game_profile_validation_and_stamp(self):
         from io_bcry_exporter.exporter.export_metadata import (
             read_metadata,

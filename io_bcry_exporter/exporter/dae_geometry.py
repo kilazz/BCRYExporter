@@ -64,6 +64,41 @@ def _restore_export_names(snapshot):
         item.name = name
 
 
+def _batch_detected_bone_filter(bpy_module):
+    """Return the batch-detected bone name from the scene, or None.
+
+    Batch export (E01) stores the filename-detected bone in
+    ``scene["bcry_batch_detected_bone"]``. When set, bone lists are
+    restricted to the subtree rooted at that bone so only the
+    detected bone (+ descendants) is written; otherwise the full
+    skeleton is written as before.
+    """
+    try:
+        value = bpy_module.context.scene.get("bcry_batch_detected_bone")
+    except (AttributeError, TypeError, RuntimeError, ValueError):
+        return None
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _filter_bone_subtree(bones, detected_name):
+    """Keep only the bone whose name matches `detected_name` (casefolded
+    substring match in the spirit of `_detect_bone`), plus its subtree.
+    Returns the filtered root list (empty when nothing matches).
+    """
+    if not detected_name:
+        return list(bones)
+    needle = detected_name.casefold()
+    stack = list(bones)
+    while stack:
+        bone = stack.pop(0)
+        if needle in bone.name.casefold():
+            return [bone]
+        stack.extend(bone.children)
+    return []
+
+
 class CrytekDaeExporter(CrytekDaeExporterBase):
     """COLLADA Exporter class specializing in static, animated, and skinned geometries."""
 
@@ -960,14 +995,20 @@ class CrytekDaeExporter(CrytekDaeExporterBase):
                 # Восстановлен умный обход привязки скелета без парентинга через модификатор Armature
                 armature = utils.get_armature_for_object(object_)
                 if node_type in ("chr", "skin") and armature:
+                    detected = _batch_detected_bone_filter(bpy)
                     self._write_bone_list(
-                        utils.get_root_bones(armature), object_, parent_node, group
+                        _filter_bone_subtree(utils.get_root_bones(armature), detected),
+                        object_,
+                        parent_node,
+                        group,
                     )
 
                     armature_physic = utils.get_armature_physic(armature)
                     if armature_physic:
                         self._write_bone_list(
-                            utils.get_root_bones(armature_physic),
+                            _filter_bone_subtree(
+                                utils.get_root_bones(armature_physic), detected
+                            ),
                             armature_physic,
                             parent_node,
                             group,

@@ -29,6 +29,8 @@ from ..core.logger import bcPrint
 from ..engine.compiler import RCInstance
 from .dae_geometry import (
     CrytekDaeExporter,
+    _batch_detected_bone_filter,
+    _filter_bone_subtree,
     _restore_export_names,
     _snapshot_export_names,
 )
@@ -255,8 +257,12 @@ class CrytekDaeAnimationExporter(CrytekDaeExporter):
                 armature = utils.get_armature_from_node(group)
                 if armature is not None:
                     self._write_transforms(armature, node)
+                    detected = _batch_detected_bone_filter(bpy)
                     self._write_bone_list(
-                        utils.get_root_bones(armature), armature, node, group
+                        _filter_bone_subtree(utils.get_root_bones(armature), detected),
+                        armature,
+                        node,
+                        group,
                     )
 
                 node.appendChild(self._create_cryengine_extra(group))
