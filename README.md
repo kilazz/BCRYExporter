@@ -69,7 +69,7 @@ git diff --check
 git diff --cached --check
 ```
 
-CI uses Blender **5.2.2 LTS** from the official release archive and runs the same suites plus extension validation.
+CI uses Blender **5.2.2 LTS** (embedded Python **3.13**) from the official release archive; tooling Python is **3.13** to match it. CI runs the same suites plus extension validation.
 
 ## Safety
 
