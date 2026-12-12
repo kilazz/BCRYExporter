@@ -83,6 +83,38 @@ class CryToolsTests(unittest.TestCase):
         self.assertGreater(output.data.vertices[0].co.x, base.data.vertices[0].co.x)
         self.assertEqual(len(output.data.materials), 1)
 
+    def test_lod_names_are_numeric_and_sorted(self):
+        from io_bcry_exporter.utils.export_node import (
+            _lod_match,
+            changed_lod_name,
+            get_lod_geometries,
+        )
+
+        for name in ("X_LOD1", "X_LOD2", "X_LOD10", "Body_LOD3"):
+            self.assertIsNotNone(_lod_match(name), name)
+        for name in (
+            "X_LODA",
+            "X_LOD01",
+            "X_LOD0",
+            "X_LOD1_EXTRA",
+            "X_LOD1.001",
+            "_LOD1",
+            "X_LOD",
+        ):
+            self.assertIsNone(_lod_match(name), name)
+
+        self.assertEqual(changed_lod_name("X_LOD10"), "_lod10_X")
+        with self.assertRaises(ValueError):
+            changed_lod_name("X_LODA")
+
+        base = self._mesh("LodBase")
+        for suffix in ("10", "2", "1"):
+            self._mesh(f"LodBase_LOD{suffix}")
+        self.assertEqual(
+            [obj.name for obj in get_lod_geometries(base)],
+            ["LodBase_LOD1", "LodBase_LOD2", "LodBase_LOD10"],
+        )
+
     def test_mirror_morphs_create_new_filter_repeat_and_in_place(self):
         base = self._mesh("MirrorBase")
         base.shape_key_add(name="Basis", from_mix=False)
