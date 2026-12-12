@@ -725,35 +725,109 @@ class BCRY_OT_pose_morph_shape(bpy.types.Operator):
             self.report({"ERROR"}, f"Shape key '{name}' already exists.")
             return {"CANCELLED"}
 
-        # Evaluate the rest pose without other shape-key influence.
-        saved_values = {}
-        if existing is not None:
-            for block in existing.key_blocks:
-                saved_values[block.name] = block.value
-                block.value = 0.0
-            context.view_layer.update()
+        original_key_names = (
+            {key.name for key in existing.key_blocks} if existing is not None else set()
+        )
+        original_key_coordinates = (
+            [
+                (key.name, [vertex.co.copy() for vertex in key.data])
+                for key in existing.key_blocks
+            ]
+            if existing is not None
+            else []
+        )
+        original_key_values = (
+            [(key.name, key.value) for key in existing.key_blocks]
+            if existing is not None
+            else []
+        )
+
         try:
-            depsgraph = context.evaluated_depsgraph_get()
-            evaluated = obj.evaluated_get(depsgraph)
-            eval_mesh = evaluated.to_mesh()
-            try:
-                coords = [vertex.co.copy() for vertex in eval_mesh.vertices]
-            finally:
-                evaluated.to_mesh_clear()
-        finally:
+            # Evaluate the rest pose without other shape-key influence.
+            saved_values = {}
             if existing is not None:
                 for block in existing.key_blocks:
-                    if block.name in saved_values:
-                        block.value = saved_values[block.name]
+                    saved_values[block.name] = block.value
+                    block.value = 0.0
                 context.view_layer.update()
-        if len(coords) != len(obj.data.vertices):
-            self.report({"ERROR"}, "Evaluated mesh vertex count mismatch.")
+            try:
+                depsgraph = context.evaluated_depsgraph_get()
+                evaluated = obj.evaluated_get(depsgraph)
+                eval_mesh = evaluated.to_mesh()
+                try:
+                    coords = [vertex.co.copy() for vertex in eval_mesh.vertices]
+                finally:
+                    evaluated.to_mesh_clear()
+            finally:
+                if existing is not None:
+                    for block in existing.key_blocks:
+                        if block.name in saved_values:
+                            block.value = saved_values[block.name]
+                    context.view_layer.update()
+            if len(coords) != len(obj.data.vertices):
+                raise ValueError("Evaluated mesh vertex count mismatch.")
+
+            _ensure_shape_keys(obj)
+            key = obj.shape_key_add(name=name, from_mix=False)
+            for index, co in enumerate(coords):
+                key.data[index].co = co
+        except BaseException as exception:  # noqa: BLE001 - preserve original
+            restoration_errors = []
+            current_keys = obj.data.shape_keys
+
+            def restore_original_keys():
+                if current_keys is None:
+                    return
+                for key_name, coordinates in original_key_coordinates:
+                    key = current_keys.key_blocks.get(key_name)
+                    if key is None:
+                        continue
+                    for key_vertex, original in zip(key.data, coordinates):
+                        key_vertex.co = original
+
+            def restore_original_values():
+                if current_keys is None:
+                    return
+                for key_name, value in original_key_values:
+                    key = current_keys.key_blocks.get(key_name)
+                    if key is not None:
+                        key.value = value
+
+            def remove_created_keys():
+                if current_keys is None:
+                    return
+                for key in list(current_keys.key_blocks):
+                    if key.name in original_key_names:
+                        continue
+                    obj.shape_key_remove(key)
+
+            def update_mesh():
+                obj.data.update()
+                context.view_layer.update()
+
+            _restore_step(
+                "restore original pose key coordinates",
+                restore_original_keys,
+                restoration_errors,
+            )
+            _restore_step(
+                "remove created pose key", remove_created_keys, restoration_errors
+            )
+            _restore_step(
+                "restore original pose key influences",
+                restore_original_values,
+                restoration_errors,
+            )
+            _restore_step(
+                "update pose key restoration", update_mesh, restoration_errors
+            )
+            _attach_restoration_errors(exception, restoration_errors)
+            rendered_message = "\n".join(
+                [str(exception), *getattr(exception, "__notes__", [])]
+            )
+            self.report({"ERROR"}, rendered_message)
             return {"CANCELLED"}
 
-        _ensure_shape_keys(obj)
-        key = obj.shape_key_add(name=name, from_mix=False)
-        for index, co in enumerate(coords):
-            key.data[index].co = co
         self.report({"INFO"}, f"Created pose shape '{name}'.")
         return {"FINISHED"}
 

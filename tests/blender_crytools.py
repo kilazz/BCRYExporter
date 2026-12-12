@@ -299,6 +299,149 @@ class CryToolsTests(unittest.TestCase):
         self.assertIn("FINISHED", result)
         self.assertIsNotNone(base.data.shape_keys.key_blocks.get("Smile_R_TO_L"))
 
+    def test_pose_morph_shape_exception_restores_keys_values_and_created_key(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        real_obj = self._mesh()
+        real_obj.shape_key_add(name="Basis", from_mix=False)
+        existing = real_obj.shape_key_add(name="Existing", from_mix=False)
+        existing_point = existing.data[0].co.copy()
+        existing_point.x += 0.25
+        existing.data[0].co = existing_point
+        existing.value = 0.4
+        original_coordinates = [
+            [vertex.co.copy() for vertex in key.data]
+            for key in real_obj.data.shape_keys.key_blocks
+        ]
+        original_values = [key.value for key in real_obj.data.shape_keys.key_blocks]
+        original_names = {key.name for key in real_obj.data.shape_keys.key_blocks}
+        armature = self._armature("PoseRig")
+        real_obj.modifiers.new("Armature", "ARMATURE").object = armature
+        bpy.context.view_layer.objects.active = real_obj
+        injected = RuntimeError("injected pose shape failure")
+        real_shape_key_add = real_obj.shape_key_add
+        real_shape_key_remove = real_obj.shape_key_remove
+
+        class ObjProxy:
+            type = "MESH"
+
+            def __init__(self, real):
+                self.real = real
+                self.modifiers = [SimpleNamespace(type="ARMATURE")]
+                self.name = real.name
+
+            @property
+            def data(self):
+                return self.real.data
+
+            @property
+            def matrix_world(self):
+                return self.real.matrix_world
+
+            def shape_key_add(self, name, from_mix=False):
+                key = real_shape_key_add(name=name, from_mix=from_mix)
+                if name == "PoseShape":
+                    raise injected
+                return key
+
+            def shape_key_remove(self, key):
+                real_shape_key_remove(key)
+
+            def evaluated_get(self, _depsgraph):
+                vertex_count = len(self.real.data.vertices)
+                evaluated_mesh = SimpleNamespace(
+                    vertices=[
+                        SimpleNamespace(co=vertex.co.copy())
+                        for vertex in self.real.data.vertices[:vertex_count]
+                    ]
+                )
+                return SimpleNamespace(
+                    type="MESH",
+                    to_mesh=lambda: evaluated_mesh,
+                    to_mesh_clear=lambda: None,
+                )
+
+        class FakeOperator:
+            name = "PoseShape"
+
+            def report(self, level, message):
+                pass
+
+        output = morph_ops.BCRY_OT_pose_morph_shape.execute(
+            FakeOperator(),
+            SimpleNamespace(
+                active_object=ObjProxy(real_obj),
+                view_layer=bpy.context.view_layer,
+                evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get,
+            ),
+        )
+        self.assertEqual(output, {"CANCELLED"})
+        self.assertNotIn("FINISHED", output)
+        current_keys = real_obj.data.shape_keys.key_blocks
+        self.assertEqual({key.name for key in current_keys}, original_names)
+        for key, originals in zip(current_keys, original_coordinates):
+            for key_vertex, original in zip(key.data, originals):
+                self.assertEqual(key_vertex.co, original)
+        self.assertEqual([key.value for key in current_keys], original_values)
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
+    def test_pose_morph_shape_evaluation_exception_restores_original(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        obj = self._mesh()
+        obj.shape_key_add(name="Basis", from_mix=False)
+        key = obj.shape_key_add(name="Existing", from_mix=False)
+        key.value = 0.4
+        original_coordinates = [
+            [vertex.co.copy() for vertex in key_block.data]
+            for key_block in obj.data.shape_keys.key_blocks
+        ]
+        original_values = [
+            key_block.value for key_block in obj.data.shape_keys.key_blocks
+        ]
+        original_names = {
+            key_block.name for key_block in obj.data.shape_keys.key_blocks
+        }
+        injected = RuntimeError("injected pose evaluation failure")
+
+        class ObjProxy:
+            type = "MESH"
+
+            def __init__(self, real):
+                self.real = real
+                self.modifiers = [SimpleNamespace(type="ARMATURE")]
+                self.name = real.name
+
+            @property
+            def data(self):
+                return self.real.data
+
+            def evaluated_get(self, _depsgraph):
+                raise injected
+
+        class FakeOperator:
+            name = "PoseShape"
+
+            def report(self, level, message):
+                pass
+
+        context = SimpleNamespace(
+            active_object=ObjProxy(obj),
+            view_layer=bpy.context.view_layer,
+            evaluated_depsgraph_get=bpy.context.evaluated_depsgraph_get,
+        )
+        output = morph_ops.BCRY_OT_pose_morph_shape.execute(FakeOperator(), context)
+        self.assertEqual(output, {"CANCELLED"})
+        current_keys = obj.data.shape_keys.key_blocks
+        self.assertEqual({key_block.name for key_block in current_keys}, original_names)
+        for key_block, originals in zip(current_keys, original_coordinates):
+            for key_vertex, original in zip(key_block.data, originals):
+                self.assertEqual(key_vertex.co, original)
+        self.assertEqual(
+            [key_block.value for key_block in current_keys], original_values
+        )
+        self.assertEqual(getattr(injected, "__notes__", []), [])
+
     def test_transfer_morphs_exception_restores_original_and_created_keys(self):
         from unittest import mock
 
