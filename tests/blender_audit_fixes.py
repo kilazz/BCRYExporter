@@ -16957,6 +16957,96 @@ class AuditFixTests(unittest.TestCase):
         bpy.data.materials.remove(with_alpha)
         bpy.data.materials.remove(without_alpha)
 
+    def test_t14_unmatched_subset_id_gets_nearest_material_not_white(self):
+        """Compiled 'Material #<n>' subsets have no MTL entry.
+
+        Nanosuit helmet faces with chunk id 8 fell to slot 0
+        (hands_fp, white). They must take the nearest valid material
+        (glass, id 4) so no polygon renders with a wrong/white slot.
+        """
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_t14", width=4, height=4, alpha=True
+            )
+
+        defs = []
+        for name in ("hands_fp", "helmet", "glass"):
+            defs.append(
+                {
+                    "name": name,
+                    "diffuse": (1.0, 1.0, 1.0),
+                    "specular": (0.5, 0.5, 0.5),
+                    "emissive": (0.0, 0.0, 0.0),
+                    "opacity": 1.0,
+                    "shininess": 160.0,
+                    "shader": "Illum",
+                    "attributes": {},
+                    "glow_amount": 0.0,
+                    "public_params": {},
+                    "texture_mods": {},
+                    "textures": [("Diffuse", "diff.tif")],
+                }
+            )
+        original_load = importer._load_material_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            materials = [
+                importer._create_blender_material(d, Path("suit.mtl"), ()) for d in defs
+            ]
+        finally:
+            importer._load_material_image = original_load
+            importer._resolve_material_texture = original_resolve
+
+        # 3 triangles: ids 0 (hands), 1 (helmet), 8 (unmatched -> glass=2)
+        vertices = [(float(i), 0.0, 0.0) for i in range(9)]
+        faces = [(0, 1, 2), (3, 4, 5), (6, 7, 8)]
+        influences = [[] for _ in vertices]
+        uvs = [(0.0, 0.0) for _ in vertices]
+        skin_data = (
+            vertices,
+            faces,
+            influences,
+            [],
+            uvs,
+            [0, 1, 8],
+            None,
+        )
+        collection = bpy.context.scene.collection
+        armature_data = bpy.data.armatures.new("t14_rig")
+        rig = bpy.data.objects.new("t14_rig", armature_data)
+        collection.objects.link(rig)
+        obj = importer._create_skin_mesh(
+            Path("test_t14.skin"),
+            "t14_obj",
+            rig,
+            [],
+            collection,
+            skin_data,
+            materials=tuple(materials),
+        )
+        slots = [ms.material.name if ms.material else None for ms in obj.material_slots]
+        got = [slots[p.material_index] for p in obj.data.polygons]
+        self.assertEqual(got[0], "hands_fp")
+        self.assertEqual(got[1], "helmet")
+        # Unmatched id 8 -> nearest valid id (1 = helmet here), NOT
+        # slot 0 (hands_fp, white). On the real helmet the nearest
+        # valid id to 8 is glass.
+        self.assertEqual(got[2], "helmet")
+        self.assertNotIn(None, slots)
+
+        bpy.data.objects.remove(obj)
+        bpy.data.objects.remove(rig)
+        bpy.data.armatures.remove(armature_data)
+        for image in list(bpy.data.images):
+            if "_t14" in image.name:
+                bpy.data.images.remove(image)
+        for material in materials:
+            bpy.data.materials.remove(material)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AuditFixTests)

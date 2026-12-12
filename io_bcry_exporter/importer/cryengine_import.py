@@ -2726,6 +2726,25 @@ def _create_skin_mesh(
     # just one (or a few). Attaching all of them puts e.g. collar/glow
     # slots on the body mesh, where users then edit the wrong material.
     used_ids = sorted({mid for mid in face_material_ids if 0 <= mid < len(materials)})
+    # Faces with an id that has no MTL match (compiled subsets named
+    # 'Material #<n>', e.g. nanosuit helmet id 8 under the visor)
+    # must not fall to slot 0 (hands_fp white): give them the nearest
+    # valid id so no polygon is left material-less (white).
+    nearest_valid = {}
+    for mid in {m for m in face_material_ids if not (0 <= m < len(materials))}:
+        if not used_ids:
+            break
+        nearest_valid[mid] = min(used_ids, key=lambda u: (abs(u - mid), u))
+    if nearest_valid:
+        face_material_ids = [nearest_valid.get(m, m) for m in face_material_ids]
+        used_ids = sorted({m for m in face_material_ids if 0 <= m < len(materials)})
+        LOGGER.warning(
+            "Skin '%s': face material id(s) %s have no MTL match; "
+            "assigned nearest valid material(s) %s (no white faces)",
+            path,
+            sorted(nearest_valid),
+            sorted(set(nearest_valid.values())),
+        )
     if used_ids and len(used_ids) < len(materials):
         remap = {old: new for new, old in enumerate(used_ids)}
         face_material_ids = [remap.get(mid, 0) for mid in face_material_ids]
