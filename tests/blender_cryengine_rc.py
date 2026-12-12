@@ -327,6 +327,94 @@ class CryEngineRCTests(unittest.TestCase):
             bpy.data.objects.remove(mesh_object, do_unlink=True)
 
     @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
+    def test_chr_node_compiles_a_skeleton(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for obj in list(bpy.data.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            for collection in list(bpy.data.collections):
+                bpy.data.collections.remove(collection)
+
+            export_collection = bpy.data.collections.new("cry_export_nodes")
+            bpy.context.scene.collection.children.link(export_collection)
+            group = bpy.data.collections.new("Hero.chr")
+            export_collection.children.link(group)
+
+            armature_data = bpy.data.armatures.new("HeroRig")
+            armature = bpy.data.objects.new("HeroRig", armature_data)
+            bpy.context.scene.collection.objects.link(armature)
+            group.objects.link(armature)
+            bpy.context.view_layer.objects.active = armature
+            bpy.ops.object.mode_set(mode="EDIT")
+            pelvis = armature_data.edit_bones.new("Bip01 Pelvis")
+            pelvis.head = (0.0, 0.0, 0.0)
+            pelvis.tail = (0.0, 0.0, 0.3)
+            spine = armature_data.edit_bones.new("Bip01 Spine")
+            spine.head = (0.0, 0.0, 0.3)
+            spine.tail = (0.0, 0.0, 0.6)
+            spine.parent = pelvis
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+            bpy.ops.mesh.primitive_cube_add(size=0.5, location=(0.0, 0.0, 0.3))
+            mesh_object = bpy.context.active_object
+            mesh_object.name = "HeroBody"
+            group.objects.link(mesh_object)
+            for collection in list(mesh_object.users_collection):
+                if collection != group:
+                    collection.objects.unlink(mesh_object)
+            mesh_object.data.materials.append(bpy.data.materials.new("HeroBody"))
+            mesh_object.vertex_groups.new(name="Bip01 Pelvis")
+            mesh_object.vertex_groups["Bip01 Pelvis"].add(
+                list(range(len(mesh_object.data.vertices))), 1.0, "REPLACE"
+            )
+            mesh_object.parent = armature
+            modifier = mesh_object.modifiers.new(name="Armature", type="ARMATURE")
+            modifier.object = armature
+
+            config = SimpleNamespace(
+                filepath=str(root / "Hero.dae"),
+                apply_modifiers=True,
+                merge_all_nodes=False,
+                export_selected_nodes=False,
+                custom_normals=True,
+                use_f32_vertex_format=False,
+                eight_weights_per_vertex=False,
+                vcloth_pre_process=False,
+                fix_weights=False,
+                export_for_lumberyard=False,
+                legacy_rc=False,
+                make_layer=False,
+                make_chrparams=False,
+                make_cdf=False,
+                convert_textures=False,
+                generate_materials=True,
+                include_material_textures=False,
+                save_dae=True,
+                disable_rc=False,
+                save_tiffs=False,
+                run_in_profiler=False,
+                is_animation_process=False,
+                bcry_version="test",
+                rc_path=str(RC_PATH),
+                texture_rc_path="",
+                game_dir=str(root),
+            )
+            save(config)
+
+            compiled = next(
+                path
+                for path in root.iterdir()
+                if path.suffix.casefold() == ".chr" and path.is_file()
+            )
+            summary = inspect_rc_output(str(compiled))
+            self.assertGreaterEqual(summary["bones"], 2)
+
+            for group_to_remove in (group, export_collection):
+                bpy.data.collections.remove(group_to_remove)
+            bpy.data.objects.remove(mesh_object, do_unlink=True)
+            bpy.data.objects.remove(armature, do_unlink=True)
+
+    @unittest.skipUnless(RC_PATH.is_file(), "CryEngine RC not available")
     def test_icaf_node_compiles_to_intermediate_caf(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -399,6 +487,22 @@ class CryEngineRCTests(unittest.TestCase):
             icaf = root / "Walk.i_caf"
             self.assertTrue(icaf.is_file())
             self.assertGreater(icaf.stat().st_size, 0)
+
+            # Frames 1..11 stay 11 samples at the RC rate of 30 fps.
+            import struct
+
+            from io_bcry_exporter.importer import chunk_reader
+
+            parsed = chunk_reader.parse_chunks(icaf)
+            timing = next(
+                entries[0].data
+                for chunk_type, entries in parsed.chunks.items()
+                if chunk_reader.chunk_type_name(chunk_type) == "Timing"
+            )
+            samples = struct.unpack_from("<i", timing, 0)[0]
+            samples_per_second = struct.unpack_from("<f", timing, 4)[0]
+            self.assertEqual(samples, 11)
+            self.assertAlmostEqual(samples_per_second, 30.0, places=4)
 
             # Leave the scene clean for the tests that follow.
             for group_to_remove in (group, export_collection):
