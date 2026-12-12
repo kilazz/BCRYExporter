@@ -134,21 +134,31 @@ def _flow_draw():
             mesh.free_tangents()
     if not positions:
         return
-    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-    batch = batch_for_shader(shader, "LINES", {"pos": positions})
-    shader.bind()
-    color = (1.0, 0.75, 0.1, max(0.0, min(1.0, _FLOW_DRAW_CONFIG["opacity"])))
-    shader.uniform_float("color", color)
     try:
-        old_blend = gpu.state.blend_get()
-    except (RuntimeError, ValueError, TypeError, AttributeError):
-        old_blend = None
-    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
-        gpu.state.blend_set("ALPHA")
-    batch.draw(shader)
-    with suppress(RuntimeError, ValueError, TypeError, AttributeError):
-        if old_blend is not None:
-            gpu.state.blend_set(old_blend)
+        shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        batch = batch_for_shader(shader, "LINES", {"pos": positions})
+        shader.bind()
+        color = (
+            1.0,
+            0.75,
+            0.1,
+            max(0.0, min(1.0, _FLOW_DRAW_CONFIG["opacity"])),
+        )
+        shader.uniform_float("color", color)
+        try:
+            old_blend = gpu.state.blend_get()
+        except (RuntimeError, ValueError, TypeError, AttributeError):
+            old_blend = None
+        try:
+            with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+                gpu.state.blend_set("ALPHA")
+            batch.draw(shader)
+        finally:
+            with suppress(RuntimeError, ValueError, TypeError, AttributeError):
+                if old_blend is not None:
+                    gpu.state.blend_set(old_blend)
+    except (RuntimeError, ValueError, TypeError, AttributeError, IndexError):
+        pass  # A failed overlay draw must not break the viewport.
 
 
 _FLOW_DRAW_CONFIG = {"display_length": 1.0, "opacity": 1.0}
@@ -387,7 +397,11 @@ class BCRY_OT_flow_paint_full(bpy.types.Operator):
             self._finish(context)
             return {"FINISHED"}
         if event.type == "ESC":
-            self._cancel_stroke()
+            if self.stroke_backup is not None:
+                self.painting = True
+                self._cancel_stroke()
+            else:
+                self._cancel_stroke()
             self._finish(context)
             return {"CANCELLED"}
         return {"RUNNING_MODAL"}

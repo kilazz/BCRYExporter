@@ -8170,6 +8170,104 @@ class AuditFixTests(unittest.TestCase):
                 if mesh.users == 0:
                     bpy.data.meshes.remove(mesh)
 
+    def test_j25_flow_paint_modal_esc_and_rightclick(self):
+        from types import SimpleNamespace
+
+        from io_bcry_exporter.operators.max_plugin_tools import flow_paint
+
+        obj = self._mesh("FlowModal")
+        mesh = obj.data
+        mesh.uv_layers.new(name="UVMap")
+        layer = flow_paint._get_flow_layer(mesh)
+        for data in layer.data:
+            data.color = (0.25, 0.5, 0.75, 1.0)
+
+        operator = SimpleNamespace()
+        operator.modal = flow_paint.BCRY_OT_flow_paint_full.modal.__get__(
+            operator, SimpleNamespace
+        )
+        operator._cancel_stroke = (
+            flow_paint.BCRY_OT_flow_paint_full._cancel_stroke.__get__(
+                operator, SimpleNamespace
+            )
+        )
+        operator._finish = flow_paint.BCRY_OT_flow_paint_full._finish.__get__(
+            operator, SimpleNamespace
+        )
+        operator.obj = obj
+        operator.prev_mode = "OBJECT"
+        operator.tangents_ready = False
+        operator.original_color_name = layer.name
+        operator.color_layer_name = layer.name
+        operator.painting = True
+        operator.last_hit = None
+        try:
+            mesh.calc_tangents()
+            operator.tangents_ready = True
+        except (RuntimeError, ValueError, AttributeError):
+            operator.tangents_ready = False
+        operator.stroke_backup = flow_paint._snapshot_color_layer(layer)
+        for data in layer.data:
+            data.color = (0.0, 0.0, 0.0, 1.0)
+
+        context = SimpleNamespace(area=None)
+        result = operator.modal(context, SimpleNamespace(type="ESC", value="PRESS"))
+        self.assertEqual(result, {"CANCELLED"})
+        self.assertAlmostEqual(layer.data[0].color[0], 0.25, places=2)
+        self.assertIsNone(operator.stroke_backup)
+
+        # Right-click with no active stroke finishes cleanly.
+        operator.painting = False
+        operator.stroke_backup = None
+        result = operator.modal(
+            context, SimpleNamespace(type="RIGHTMOUSE", value="PRESS")
+        )
+        self.assertEqual(result, {"FINISHED"})
+
+    def test_j26_flow_falloff_and_draw_skip_without_uv(self):
+        from io_bcry_exporter.operators.max_plugin_tools import flow_paint
+
+        self.assertAlmostEqual(flow_paint._falloff_value(0.0, "SMOOTH"), 1.0)
+        self.assertAlmostEqual(flow_paint._falloff_value(1.0, "SMOOTH"), 0.0)
+        self.assertAlmostEqual(flow_paint._falloff_value(0.5, "LINEAR"), 0.5)
+        self.assertAlmostEqual(flow_paint._falloff_value(0.5, "CONSTANT"), 1.0)
+        self.assertAlmostEqual(flow_paint._falloff_value(2.0, "LINEAR"), 0.0)
+
+        obj = self._mesh("FlowNoUV")
+        for layer in list(obj.data.uv_layers):
+            obj.data.uv_layers.remove(layer)
+        flow_paint._get_flow_layer(obj.data)
+        flow_paint._FLOW_DRAW_CONFIG["layer_name"] = flow_paint.FLOW_LAYER
+        flow_paint._FLOW_DRAW_CONFIG["display_length"] = 1.0
+        flow_paint._flow_draw()  # must skip silently, not raise
+
+    def test_j27_aliases_and_keymap_registered(self):
+        from io_bcry_exporter.operators.max_plugin_tools import abnormals
+
+        for name in (
+            "bcry.create_decal",
+            "bcry.flow_paint",
+            "bcry.assign_abnormal_group",
+            "bcry.flow_paint_full",
+            "bcry.abnormals",
+            "bcry.super_array",
+        ):
+            self.assertTrue(hasattr(bpy.ops.bcry, name.rsplit(".", 1)[-1]), name)
+
+        window_manager = bpy.context.window_manager
+        addon = window_manager.keyconfigs.addon
+        self.assertIsNotNone(addon)
+        items = []
+        for keymap in addon.keymaps:
+            items.extend(keymap.keymap_items)
+        flow_items = [item for item in items if item.idname == "bcry.abnormals"]
+        self.assertEqual(len(flow_items), 4)
+        self.assertEqual(
+            {item.properties.group_type for item in flow_items},
+            {"1", "2", "3", "4"},
+        )
+        self.assertEqual(len(abnormals._ADDON_KEYMAPS), 4)
+
     def test_j16_j17_super_array_span_count_and_transform(self):
         source = self._mesh("SuperBase")
         source.location = (1.0, 2.0, 3.0)
