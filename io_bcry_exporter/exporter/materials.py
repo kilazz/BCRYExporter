@@ -500,7 +500,8 @@ def set_material_attributes(material, material_name, material_node):
     specular = Color((1.0, 1.0, 1.0))
     use_default = True
     bsdf = None
-    if material.use_nodes and material.node_tree:
+    # `use_nodes` is deprecated and is scheduled for removal in Blender 6.0.
+    if getattr(material, "use_nodes", True) and material.node_tree:
         bsdf = material.node_tree.nodes.get("Principled BSDF")
     if bsdf is not None:
 

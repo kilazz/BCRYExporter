@@ -454,7 +454,7 @@ def test_material_id_checks():
 def test_readme_documents_required_workflow_and_safety():
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     required = [
-        "Blender **5.2 LTS**",
+        "Blender **5.3 LTS**",
         "blender_audit_fixes.py",
         "blender_crytools.py",
         "blender_export_check.py",

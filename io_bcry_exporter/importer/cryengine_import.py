@@ -265,8 +265,12 @@ def _create_blender_material(definition, mtl_path, search_roots):
     material["cryengine_shader"] = definition["shader"] or "Illum"
     for key, value in definition.get("attributes", {}).items():
         material[f"cryengine_{key}"] = value
-    material.use_nodes = True
+    # `use_nodes` is deprecated and is scheduled for removal in Blender 6.0.
+    if hasattr(material, "use_nodes"):
+        material.use_nodes = True
     node_tree = material.node_tree
+    if node_tree is None:
+        return material
     node_tree.nodes.clear()
     output = node_tree.nodes.new("ShaderNodeOutputMaterial")
     shader = node_tree.nodes.new("ShaderNodeBsdfPrincipled")

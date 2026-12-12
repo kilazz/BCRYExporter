@@ -1,6 +1,6 @@
 # BCRYExporter project audit
 
-Blender target: **5.2 LTS**. Baseline checks: `ruff check`, `ruff format --check`, `compileall`, `git diff --check`, all Blender headless tests, real CryEngine C3 scan.
+Blender target: **5.3 LTS** (5.3.1, embedded Python 3.13). Baseline checks: `ruff check`, `ruff format --check`, `compileall`, `git diff --check`, all Blender headless tests, real CryEngine C3 scan.
 
 Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially fixed, `[!]` blocked / needs external validation, `[-]` documented limitation.
 
@@ -8,7 +8,7 @@ Status legend: `[x]` fixed and regression-tested, `[ ]` pending, `[~]` partially
 
 Counts after the latest audit pass: **89** `[x]`, **94** `[~]`, **0** `[ ]`, **5** `[!]`, **0** `[-]`. The `[~]` items list what is still open in their note; do not read them as complete.
 
-Test evidence: `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (23 tests), and the Blender 5.2 headless suites in `tests/` (the audit suite runs 279 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
+Test evidence (Blender 5.3.1, embedded Python 3.13.13): `python -m ruff check .`, `python -m ruff format --check .`, `python -m compileall io_bcry_exporter tests`, `python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q` (23 tests), and the Blender 5.3 headless suites in `tests/` (the audit suite runs 279 tests; the import suite in `tests/blender_cryengine_import.py` runs 14 tests, all passing). Commands are in `README.md`.
 
 External blockers: **B29**, **G10**, **G11**, **H01**, **H02** need a CryEngine installation, Resource Compiler or real CGF/SKIN/CDF samples. They cannot be closed with this repository alone.
 

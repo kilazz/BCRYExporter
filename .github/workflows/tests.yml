@@ -22,7 +22,7 @@ jobs:
 
       - uses: ./.github/actions/setup-blender
         with:
-          version: "5.2.2"
+          version: "5.3.1"
 
       - name: Install Python tools
         run: python -m pip install --upgrade pip ruff==0.17.3 pytest==9.2.0
@@ -34,7 +34,7 @@ jobs:
           python -m compileall -q io_bcry_exporter tests scripts
           python -m pytest tests/test_build_extension.py tests/test_pure_python_modules.py -q
 
-      - name: Blender 5.2 headless suites
+      - name: Blender 5.3 headless suites
         shell: bash
         run: |
           set -euo pipefail

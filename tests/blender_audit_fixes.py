@@ -12457,7 +12457,7 @@ class AuditFixTests(unittest.TestCase):
             "Leonid Bilousov; Zach Wang",
         )
         self.assertEqual(manifest["version"], "2.0.0")
-        self.assertEqual(manifest["blender_version_min"], "5.2.0")
+        self.assertEqual(manifest["blender_version_min"], "5.3.0")
         self.assertEqual(
             manifest["website"],
             "http://bcry.afcstudio.org/documents/",

@@ -27,7 +27,7 @@ jobs:
 
       - uses: ./.github/actions/setup-blender
         with:
-          version: "5.2.2"
+          version: "5.3.1"
 
       - name: Build extension zip
         run: python scripts/build_extension.py --clean --validate

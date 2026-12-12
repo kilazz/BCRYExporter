@@ -61,8 +61,8 @@ class MaxPluginToolsTests(unittest.TestCase):
     def setUp(self):
         clear_scene()
 
-    def test_blender_52_api_and_registration(self):
-        self.assertEqual(bpy.app.version[:2], (5, 2))
+    def test_blender_53_api_and_registration(self):
+        self.assertEqual(bpy.app.version[:2], (5, 3))
         for operator in (
             "bcry.abnormals",
             "bcry.assign_abnormal_group",

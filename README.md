@@ -1,10 +1,10 @@
 # BCRY Exporter
 
-Blender **5.2 LTS** extension for CryEngine asset export, import and mesh/rigging tools. Fork of [brickengineer/BCRYExporter](https://github.com/brickengineer/BCRYExporter).
+Blender **5.3 LTS** extension for CryEngine asset export, import and mesh/rigging tools. Fork of [brickengineer/BCRYExporter](https://github.com/brickengineer/BCRYExporter).
 
 ## Requirements
 
-- Blender **5.2.2 LTS** only.
+- Blender **5.3.1 LTS** only.
 - CryEngine Resource Compiler (`rc.exe`) for compiled outputs.
 - Windows RC is the validated path; Wine/non-Windows output verification is still external.
 
@@ -49,7 +49,7 @@ LOD nodes use numeric suffixes: `X_LOD1`, `X_LOD2`, …; `.skin` LODs are siblin
 Local Blender path:
 
 ```sh
-BLENDER="C:/Program Files/Blender Foundation/Blender 5.2/blender.exe"
+BLENDER="C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"
 "$BLENDER" -b --factory-startup --python tests/blender_crytools.py
 "$BLENDER" -b --factory-startup --python tests/blender_cryengine_import.py
 "$BLENDER" -b --factory-startup --python tests/blender_export_check.py
@@ -69,7 +69,7 @@ git diff --check
 git diff --cached --check
 ```
 
-CI uses Blender **5.2.2 LTS** (embedded Python **3.13**) from the official release archive; tooling Python is **3.13** to match it. CI runs the same suites plus extension validation.
+CI uses Blender **5.3.1 LTS** (embedded Python **3.13**) from the official release archive; tooling Python is **3.13** to match it. CI runs the same suites plus extension validation.
 
 ## Safety
 

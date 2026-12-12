@@ -26,7 +26,7 @@
 # License:     GPLv3+
 # ------------------------------------------------------------------------------
 
-# Extension metadata lives in blender_manifest.toml (Blender 5.2+).
+# Extension metadata lives in blender_manifest.toml (Blender 5.3+).
 # There is no bl_info dict: the manifest is the single source of truth.
 # ------------------------------------------------------------------------------
 # Module Registration & Reloading System
