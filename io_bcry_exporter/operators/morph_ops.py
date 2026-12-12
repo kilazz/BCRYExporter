@@ -627,6 +627,20 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
             (key.name, [vertex.co.copy() for vertex in key.data])
             for key in obj.data.shape_keys.key_blocks
         ]
+        create_new = getattr(self, "create_new", True)
+        if not isinstance(create_new, bool):
+            self.report({"ERROR"}, "Create New Keys must be a boolean.")
+            return {"CANCELLED"}
+        if create_new:
+            for key in _key_blocks(obj, morph_filter):
+                output_name = f"{key.name}_{direction}"
+                if output_name in original_key_names:
+                    self.report(
+                        {"ERROR"},
+                        f"Shape key '{output_name}' already exists; "
+                        "rejecting repeated mirror output.",
+                    )
+                    return {"CANCELLED"}
 
         try:
             changed = 0
@@ -643,7 +657,7 @@ class BCRY_OT_mirror_morphs(bpy.types.Operator):
                     delta[axis_index] *= -1.0
                     deltas[target_index] = basis.data[target_index].co + delta
 
-                if self.create_new:
+                if create_new:
                     output = obj.shape_key_add(
                         name=f"{key.name}_{direction}", from_mix=False
                     )

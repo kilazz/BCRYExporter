@@ -9541,6 +9541,47 @@ class AuditFixTests(unittest.TestCase):
                 converter._DAEConverter__rename_anm_files(dae_path)
             self.assertIn("Animation output is missing", str(caught.exception))
 
+    def test_c06_repeated_mirror_output_is_rejected(self):
+        from io_bcry_exporter.operators import morph_ops
+
+        obj = self._mesh("MirrorReject")
+        obj.shape_key_add(name="Basis", from_mix=False)
+        source_key = obj.shape_key_add(name="Smile", from_mix=False)
+        source_key.data[0].co.x += 0.1
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+        class FakeOperator:
+            axis = "X"
+            direction = "R_TO_L"
+            morph_filter = ""
+            create_new = True
+
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, message):
+                self.reports.append((level, message))
+
+        first = FakeOperator()
+        self.assertEqual(
+            morph_ops.BCRY_OT_mirror_morphs.execute(first, bpy.context),
+            {"FINISHED"},
+        )
+        names_after_first = [key.name for key in obj.data.shape_keys.key_blocks]
+        second = FakeOperator()
+        self.assertEqual(
+            morph_ops.BCRY_OT_mirror_morphs.execute(second, bpy.context),
+            {"CANCELLED"},
+        )
+        self.assertFalse(any(level == {"FINISHED"} for level, _ in second.reports))
+        self.assertTrue(any(level == {"ERROR"} for level, _ in second.reports))
+        self.assertEqual(
+            [key.name for key in obj.data.shape_keys.key_blocks],
+            names_after_first,
+        )
+
     def test_b04_morph_invalid_property_values_are_cancelled(self):
         from io_bcry_exporter.operators import morph_ops
 
