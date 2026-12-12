@@ -57,6 +57,15 @@ class ExportCheckTests(unittest.TestCase):
         issues = validate_scene()
         self.assertEqual(blocking_issues(issues), [])
 
+    def test_export_without_path_cancels_before_writing(self):
+        self._make_export_object()
+        with self.assertRaises(RuntimeError) as context:
+            bpy.ops.bcry.export_to_game("EXEC_DEFAULT")
+        self.assertIn("export path", str(context.exception))
+        with self.assertRaises(RuntimeError) as context:
+            bpy.ops.bcry.export_animations("EXEC_DEFAULT")
+        self.assertIn("export path", str(context.exception))
+
     def test_bad_transform_and_scale_are_blocking(self):
         obj = self._make_export_object()
         obj.rotation_euler = (0.3, 0.0, 0.0)

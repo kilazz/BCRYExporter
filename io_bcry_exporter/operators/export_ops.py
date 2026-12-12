@@ -707,6 +707,12 @@ class BCRY_OT_export(bpy.types.Operator, ExportHelper):
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug", True)
         try:
+            if not str(getattr(self, "filepath", "") or "").strip():
+                # An empty path makes the exporter write a nameless `.dae` and
+                # RC then fails without any output, so stop before that.
+                return _report_operator_cancelled(
+                    self, "Choose an export path (.dae) before exporting."
+                )
             target_profile = getattr(self, "target_profile", "cryengine")
             if target_profile not in GAME_PROFILES:
                 return _report_operator_cancelled(
@@ -947,6 +953,10 @@ class BCRY_OT_export_animations(bpy.types.Operator, ExportHelper):
     def execute(self, context):
         bcPrint(Configuration.rc_path, "debug")
         try:
+            if not str(getattr(self, "filepath", "") or "").strip():
+                return _report_operator_cancelled(
+                    self, "Choose an export path (.dae) before exporting."
+                )
             if _run_export_check(self):
                 return {"CANCELLED"}
             if not self.disable_rc and not Configuration.configured():
