@@ -55,6 +55,7 @@ io_bcry_exporter.register()
 from io_bcry_exporter.exporter.dae_animation import save as save_animation
 from io_bcry_exporter.exporter.dae_geometry import save
 from io_bcry_exporter.exporter.rc_inspect import inspect_rc_output
+from io_bcry_exporter.importer.cryengine_import import import_cgf
 
 
 class CryEngineRCTests(unittest.TestCase):
@@ -144,6 +145,13 @@ class CryEngineRCTests(unittest.TestCase):
             nodes = inspect_rc_output(str(output / "X.cgf"))["nodes"]
             self.assertIn("X", nodes)
             self.assertIn("$lod1_X", nodes)
+
+            # Import keeps the LOD as an editable `X_LOD1` object.
+            imported = import_cgf(str(output / "X.cgf"))
+            imported_names = {obj.name.split(".")[0] for obj in imported}
+            self.assertIn("X_LOD1", imported_names)
+            for obj in list(imported):
+                bpy.data.objects.remove(obj, do_unlink=True)
 
             bpy.data.objects.remove(lod_object, do_unlink=True)
             bpy.data.collections.remove(group)

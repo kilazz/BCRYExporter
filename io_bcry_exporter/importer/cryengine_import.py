@@ -855,6 +855,17 @@ def _read_cgf_0745_mesh(entry, path, include_normals=False):
     return vertices, faces, uvs, face_material_ids
 
 
+_LOD_NODE_RE = re.compile(r"^\$lod(?P<index>\d+)_(?P<base>.+)$", re.IGNORECASE)
+
+
+def _blender_node_name(name):
+    """Turn an engine `$lodn_X` node name back into a `X_LODn` object name."""
+    match = _LOD_NODE_RE.match(name)
+    if match is None:
+        return name
+    return f"{match.group('base')}_LOD{match.group('index')}"
+
+
 def _read_cgf(path, include_normals=False):
     asset_type = path.suffix[1:].upper()
     if asset_type not in ("CGA", "CGF"):
@@ -1139,6 +1150,7 @@ def _read_cgf(path, include_normals=False):
             payload[:64].split(b"\0", 1)[0].decode("utf-8", errors="replace")
             or f"Node_{chunk_id}"
         )
+        name = _blender_node_name(name)
         object_id, parent_id = struct.unpack_from(endian + "2i", payload, 64)
         prop_length = struct.unpack_from(endian + "i", payload, 200)[0]
         if prop_length < 0 or NODE_CHUNK_HEADER_SIZE + prop_length > len(payload):

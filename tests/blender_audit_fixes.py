@@ -12464,6 +12464,15 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(en.lod_node_name("X_LOD1"), "$lod1_X")
         self.assertEqual(en.lod_node_name("X_LOD10"), "$lod10_X")
 
+        # The importer turns the engine name back into an editable object.
+        from io_bcry_exporter.importer import cryengine_import
+
+        self.assertEqual(cryengine_import._blender_node_name("$lod1_X"), "X_LOD1")
+        self.assertEqual(
+            cryengine_import._blender_node_name("$lod10_Body_01"), "Body_01_LOD10"
+        )
+        self.assertEqual(cryengine_import._blender_node_name("X"), "X")
+
     def test_generate_lods_each_from_base_with_fresh_decimate(self):
         export_root = bpy.data.collections.new("cry_export_nodes")
         bpy.context.scene.collection.children.link(export_root)
