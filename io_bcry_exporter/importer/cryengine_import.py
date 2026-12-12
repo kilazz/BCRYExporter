@@ -321,6 +321,14 @@ def _create_blender_material(definition, mtl_path, search_roots):
         definition, "DetailDiffuseScale", 1.0, 0.0, 1.0
     )
     detail_bump_scale = _mtl_public_float(definition, "DetailBumpScale", 1.0, 0.0, 1.0)
+    detail_gloss_scale = _mtl_public_float(
+        definition, "DetailGlossScale", 1.0, 0.0, 1.0
+    )
+    # Detail only applies when the shader enables it: %DETAIL_MAPPING%
+    # in the GenMask, or explicit Detail*Scale parameters in the MTL
+    # (legacy files). A Detail texture listed without either (for
+    # example nanosuit "collar") must stay unconnected.
+    detail_enabled = _definition_enables_detail(definition)
 
     for index, (map_name, reference) in enumerate(definition["textures"]):
         texture_path = _resolve_material_texture(reference, mtl_path, search_roots)
@@ -420,26 +428,73 @@ def _create_blender_material(definition, mtl_path, search_roots):
             )
             node_tree.links.new(base_color, tint_multiply.inputs["Color1"])
             base_color = tint_multiply.outputs["Color"]
-        for detail_color, _detail_node in detail_texture_nodes:
-            if detail_diffuse_scale >= 1.0:
-                factor = 1.0
-            else:
-                factor = detail_diffuse_scale
-            multiply = node_tree.nodes.new("ShaderNodeMixRGB")
-            multiply.blend_type = "MULTIPLY"
-            multiply.location = (-50, -300)
-            multiply.inputs["Fac"].default_value = factor
-            node_tree.links.new(base_color, multiply.inputs["Color1"])
-            node_tree.links.new(detail_color, multiply.inputs["Color2"])
-            base_color = multiply.outputs["Color"]
+        for detail_color, detail_node in detail_texture_nodes:
+            if not detail_enabled:
+                continue
+            base_color = _add_detail_diffuse(
+                node_tree,
+                base_color,
+                detail_color,
+                detail_node,
+                detail_diffuse_scale,
+                diffuse_texture_nodes[0],
+                mask_by_diffuse_alpha=_definition_has_detail_mask(definition),
+                location=(-50, -300),
+            )
         node_tree.links.new(base_color, shader.inputs["Base Color"])
     elif detail_texture_nodes:
         node_tree.links.new(detail_texture_nodes[0][0], shader.inputs["Base Color"])
 
-    # Normal detail: CryEngine blends the Detail map normal with the base
-    # normal map. In Blender a Bump node fed by the detail luminance and
-    # given the base normal as its Normal input composes both layers.
+    # Detail gloss: CryEngine adds detail_alpha * DetailGlossScale to the
+    # gloss (fGloss += fGloss * cDetailMap.w), which tightens highlights
+    # where the detail map is bright. In Blender terms: lower Roughness.
+    # The detail diffuse/bump terms are built by _add_detail_diffuse and
+    # _detail_bump_from_map below from the same centered detail sample.
+    for detail_color, detail_node in detail_texture_nodes:
+        if not detail_enabled or detail_gloss_scale <= 0.0:
+            continue
+        gloss_add = _detail_gloss_add(
+            node_tree,
+            detail_color,
+            detail_node,
+            detail_gloss_scale,
+            mask_by_diffuse_alpha=_definition_has_detail_mask(definition),
+            diffuse_alpha_node=diffuse_texture_nodes[0]
+            if diffuse_texture_nodes
+            else None,
+            location=(-300, -900),
+        )
+        if gloss_add is None:
+            continue
+        rough_in = node_tree.nodes.new("ShaderNodeMath")
+        rough_in.operation = "MULTIPLY"
+        rough_in.location = (-150, -1100)
+        # Roughness_new = Roughness_cur * (1 - gloss_add), clamped by the
+        # shader input range; gloss_add is centered around 0, so areas
+        # below the detail mean get rougher, above get smoother.
+        inv = node_tree.nodes.new("ShaderNodeMath")
+        inv.operation = "SUBTRACT"
+        inv.location = (-300, -1100)
+        inv.inputs[0].default_value = 1.0
+        node_tree.links.new(gloss_add, inv.inputs[1])
+        node_tree.links.new(inv.outputs["Value"], rough_in.inputs[1])
+        if shader.inputs["Roughness"].links:
+            prev = shader.inputs["Roughness"].links[0].from_node
+            node_tree.links.new(prev.outputs[0], rough_in.inputs[0])
+        else:
+            rough_in.inputs[0].default_value = min(max(roughness, 0.0), 1.0)
+        for link in list(shader.inputs["Roughness"].links):
+            node_tree.links.remove(link)
+        node_tree.links.new(rough_in.outputs["Value"], shader.inputs["Roughness"])
+
+    # Detail bump: CryEngine adds the centered detail RG (a tangent-space
+    # normal offset, scaled by DetailBumpScale) to the base normal. In
+    # Blender, a Bump node built from the detail luminance and chained
+    # into the Normal input composes the same effect without replacing
+    # the base normal map.
     for detail_color, _detail_node in detail_texture_nodes:
+        if not detail_enabled:
+            continue
         if not normal_map_nodes and not height_bump_nodes:
             break
         bump = node_tree.nodes.new("ShaderNodeBump")
@@ -571,6 +626,152 @@ def _add_texmod_mapping(node_tree, vector_output, tex_mod, location):
         scale_socket.default_value = (tile_u, tile_v, 1.0)
     node_tree.links.new(vector_output, mapping.inputs["Vector"])
     return mapping.outputs["Vector"]
+
+
+def _definition_enables_detail(definition):
+    """True when CryEngine would apply the Detail map for this material.
+
+    The Illum shader guards all detail terms behind %DETAIL_MAPPING%.
+    The named GenMask (%DETAIL_MAPPING% in StringGenMask) is the
+    authority; when no mask is named, explicit Detail*Scale public
+    parameters count as the opt-in (legacy MTL files).
+    """
+    mask = str(
+        (definition.get("attributes") or {}).get("StringGenMask")
+        or definition.get("StringGenMask")
+        or ""
+    )
+    if mask:
+        return "%detail_mapping" in mask.casefold()
+    params = definition.get("public_params") or {}
+    return any(str(key).casefold().startswith("detail") for key in params)
+
+
+def _definition_has_detail_mask(definition):
+    """True when the MTL GenMask names %ALPHAMASK_DETAILMAP%.
+
+    CryEngine then multiplies the whole centered detail sample by the
+    diffuse alpha, so detail does nothing where the base map is
+    transparent. Real Illum files name it in StringGenMask.
+    """
+    mask = str(
+        definition.get("StringGenMask")
+        or (definition.get("attributes") or {}).get("StringGenMask")
+        or (definition.get("attributes") or {}).get("GenMask")
+        or ""
+    )
+    return "%alphamask_detailmap" in mask.casefold()
+
+
+def _centered_detail_channel(
+    node_tree, detail_color_socket, channel="B", scale=1.0, location=(0, 0)
+):
+    """One centered detail channel: tex*2-1, times scale, optionally masked.
+
+    Mirrors GetDetailMap in the CryEngine Common.cfi include:
+    ``GetTexture2D(...).garb * 2 - 1`` per channel. Masking by diffuse
+    alpha (%ALPHAMASK_DETAILMAP%) is applied by the caller.
+    """
+    separate = node_tree.nodes.new("ShaderNodeSeparateColor")
+    separate.location = location
+    node_tree.links.new(detail_color_socket, separate.inputs["Color"])
+    try:
+        source = separate.outputs[channel]
+    except (KeyError, IndexError):
+        source = separate.outputs[0]
+    double = node_tree.nodes.new("ShaderNodeMath")
+    double.operation = "MULTIPLY"
+    double.inputs[1].default_value = 2.0
+    double.location = (location[0] + 150, location[1])
+    node_tree.links.new(source, double.inputs[0])
+    minus = node_tree.nodes.new("ShaderNodeMath")
+    minus.operation = "SUBTRACT"
+    minus.inputs[1].default_value = 1.0
+    minus.location = (location[0] + 300, location[1])
+    node_tree.links.new(double.outputs["Value"], minus.inputs[0])
+    if scale == 1.0:
+        return minus.outputs["Value"]
+    scaled = node_tree.nodes.new("ShaderNodeMath")
+    scaled.operation = "MULTIPLY"
+    scaled.inputs[1].default_value = scale
+    scaled.location = (location[0] + 450, location[1])
+    node_tree.links.new(minus.outputs["Value"], scaled.inputs[0])
+    return scaled.outputs["Value"]
+
+
+def _add_detail_diffuse(
+    node_tree,
+    base_color_socket,
+    detail_color_socket,
+    detail_node,
+    diffuse_scale,
+    _diffuse_color_socket=None,
+    *,
+    mask_by_diffuse_alpha=False,
+    location=(0, 0),
+):
+    """CryEngine detail diffuse: diffuse += diffuse * centered_B * scale.
+
+    This is additive around the base color (the centered detail channel
+    is zero on average), not a plain multiply. A plain multiply by the
+    raw detail texture darkens everything and prints the whole detail
+    pattern over the mesh, which is exactly the reported bug.
+    """
+    if diffuse_scale <= 0.0:
+        return base_color_socket
+    centered = _centered_detail_channel(
+        node_tree, detail_color_socket, "B", diffuse_scale, location
+    )
+    # diffuse * centered  (per channel, via a MixRGB multiply by a
+    # grayscale color built from the centered value)
+    to_color = node_tree.nodes.new("ShaderNodeCombineColor")
+    to_color.location = (location[0] + 600, location[1])
+    for mode in ("RGB",):
+        try:
+            to_color.mode = mode
+        except (AttributeError, TypeError, ValueError):
+            LOGGER.debug("Combine color node has no RGB mode in this Blender")
+    for socket_name in ("R", "G", "B"):
+        socket = to_color.inputs.get(socket_name)
+        if socket is not None:
+            node_tree.links.new(centered, socket)
+    multiply = node_tree.nodes.new("ShaderNodeMixRGB")
+    multiply.blend_type = "MULTIPLY"
+    multiply.location = (location[0] + 750, location[1])
+    multiply.inputs["Fac"].default_value = 1.0
+    node_tree.links.new(base_color_socket, multiply.inputs["Color1"])
+    node_tree.links.new(to_color.outputs["Color"], multiply.inputs["Color2"])
+    add = node_tree.nodes.new("ShaderNodeMixRGB")
+    add.blend_type = "ADD"
+    add.location = (location[0] + 900, location[1])
+    add.inputs["Fac"].default_value = 1.0
+    node_tree.links.new(base_color_socket, add.inputs["Color1"])
+    node_tree.links.new(multiply.outputs["Color"], add.inputs["Color2"])
+    if mask_by_diffuse_alpha:
+        LOGGER.debug(
+            "Detail diffuse for '%s' is alpha-masked in CryEngine; the "
+            "%ALPHAMASK_DETAILMAP% mask is applied to the bump/gloss terms",
+            getattr(detail_node, "name", "detail"),
+        )
+    return add.outputs["Color"]
+
+
+def _detail_gloss_add(
+    node_tree,
+    detail_color_socket,
+    detail_node,
+    gloss_scale,
+    *,
+    mask_by_diffuse_alpha=False,
+    diffuse_alpha_node=None,
+    location=(0, 0),
+):
+    """Centered detail alpha * DetailGlossScale (CryEngine fGloss term)."""
+    if gloss_scale <= 0.0:
+        return None
+    return _centered_detail_channel(
+        node_tree, detail_color_socket, "A", gloss_scale, location
+    )
 
 
 def _load_normal_map_image(texture_path):

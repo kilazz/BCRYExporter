@@ -16151,6 +16151,18 @@ class AuditFixTests(unittest.TestCase):
         )
         # Detail bump strength follows DetailBumpScale.
         self.assertAlmostEqual(detail_bump.inputs["Strength"].default_value, 0.8)
+        # Detail diffuse is the CryEngine additive form
+        # (diffuse += diffuse * centered_B * scale), not a plain
+        # multiply by the raw detail texture.
+        self.assertTrue(
+            any(n.type == "SEPARATE_COLOR" for n in material.node_tree.nodes)
+        )
+        add_nodes = [
+            n
+            for n in material.node_tree.nodes
+            if n.type == "MIX_RGB" and n.blend_type == "ADD"
+        ]
+        self.assertTrue(add_nodes, "detail diffuse must use an ADD node")
         # TexMod tiling became a Mapping node with Scale 40.
         mappings = [n for n in material.node_tree.nodes if n.type == "MAPPING"]
         self.assertTrue(
@@ -16202,6 +16214,80 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(glow["glow_amount"], 0.2)
         self.assertEqual(glow["texture_mods"][("Detail", "detail.tif")]["TileU"], "40")
         self.assertEqual(glow["public_params"]["DetailBumpScale"], "0.8")
+
+    def test_t05_detail_disabled_without_detail_mapping_token(self):
+        from io_bcry_exporter.importer import cryengine_import as importer
+
+        # nanosuit "collar" shape: Detail texture listed, but the
+        # GenMask has no %DETAIL_MAPPING% and no Detail*Scale params.
+        definition = {
+            "name": "CollarTest",
+            "diffuse": (1.0, 1.0, 1.0),
+            "specular": (0.5, 0.5, 0.5),
+            "emissive": (0.0, 0.0, 0.0),
+            "opacity": 1.0,
+            "shininess": 160.0,
+            "shader": "Illum",
+            "attributes": {
+                "StringGenMask": "%NORMAL_MAP%SPECULAR_MAP%SUBSURFACE_SCATTERING"
+            },
+            "glow_amount": 0.0,
+            "public_params": {},
+            "texture_mods": {},
+            "textures": [
+                ("Diffuse", "diff.tif"),
+                ("Bumpmap", "body_ddna.tif"),
+                ("Specular", "body_spec.tif"),
+                ("Detail", "detail.tif"),
+                ("Heightmap", "body_displ.tif"),
+            ],
+        }
+
+        def fake_load(texture_path, _color_space="Non-Color"):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_collar", width=4, height=4, alpha=True
+            )
+
+        def fake_load_normal(texture_path):
+            return bpy.data.images.new(
+                Path(texture_path).stem + "_collar_blender_normal",
+                width=4,
+                height=4,
+                alpha=True,
+            )
+
+        original_load = importer._load_material_image
+        original_normal = importer._load_normal_map_image
+        original_resolve = importer._resolve_material_texture
+        importer._load_material_image = fake_load
+        importer._load_normal_map_image = fake_load_normal
+        importer._resolve_material_texture = lambda ref, _m, _r: Path(ref)
+        try:
+            material = importer._create_blender_material(
+                definition, Path("suit.mtl"), ()
+            )
+        finally:
+            importer._load_material_image = original_load
+            importer._load_normal_map_image = original_normal
+            importer._resolve_material_texture = original_resolve
+
+        # No SeparateColor/ADD detail-diffuse chain, and the detail
+        # texture node itself stays unconnected.
+        self.assertFalse(
+            any(n.type == "SEPARATE_COLOR" for n in material.node_tree.nodes)
+        )
+        detail_nodes = [
+            n
+            for n in material.node_tree.nodes
+            if n.type == "TEX_IMAGE"
+            and (n.get("cryengine_texture_map") or "") == "Detail"
+        ]
+        self.assertEqual(len(detail_nodes), 1)
+        self.assertFalse(detail_nodes[0].outputs["Color"].links)
+        for image in list(bpy.data.images):
+            if "_collar" in image.name:
+                bpy.data.images.remove(image)
+        bpy.data.materials.remove(material)
 
 
 def main():
