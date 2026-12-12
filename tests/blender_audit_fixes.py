@@ -12629,6 +12629,51 @@ class AuditFixTests(unittest.TestCase):
         self.assertNotIn("SceneFirst", bpy.data.objects)
         self.assertIs(view_layer.objects.active, second)
 
+    def test_i03_restore_scene_state_restores_edit_mode_and_active_collection(self):
+        from io_bcry_exporter.utils.scene_state import restore_scene_state
+
+        mesh = self._mesh("ModeMesh")
+        view_layer = bpy.context.view_layer
+        outer = bpy.data.collections.new("Outer")
+        bpy.context.scene.collection.children.link(outer)
+        inner = bpy.data.collections.new("Inner")
+        outer.children.link(inner)
+        mesh.select_set(True)
+        view_layer.objects.active = mesh
+
+        def layer_collection(name):
+            def find(layer):
+                if layer.collection.name == name:
+                    return layer
+                for child in layer.children:
+                    found = find(child)
+                    if found is not None:
+                        return found
+                return None
+
+            return find(view_layer.layer_collection)
+
+        view_layer.active_layer_collection = layer_collection("Inner")
+        bpy.ops.object.mode_set(mode="EDIT")
+        original_mode = mesh.mode
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+
+        @restore_scene_state
+        def export():
+            bpy.ops.object.mode_set(mode="OBJECT")
+            view_layer.active_layer_collection = layer_collection("Outer")
+            return "ok"
+
+        try:
+            self.assertEqual(export(), "ok")
+            self.assertEqual(mesh.mode, original_mode)
+            self.assertEqual(bpy.context.mode, "EDIT_MESH")
+            self.assertEqual(view_layer.active_layer_collection.name, "Inner")
+        finally:
+            if mesh.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.data.collections.remove(outer)
+
     def test_restore_scene_state_preserves_original_and_restores_independently(self):
         from types import SimpleNamespace
 
